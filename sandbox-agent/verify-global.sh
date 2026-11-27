@@ -1048,10 +1048,14 @@ verify_agent_discovery() {
 
   assert_bare_working_directory "the working directory still holds none of the per-project files"
 
-  local listed="" status=0
+  local listed="" builtin=() status=0
 
   capture_cli claude plugin list --json || status=$?
-  listed="$(jq -r '.[] | select(.enabled == true and .scope == "user") | .id' "$CLI_OUTPUT" 2>/dev/null | sort)"
+  listed="$(claude_user_plugin_ids "$CLI_OUTPUT")"
+  mapfile -t builtin < <(claude_builtin_plugin_ids "$CLI_OUTPUT")
+  if [[ "${#builtin[@]}" -gt 0 ]]; then
+    note "Claude Code's own builtin plugins, left out of the next check: $(join_commas "${builtin[@]}")"
+  fi
   if [[ "$status" -eq 0 ]]; then
     assert_same_names "Claude Code itself lists every plugin of the install as enabled with the user scope" "$(claude_plugin_ids)" "$listed"
   else

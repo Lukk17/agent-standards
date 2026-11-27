@@ -241,10 +241,10 @@ echo $?
 
 Expect `0`, read straight after run step 5.
 
-Claude Code lists exactly the plugins its user settings switch on, each enabled and with the user scope. No project file exists in the bare directory, so none of them can come from a project.
+Claude Code lists exactly the plugins its user settings switch on, each enabled and with the user scope. No project file exists in the bare directory, so none of them can come from a project. The plugins of Claude Code's own `builtin` marketplace are left out, because 2.1.332 lists them enabled with the user scope in a home where nothing was installed.
 
 ```bash
-jq -e --slurpfile s "$HOME/.claude/settings.json" '([.[] | select(.enabled == true and .scope == "user") | .id] | sort) == ([$s[0].enabledPlugins | to_entries[] | select(.value == true) | .key] | sort)' /tmp/global-claude-plugins.json
+jq -e --slurpfile s "$HOME/.claude/settings.json" '([.[] | select(.enabled == true and .scope == "user" and (((.id // "") | endswith("@builtin")) | not)) | .id] | sort) == ([$s[0].enabledPlugins | to_entries[] | select(.value == true) | .key] | sort)' /tmp/global-claude-plugins.json
 ```
 
 Expect exit 0.

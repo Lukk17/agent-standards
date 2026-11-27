@@ -42,6 +42,7 @@ DOCUMENTS_A_USER_READS = (
 )
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
+JQ = shutil.which("jq")
 FAKE_CLAUDE = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$CLAUDE_RECORD"
 if [[ "$2" == "marketplace" ]]; then
@@ -238,3 +239,66 @@ def test_the_library_installs_every_user_bundle_with_the_user_scope_and_writes_n
     ]
     assert list(start.iterdir()) == []
     assert json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lab"]["source"]["url"] == url
+
+
+def listing_ids(tmp_path: Path, function: str, plugins: list[dict]) -> list[str]:
+    """What a listing helper of the library prints for a `claude plugin list --json` listing."""
+    listing = tmp_path / "list.json"
+    listing.write_text(json.dumps(plugins), encoding="utf-8")
+    result = subprocess.run(
+        [BASH, "-c", f"source '{LIBRARY.as_posix()}'; {function} '{listing.as_posix()}'"],
+        capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    )
+    assert result.returncode == 0, result.stderr
+
+    return result.stdout.splitlines()
+
+
+NULL_ID_LISTING = [
+    {"id": None, "version": "unknown", "scope": "user", "enabled": True},
+    {"id": "cc-plugin-privacy@builtin", "version": "unknown", "scope": "user", "enabled": True},
+    {"id": "core@agent-standards", "version": "1.0.0", "scope": "user", "enabled": True},
+]
+
+
+@pytest.mark.skipif(BASH is None or JQ is None, reason="bash and jq are not installed")
+def test_the_user_plugin_listing_goes_on_past_a_plugin_with_no_id_and_shows_it(tmp_path):
+    # Given a listing whose first plugin has a null id
+    listing = NULL_ID_LISTING
+
+    # When
+    ids = listing_ids(tmp_path, "claude_user_plugin_ids", listing)
+
+    # Then the plugins after it are still listed, and it shows as null so a check still sees it
+    assert ids == ["core@agent-standards", "null"]
+
+
+@pytest.mark.skipif(BASH is None or JQ is None, reason="bash and jq are not installed")
+def test_the_builtin_plugin_listing_names_only_claude_code_s_own_plugins(tmp_path):
+    # Given the same listing, with one builtin plugin
+    listing = NULL_ID_LISTING
+
+    # When
+    ids = listing_ids(tmp_path, "claude_builtin_plugin_ids", listing)
+
+    # Then only that plugin is named
+    assert ids == ["cc-plugin-privacy@builtin"]
+
+
+@pytest.mark.skipif(BASH is None or JQ is None, reason="bash and jq are not installed")
+def test_the_user_plugin_listing_leaves_out_claude_code_s_builtin_plugins_and_nothing_else(tmp_path):
+    # Given a listing in the shape Claude Code 2.1.332 prints, its builtin plugins enabled with the user scope
+    listing = [
+        {"id": "cc-plugin-agents-md@builtin", "version": "unknown", "scope": "user", "enabled": True, "hasUserConfig": True},
+        {"id": "cc-plugin-privacy@builtin", "version": "unknown", "scope": "user", "enabled": True},
+        {"id": "core@agent-standards", "version": "1.0.0", "scope": "user", "enabled": True},
+        {"id": "builtin-notes@other", "version": "1.0.0", "scope": "user", "enabled": True},
+        {"id": "off@agent-standards", "version": "1.0.0", "scope": "user", "enabled": False},
+        {"id": "local@agent-standards", "version": "1.0.0", "scope": "project", "enabled": True},
+    ]
+
+    # When
+    ids = listing_ids(tmp_path, "claude_user_plugin_ids", listing)
+
+    # Then the builtin marketplace is gone and every other enabled user plugin stays, an unexpected one included
+    assert ids == ["builtin-notes@other", "core@agent-standards"]

@@ -86,9 +86,13 @@ agent_invoke() {
   return "$status"
 }
 
-# A tool call that carries a parent tool call id ran inside a subagent. The
-# stream and the session-state log repeat the same events, so calls are
-# deduplicated by their id.
+# A tool call whose event carries a non-empty agent id on its envelope (CLI
+# 1.0.103 and 1.0.116) or a parent tool call id in its data (1.0.81 and
+# 1.0.103, gone in 1.0.116) ran inside a subagent, the rule
+# sandbox-agent/e2e-mock/records.py applies too. The stream and the
+# session-state log repeat the same events, so calls are grouped by their tool
+# call id, else by the event id, and a call is a subagent's when any copy of it
+# carries either marker.
 agent_calls() {
   local dir="$1"
 
@@ -98,8 +102,11 @@ agent_calls() {
         | {key: (.toolCallId // ""),
            value: {result: ((.result.content // .result // .error.message // .error // "") | tostring),
                    error: ((.success // true) | not)}}) | from_entries) as $res
-    | $events | map(select(.type == "tool.execution_start") | .data) | unique_by(.toolCallId) | .[]
-    | {actor: (if (.parentToolCallId // null) != null then "subagent" else "main" end),
+    | $events | map(select(.type == "tool.execution_start" and (.data | type) == "object"))
+    | group_by(.data.toolCallId // .id) | .[]
+    | (map((((.agentId? | strings) // "") != "") or (.data.parentToolCallId != null)) | any) as $sub
+    | .[0].data
+    | {actor: (if $sub then "subagent" else "main" end),
        tool: (.toolName // ""),
        input: ((.arguments // {}) | if type == "string" then . else tojson end),
        result: ($res[.toolCallId // ""].result // ""),
@@ -118,8 +125,9 @@ agent_reminder_seen() {
   [[ "$found" -gt 0 ]]
 }
 
-# An event carrying an agent id (CLI 1.0.103) or a parent tool call id (1.0.81),
-# a subagent lifecycle event, and the subagentStart hook, which the CLI records
+# An event carrying a non-empty agent id (CLI 1.0.103 and 1.0.116) or a parent
+# tool call id (1.0.81 and 1.0.103), the markers agent_calls reads, a subagent
+# lifecycle event, and the subagentStart hook, which the CLI records
 # on the parent's side, belong to a subagent. Of those, only hook output and
 # the messages the CLI composed count: a tool result such as the subagent's own
 # read of AGENTS.md, and the model's own text, are left out. The stream and the
@@ -130,7 +138,7 @@ agent_subagent_context() {
   cat "${dir}/stream.jsonl" "${dir}"/transcripts/*.jsonl 2>/dev/null | jq -R -s -c '
     [split("\n")[] | fromjson? | objects
      | ((.type // "") | tostring) as $type
-     | select(((.agentId? // null) != null) or ((.data.parentToolCallId? // null) != null)
+     | select((((.agentId? | strings) // "") != "") or ((.data.parentToolCallId? // null) != null)
               or ($type | startswith("subagent")) or ((.data.hookType? // "") == "subagentStart"))
      | select($type | test("^(hook\\.|user\\.message$|system\\.message$|subagent\\.)"))]
     | unique | .[]'

@@ -71,7 +71,16 @@ const HOOKS_DIR = join(".agents", "hooks")
 // home directory.
 const GLOBAL_HOOKS_DIR = join(".config", "agents", "hooks")
 const PLUGIN_ID = "agent-standards.preflight"
-const REPLY_RULES = join(".agents", "instructions", "reply-rules.md")
+const REPLY_RULES_NAME = "reply-rules.md"
+const REPLY_RULES = join(".agents", "instructions", REPLY_RULES_NAME)
+// The line 2.x puts above the text of each instruction file it loads.
+const RULES_HEADER = "Instructions from: "
+// The request option OpenCode 2.x's Claude Agent provider writes, in its own
+// context hook that runs before this plugin's, as one string: the text of each
+// system part after the first, or of each of its instruction sources, joined by
+// a blank line. That provider sends this string to the model in place of the
+// system parts.
+const CLAUDE_INSTRUCTIONS_OPTION = "claudeCodeInstructions"
 // A project that deliberately runs without the user's global hooks holds this
 // file. Only its presence counts, and it never switches off hooks the project
 // ships in its own .agents/hooks/.
@@ -841,29 +850,202 @@ const sessionPlacerV2 = (ctx) => {
   }
 }
 
-// The reply rules file for a project: its own copy when it ships one, else the
-// global install's, else null. OpenCode 2.x ignores the `instructions` key that
-// loads this file on 1.x and Kilo Code, so the 2.x entry point adds it itself.
-const replyRules = (root) => {
-  const own = join(root, REPLY_RULES)
-
-  if (existsSync(own)) return own
-
+// The global install's reply rules file, or null when there is no home folder.
+const globalReplyRules = () => {
   try {
     const home = homedir()
-    const global = home ? join(home, ".config", "agents", "instructions", "reply-rules.md") : null
 
-    return global && existsSync(global) ? global : null
+    if (!home) return null
+
+    return join(home, ".config", "agents", "instructions", REPLY_RULES_NAME)
   } catch {
     return null
   }
 }
 
+// The reply rules file for a project: its own copy when it ships one, else the
+// global install's, else null.
+const replyRules = (root) => {
+  const own = join(root, REPLY_RULES)
+
+  if (existsSync(own)) return own
+
+  const global = globalReplyRules()
+
+  return global && existsSync(global) ? global : null
+}
+
+// The text of a file, or null when there is none or it cannot be read.
+const readText = (path) => {
+  try {
+    return path ? readFileSync(path, "utf8") : null
+  } catch {
+    return null
+  }
+}
+
+// Whether a path names a reply rules file: its last segment, after turning
+// backslashes into forward slashes, is reply-rules.md, compared without case
+// on Windows only.
+const isReplyRulesPath = (path) => {
+  const name = path.replaceAll("\\", "/").split("/").pop()
+  const folded = process.platform === "win32" ? name.toLowerCase() : name
+
+  return folded === REPLY_RULES_NAME
+}
+
+// Where each copy of the reply rules sits in `text`, as [start, end]: a line
+// that starts with RULES_HEADER and names a reply rules file, followed at once
+// by the whole content of one known copy, the longest that fits, which ends at
+// the end of `text` or right before the blank line 2.x and the Claude Agent
+// provider join files and sources with. A header whose content matches no
+// known copy, such as a copy edited since it was loaded, is not a copy, so its
+// text is never taken out.
+const replyRulesSpans = (text, contents) => {
+  const spans = []
+  let from = 0
+
+  for (;;) {
+    const start = text.indexOf(RULES_HEADER, from)
+
+    if (start < 0) return spans
+
+    const lineEnd = text.indexOf("\n", start)
+    const body = lineEnd + 1
+    const header = lineEnd >= 0 && (start === 0 || text[start - 1] === "\n")
+    const path = text.slice(start + RULES_HEADER.length, lineEnd)
+    const named = header && isReplyRulesPath(path)
+    const ends = (known) =>
+      body + known.length === text.length ||
+      text.startsWith("\n\n", body + known.length)
+    const content = named
+      ? contents.find((known) => text.startsWith(known, body) && ends(known))
+      : undefined
+
+    if (content === undefined) {
+      from = start + RULES_HEADER.length
+      continue
+    }
+
+    spans.push([start, body + content.length])
+    from = body + content.length
+  }
+}
+
+// `text` with the spans taken out, each with the blank line that joined it to
+// the text before it, or else to the text after it.
+const withoutSpans = (text, spans) =>
+  spans.reduceRight((rest, [start, end]) => {
+    if (start >= 2 && rest.startsWith("\n\n", start - 2)) {
+      return rest.slice(0, start - 2) + rest.slice(end)
+    }
+    if (rest.startsWith("\n\n", end)) {
+      return rest.slice(0, start) + rest.slice(end + 2)
+    }
+
+    return rest.slice(0, start) + rest.slice(end)
+  }, text)
+
+// The reply rules as this plugin knows them: `text`, the file replyRules
+// picks under a RULES_HEADER line, null when there is none or it is empty,
+// `found`, whether a text holds a copy of that file, `strip`, which takes out
+// every copy of the project's file and of the global install's, each under any
+// reply rules path, and `others.strip`, which takes out every copy whose
+// content is not the picked file's. An empty file is never a copy.
+const replyRulesMatcher = (root) => {
+  const path = replyRules(root)
+  const own = readText(path) || null
+  const copies = [join(root, REPLY_RULES), globalReplyRules()].map(readText)
+  const contents = [...new Set(copies)]
+    .filter((content) => content)
+    .sort((a, b) => b.length - a.length)
+  const picked = own === null ? [] : [own]
+  const others = contents.filter((content) => content !== own)
+  const stripper = (known) => (text) =>
+    withoutSpans(text, replyRulesSpans(text, known))
+
+  return {
+    text: path && own !== null ? RULES_HEADER + path + "\n" + own : null,
+    found: (text) =>
+      typeof text === "string" && replyRulesSpans(text, picked).length > 0,
+    strip: stripper(contents),
+    others: { strip: stripper(others) },
+  }
+}
+
+// The per-source copy of an instructions part,
+// metadata.experimental.instructions as { key, text }, which 2.x leaves as it
+// was when a hook edits the part's text, with the reply rules taken out and a
+// source left empty dropped.
+const metadataWithoutRules = (metadata, rules) => {
+  const sources = metadata?.experimental?.instructions
+
+  if (!Array.isArray(sources)) return metadata
+
+  const kept = sources
+    .map((source) =>
+      typeof source?.text === "string"
+        ? { ...source, text: rules.strip(source.text) }
+        : source,
+    )
+    .filter((source) => typeof source?.text !== "string" || source.text.trim())
+  const experimental = { ...metadata.experimental, instructions: kept }
+
+  return { ...metadata, experimental }
+}
+
+// Takes the reply rules out of the system parts, and drops a part left with no
+// text but white space, whatever its per-source copy still holds.
+const dropReplyRules = (system, rules) => {
+  for (let i = system.length - 1; i >= 0; i--) {
+    const part = system[i]
+
+    if (typeof part?.text !== "string") continue
+
+    const text = rules.strip(part.text)
+
+    if (text === part.text) continue
+
+    if (!text.trim()) {
+      system.splice(i, 1)
+      continue
+    }
+
+    const metadata = metadataWithoutRules(part.metadata, rules)
+
+    system[i] =
+      metadata === undefined ? { ...part, text } : { ...part, text, metadata }
+  }
+}
+
+// Takes the reply rules out of the Claude Agent provider's instructions option,
+// and leaves a request without that option as it is. An option that cannot be
+// read or written is left as it is too.
+const dropOptionReplyRules = (event, rules) => {
+  try {
+    const options = event.options
+    const instructions = options?.[CLAUDE_INSTRUCTIONS_OPTION]
+
+    if (typeof instructions !== "string") return
+
+    options[CLAUDE_INSTRUCTIONS_OPTION] = rules.strip(instructions)
+  } catch {
+    return
+  }
+}
+
+const carriesReplyRules = (system, rules) =>
+  system.some((part) => rules.found(part?.text))
+
 // Adds system parts on every model request and keeps the built-in prompt. A
 // session placed as a subagent gets SUBAGENT_TEXT alone, no reply rules,
 // because nobody reads its reply style and the rules cost tokens on every
-// request. A root session gets the reply rules, then the main-thread reminder,
-// the same per-prompt text 1.x and Kilo Code add through chat.message. A
+// request: the text goes in first, then a copy 2.x loaded itself is taken out
+// of its system parts and out of the Claude Agent provider's instructions
+// option. A root session loses every other copy 2.x loaded, then gets the
+// picked reply rules, added only when no system part carries them yet, then
+// the main-thread reminder, the same per-prompt text 1.x and Kilo Code add
+// through chat.message, and its instructions option is left as it is. A
 // session that could not be placed still gets the rules, and neither the
 // reminder nor the subagent text. Any failure adds nothing more.
 const addSessionContext = (root, place) => async (event) => {
@@ -871,15 +1053,20 @@ const addSessionContext = (root, place) => async (event) => {
     if (!Array.isArray(event?.system)) return
 
     const subagent = await place(event?.sessionID)
+    const rules = replyRulesMatcher(root)
 
     if (subagent === true) {
       event.system.push({ type: "text", text: SUBAGENT_TEXT })
+      dropReplyRules(event.system, rules)
+      dropOptionReplyRules(event, rules)
       return
     }
 
-    const path = replyRules(root)
+    dropReplyRules(event.system, rules.others)
 
-    if (path) event.system.push({ type: "text", text: "Instructions from: " + path + "\n" + readFileSync(path, "utf8") })
+    if (rules.text !== null && !carriesReplyRules(event.system, rules)) {
+      event.system.push({ type: "text", text: rules.text })
+    }
 
     const reminder = subagent === false ? mainReminder(root) : ""
 

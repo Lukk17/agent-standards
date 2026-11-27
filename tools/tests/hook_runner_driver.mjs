@@ -20,6 +20,7 @@
 //       {"kind": "message", "input": {...}, "output": {...}},
 //       {"kind": "text", "input": {...}, "output": {"text": "..."}},
 //       {"kind": "todo", "input": {"todos": [...]}},
+//       {"kind": "context", "sessionID": "...", "system": [...], "options": {...}, "frozen": true},
 //       {"kind": "lookups"},
 //       {"kind": "fetches"},
 //       {"kind": "write", "path": "relative/name.py", "content": "..."},
@@ -32,9 +33,15 @@
 // A message step answers {"ok": true, "parts": [...]} with the parts the
 // plugin left on the output, and a lookups step answers {"ok": true, "count": n}
 // with the number of session.get calls made so far. A text step answers
-// {"ok": true, "text": "..."} with the text the plugin left on the output. A fetches step answers
-// {"ok": true, "limits": [...]} with the limit each session.messages call
-// asked for so far, null for a call that asked for the whole history.
+// {"ok": true, "text": "..."} with the text the plugin left on the output. A
+// context step hands the 2.x session context hook the system parts it names,
+// none when absent, and the request options it names, none when absent and
+// frozen when "frozen" is true, and answers
+// {"ok": true, "system": [...], "options": {...}} with the parts and the
+// options the plugin left, options null when the step named none. A fetches
+// step answers {"ok": true, "limits": [...]} with the limit each
+// session.messages call asked for so far, null for a call that asked for the
+// whole history.
 //
 // session.get resolves an id listed in "sessions" to that object, bare or
 // wrapped in { data } when "wrapped" is true, and throws for an id listed as
@@ -185,11 +192,15 @@ for (const step of job.steps) {
   }
 
   if (step.kind === "context") {
-    const event = { system: [], ...(step.sessionID ? { sessionID: step.sessionID } : {}) }
+    const event = {
+      system: step.system ?? [],
+      ...(step.sessionID ? { sessionID: step.sessionID } : {}),
+      ...(step.options ? { options: step.frozen ? Object.freeze(step.options) : step.options } : {}),
+    }
     const callback = hooks["session.context"]
 
     if (typeof callback === "function") await callback(event)
-    results.push({ ok: true, system: event.system })
+    results.push({ ok: true, system: event.system, options: event.options ?? null })
     continue
   }
 

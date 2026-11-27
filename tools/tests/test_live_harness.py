@@ -483,6 +483,118 @@ def test_the_copilot_parser_reports_no_error_for_a_session_without_one(tmp_path)
     assert result.stdout == ""
 
 
+COPILOT_PROOF = "/tmp/live/project/live-probe/subagent-note.md"
+
+
+def copilot_start(call_id: str, agent_id: str | None, **data: str) -> dict:
+    """A tool.execution_start event for a create call, with the envelope agentId the CLI sends."""
+    return {"type": "tool.execution_start", "agentId": agent_id, "id": f"e-{call_id}", "data": {
+        "toolCallId": call_id, "toolName": "create", "arguments": {"path": COPILOT_PROOF}, **data}}
+
+
+def copilot_completions(events: list[dict]) -> list[dict]:
+    return [{"type": "tool.execution_complete", "data": {"toolCallId": event["data"]["toolCallId"], "success": True,
+                                                         "result": {"content": "created"}}}
+            for event in events if "toolCallId" in event["data"]]
+
+
+def copilot_calls(tmp_path: Path, events: list[dict], transcript: list[dict] | None = None) -> list[dict]:
+    """agent_calls over a case whose stream holds `events` and whose session-state log holds `transcript`, the same when None."""
+    case_dir = copilot_case(tmp_path, [*events, *copilot_completions(events)])
+    if transcript is not None:
+        lines = "".join(json.dumps(event) + "\n" for event in transcript)
+        (case_dir / "transcripts" / "session-events.jsonl").write_text(lines, encoding="utf-8", newline="\n")
+    result = adapter_function(COPILOT_ADAPTER, case_dir, "agent_calls")
+    assert result.returncode == 0, result.stderr
+
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+@needs_jq
+def test_the_copilot_parser_places_a_1_0_103_subagent_call_and_the_main_thread_s_once_each(tmp_path):
+    # Given the 1.0.103 shape, measured in the sandbox on 2026-11-26: agentId and data.parentToolCallId together
+    events = [copilot_start("c5", "a1", parentToolCallId="c2"), copilot_start("c12", None)]
+
+    # When the stream and the session-state log both hold them
+    calls = copilot_calls(tmp_path, events)
+
+    # Then each call is listed once, the subagent's as a subagent's
+    assert [(call["actor"], call["result"]) for call in calls] == [("main", "created"), ("subagent", "created")]
+
+
+@needs_jq
+def test_the_copilot_parser_places_a_1_0_116_subagent_call_by_its_envelope_agent_id_alone(tmp_path):
+    # Given the 1.0.116 shape, measured in the sandbox on 2026-11-26: no parentToolCallId, only the envelope agentId
+    events = [copilot_start("c5", "a1", ownerNativeSessionId="n1"), copilot_start("c12", None)]
+
+    # When
+    calls = copilot_calls(tmp_path, events)
+
+    # Then
+    assert [call["actor"] for call in calls] == ["main", "subagent"]
+
+
+@needs_jq
+def test_the_copilot_parser_places_a_1_0_81_subagent_call_by_its_parent_tool_call_id_alone(tmp_path):
+    # Given the 1.0.81 shape: no envelope agentId, only data.parentToolCallId
+    events = [copilot_start("c5", None, parentToolCallId="c2"), copilot_start("c12", None)]
+
+    # When
+    calls = copilot_calls(tmp_path, events)
+
+    # Then
+    assert [call["actor"] for call in calls] == ["main", "subagent"]
+
+
+@needs_jq
+def test_the_copilot_parser_places_a_call_with_an_empty_agent_id_in_the_main_thread(tmp_path):
+    calls = copilot_calls(tmp_path, [copilot_start("c12", "")])
+
+    assert [call["actor"] for call in calls] == ["main"]
+
+
+@needs_jq
+def test_the_copilot_parser_places_a_subagent_call_when_only_one_recorded_copy_carries_the_marker(tmp_path):
+    # Given the stream copy of a subagent call without its agentId and the session-state copy with it
+    stream = [copilot_start("c5", None), copilot_start("c12", None)]
+    transcript = [copilot_start("c5", "a1"), copilot_start("c12", None)]
+
+    # When
+    calls = copilot_calls(tmp_path, stream, transcript)
+
+    # Then the call is listed once, as the subagent's
+    assert [call["actor"] for call in calls] == ["main", "subagent"]
+
+
+@needs_jq
+def test_the_copilot_parser_lists_each_call_without_a_tool_call_id_by_its_event_id(tmp_path):
+    # Given a main-thread call and a subagent call whose events carry no toolCallId
+    main, sub = copilot_start("c12", None), copilot_start("c5", "a1")
+    for event, event_id in ((main, "e-main"), (sub, "e-sub")):
+        del event["data"]["toolCallId"]
+        event["id"] = event_id
+
+    # When
+    calls = copilot_calls(tmp_path, [main, sub])
+
+    # Then they stay two calls, each placed by its own markers
+    assert sorted(call["actor"] for call in calls) == ["main", "subagent"]
+
+
+@needs_jq
+def test_copilot_subagent_context_leaves_out_hook_output_with_an_empty_agent_id(tmp_path):
+    # Given hook output the main thread recorded with an empty agentId, and a subagent's with a real one
+    main = {"type": "hook.end", "agentId": "", "data": {"hookType": "userPromptSubmitted", "output": "main"}}
+    sub = {"type": "hook.end", "agentId": "a1", "data": {"hookType": "preToolUse", "output": "sub"}}
+
+    # When
+    context = adapter_subagent_context(tmp_path, COPILOT_ADAPTER, {"stream.jsonl": jsonl(main, sub),
+                                                                  "transcripts/session-events.jsonl": jsonl(main, sub)})
+
+    # Then only the subagent's is its context
+    assert [json.loads(line)["data"]["output"] for line in context.splitlines()] == ["sub"]
+
+
 @needs_jq
 def test_copilot_talks_to_openai_in_the_responses_format_it_asks_for(tmp_path):
     # Given the CLI's own warning in run 36166936959: gpt-6-luna works best with wireApi "responses"

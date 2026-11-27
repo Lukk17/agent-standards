@@ -162,9 +162,46 @@ Reading the tables row by row:
 - OpenCode and Kilo Code run one plugin file between them. Neither has an event that can block a reply, so on those two
   the enforcement is the pre-tool block plus per-agent tool permissions, and the only thing after the fact is the
   stored fix of a finished text part. OpenCode 2.x has not even that: no hook runs after a finished reply, so the
-  formatting check sees a reply only when the next tool call starts. 2.x also ignores the `instructions` key and does
-  not fall back to `~/.claude/CLAUDE.md`, so the plugin's 2.x entry point adds the reply rules through the session
-  `context` hook itself. Measured on OpenCode 2.0.26.
+  formatting check sees a reply only when the next tool call starts. 2.x before 2.0.30 ignores the `instructions` key,
+  and 2.0.26 does not fall back to `~/.claude/CLAUDE.md`, so the plugin's 2.x entry point adds the reply rules
+  through the session `context` hook itself. Measured on OpenCode 2.0.26. The fallback is back from 2.3.1 on: its
+  release notes say "OpenCode again reads `CLAUDE.md` in any directory that has no `AGENTS.md`, and falls back to
+  `~/.claude/CLAUDE.md` when the global `AGENTS.md` is missing"
+  ([CHANGELOG.md](https://github.com/anomalyco/opencode/blob/v2.4.2/CHANGELOG.md), v2.3.1, fetched 2026-11-26). That
+  every release from 2.0.26 to 2.3.0 lacks it is inferred from that note, not measured. From 2.0.30 on, 2.x loads
+  every file the `instructions` key names into every session: its v2.0.30 release notes say "Load local glob patterns
+  and remote URLs configured through `instructions`", and `packages/core/src/config/plugin/instruction.ts` at `v2.4.2`
+  reads them with `entry.info.instructions ?? []`
+  ([CHANGELOG.md](https://github.com/anomalyco/opencode/blob/v2.4.2/CHANGELOG.md), fetched 2026-11-26). So the same
+  hook takes the rules out of a subagent's request, from the part's text and from its per-source copy in
+  `metadata.experimental.instructions`. In a main-thread request it takes out every copy that is not the file the
+  plugin picks, the project's own copy when it ships one and else the global install's, and then adds the picked copy
+  only when no system part carries it yet, so the request ends with exactly one copy, the right one.
+  A copy of the rules is a line `Instructions from: <path>` whose path ends in a file named `reply-rules.md`, read
+  with backslashes as forward slashes and compared without case on Windows only, followed at once by the whole content
+  of the project's copy or of the global install's copy, which ends at the end of the text or right before a blank
+  line, the `"\n\n"` that `packages/core/src/instruction-discovery.ts` joins files with and that `Instructions.join`
+  and the Claude Agent provider join sources with. An empty `reply-rules.md` is never a copy. A copy whose content matches neither, such as one edited after 2.x
+  loaded it or one with lines added after a known copy, stays in the request, because a looser match could take out
+  text that is not the rules. A part left with no text but white space is dropped, whatever its per-source copy still
+  holds, because 2.4.2 hands the hooked system parts on to the provider as `system: shaped.system`, with no filter for
+  an empty part
+  ([model-request.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/session/model-request.ts)).
+  Measured on 2.0.28 and 2.4.2 on 2026-11-26: on 2.4.2 a `docs-architect` request still carried
+  `Instructions from: <project>/.agents/instructions/reply-rules.md` when the plugin added only the subagent text, and a
+  main-thread request carried the rules twice. On 2.4.2 the Claude Agent provider registers its own `context` hook,
+  which runs before the plugin's, because the provider plugins load first. That hook writes
+  `event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION] = instructions(event.system)`, one string that joins the text
+  of each system part after the first, or of each of its instruction sources, with `texts.join("\n\n")`
+  ([instructions.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/provider/claude-agent/instructions.ts),
+  where `INSTRUCTIONS_OPTION = "claudeCodeInstructions"` in
+  [system-prompt.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/provider/claude-agent/language-model/system-prompt.ts),
+  fetched 2026-11-26). So for a subagent the hook also takes the rules out of `claudeCodeInstructions`, and leaves a
+  main-thread request's copy and a request without that option as they are. That provider skips every system message
+  on a chat request and sends `ClaudeSystemPrompt.make(agent, instructions)` instead
+  ([claude-agent-language-model.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/provider/claude-agent/language-model/claude-agent-language-model.ts)),
+  so a part the plugin adds to `event.system`, the subagent text and the main-thread reminder included, does not reach
+  a Claude Agent model. Read in the source, not measured.
 - The per-agent tool permissions are the generator's `permission` block. OpenCode and Kilo Code read a subagent's
   `tools` map as overrides on top of everything it already has, so a read-only definition listing only `read`, `grep`
   and `glob` still had `edit` and `bash`. The generator now writes `edit: deny` unless `write` or `edit` is listed and

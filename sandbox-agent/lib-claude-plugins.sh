@@ -174,6 +174,25 @@ claude_plugin_wiring() {
         | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries)}' "$1"
 }
 
+# Prints, sorted, the id of every plugin `claude plugin list --json` lists as
+# enabled with the user scope, leaving out every plugin of Claude Code's own
+# builtin marketplace. A plugin with no id prints as null, so a check still
+# sees it. Prints nothing when the listing cannot be read.
+# Arguments: the file holding the listing.
+claude_user_plugin_ids() {
+  jq -r '.[] | select(.enabled == true and .scope == "user" and (((.id // "") | endswith("@builtin")) | not)) | .id' \
+    "$1" 2>/dev/null | sort
+}
+
+# Prints, sorted, the id of every plugin of Claude Code's own builtin
+# marketplace the same listing shows as enabled with the user scope, the ones
+# claude_user_plugin_ids leaves out. Prints nothing when the listing cannot be
+# read. Arguments: the file holding the listing.
+claude_builtin_plugin_ids() {
+  jq -r '.[] | select(.enabled == true and .scope == "user" and ((.id // "") | endswith("@builtin"))) | .id' \
+    "$1" 2>/dev/null | sort
+}
+
 # Passes when the jq filter over a file named in full returns true. The
 # optional fourth argument is the name a failure reports the file by.
 assert_json_at() {
