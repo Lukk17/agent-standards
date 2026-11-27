@@ -1018,36 +1018,73 @@ const dropReplyRules = (system, rules) => {
   }
 }
 
-// Takes the reply rules out of the Claude Agent provider's instructions option,
-// and leaves a request without that option as it is. An option that cannot be
-// read or written is left as it is too.
-const dropOptionReplyRules = (event, rules) => {
+// Sets the Claude Agent provider's instructions option to what `change` makes
+// of it, and leaves a request without that option as it is. An option that
+// cannot be read or written is left as it is too.
+const changeOption = (event, change) => {
   try {
     const options = event.options
     const instructions = options?.[CLAUDE_INSTRUCTIONS_OPTION]
 
     if (typeof instructions !== "string") return
 
-    options[CLAUDE_INSTRUCTIONS_OPTION] = rules.strip(instructions)
+    const changed = change(instructions)
+
+    if (changed !== instructions) options[CLAUDE_INSTRUCTIONS_OPTION] = changed
   } catch {
     return
   }
 }
 
+// `instructions` with `text` after a blank line, the way the provider joins
+// sources, or `text` alone when `instructions` is empty.
+const joinInstructions = (instructions, text) =>
+  instructions ? instructions + "\n\n" + text : text
+
+// Takes the copies `rules.strip` knows out of the instructions option.
+const dropOptionReplyRules = (event, rules) => changeOption(event, rules.strip)
+
+// Puts `text` at the end of the instructions option unless it ends with it
+// already, as the whole option or after a blank line.
+const addToOption = (event, text) =>
+  changeOption(event, (instructions) =>
+    instructions === text || instructions.endsWith("\n\n" + text)
+      ? instructions
+      : joinInstructions(instructions, text),
+  )
+
+// Puts the picked reply rules at the end of the instructions option unless it
+// carries them already.
+const addRulesToOption = (event, rules) =>
+  changeOption(event, (instructions) =>
+    rules.found(instructions)
+      ? instructions
+      : joinInstructions(instructions, rules.text),
+  )
+
 const carriesReplyRules = (system, rules) =>
   system.some((part) => rules.found(part?.text))
 
-// Adds system parts on every model request and keeps the built-in prompt. A
-// session placed as a subagent gets SUBAGENT_TEXT alone, no reply rules,
-// because nobody reads its reply style and the rules cost tokens on every
-// request: the text goes in first, then a copy 2.x loaded itself is taken out
-// of its system parts and out of the Claude Agent provider's instructions
-// option. A root session loses every other copy 2.x loaded, then gets the
-// picked reply rules, added only when no system part carries them yet, then
-// the main-thread reminder, the same per-prompt text 1.x and Kilo Code add
-// through chat.message, and its instructions option is left as it is. A
-// session that could not be placed still gets the rules, and neither the
-// reminder nor the subagent text. Any failure adds nothing more.
+// Adds `text` as a system part unless a part holds exactly that text already.
+const pushOnce = (system, text) => {
+  if (system.some((part) => part?.text === text)) return
+
+  system.push({ type: "text", text })
+}
+
+// Adds system parts on every model request and keeps the built-in prompt, and
+// puts every text it adds into the Claude Agent provider's instructions option
+// too, when the request has that option. A session placed as a
+// subagent gets SUBAGENT_TEXT alone, no reply rules, because nobody reads its
+// reply style and the rules cost tokens on every request: the text goes in
+// first, then a copy 2.x loaded itself is taken out of its system parts and
+// out of the option, and the text goes at the end of the option. A root
+// session loses every other copy 2.x loaded, in both places, then gets the
+// picked reply rules in each place that does not carry them yet, then the
+// main-thread reminder, the same per-prompt text 1.x and Kilo Code add through
+// chat.message. A session that could not be placed still gets the rules, and
+// neither the reminder nor the subagent text. Nothing is added twice. Any
+// failure adds nothing more.
 const addSessionContext = (root, place) => async (event) => {
   try {
     if (!Array.isArray(event?.system)) return
@@ -1056,21 +1093,29 @@ const addSessionContext = (root, place) => async (event) => {
     const rules = replyRulesMatcher(root)
 
     if (subagent === true) {
-      event.system.push({ type: "text", text: SUBAGENT_TEXT })
+      pushOnce(event.system, SUBAGENT_TEXT)
       dropReplyRules(event.system, rules)
       dropOptionReplyRules(event, rules)
+      addToOption(event, SUBAGENT_TEXT)
       return
     }
 
     dropReplyRules(event.system, rules.others)
+    dropOptionReplyRules(event, rules.others)
 
-    if (rules.text !== null && !carriesReplyRules(event.system, rules)) {
-      event.system.push({ type: "text", text: rules.text })
+    if (rules.text !== null) {
+      if (!carriesReplyRules(event.system, rules)) {
+        event.system.push({ type: "text", text: rules.text })
+      }
+      addRulesToOption(event, rules)
     }
 
     const reminder = subagent === false ? mainReminder(root) : ""
 
-    if (reminder) event.system.push({ type: "text", text: reminder })
+    if (reminder) {
+      pushOnce(event.system, reminder)
+      addToOption(event, reminder)
+    }
   } catch {
     return
   }

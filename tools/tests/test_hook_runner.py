@@ -2262,6 +2262,11 @@ def project_rules(root, linked=False):
     return (real / "reply-rules.md").resolve()
 
 
+def picked_project_rules(root):
+    """The rules part the plugin adds for the project copy project_rules writes, under the path the plugin names it by."""
+    return f"Instructions from: {root / '.agents' / 'instructions' / 'reply-rules.md'}\nProject rules.\n"
+
+
 def test_opencode_2_takes_the_reply_rules_2_x_loaded_itself_out_of_a_subagent_request(tmp_path):
     # Given 2.4.2 system parts: its prompt, then AGENTS.md and the reply rules it loaded from the instructions key
     rules = project_rules(tmp_path)
@@ -2321,6 +2326,14 @@ def claude_agent_options(system):
     return {"claudeCodeAgent": "", "claudeCodeInstructions": "\n\n".join(texts)}
 
 
+def with_subagent_text(options):
+    """`options` with the subagent text at the end of claudeCodeInstructions, after a blank line unless it was empty."""
+    instructions = options["claudeCodeInstructions"]
+    text = canonical_subagent_reminder()
+
+    return {**options, "claudeCodeInstructions": f"{instructions}\n\n{text}" if instructions else text}
+
+
 def test_opencode_2_takes_the_reply_rules_out_of_a_subagent_s_claude_agent_instructions(tmp_path):
     # Given a subagent request on the Claude Agent provider, whose option already holds AGENTS.md and the rules
     rules = project_rules(tmp_path)
@@ -2330,11 +2343,11 @@ def test_opencode_2_takes_the_reply_rules_out_of_a_subagent_s_claude_agent_instr
     # When
     results = drive_v2(tmp_path, [{"kind": "context", "sessionID": CHILD_SESSION, "system": system, "options": claude_agent_options(system)}])
 
-    # Then the option keeps AGENTS.md alone, and every other option is untouched
-    assert results[0]["options"] == {"claudeCodeAgent": "", "claudeCodeInstructions": agents}
+    # Then the option keeps AGENTS.md alone and ends with the subagent text, and every other option is untouched
+    assert results[0]["options"] == {"claudeCodeAgent": "", "claudeCodeInstructions": agents + "\n\n" + canonical_subagent_reminder()}
 
 
-def test_opencode_2_leaves_a_subagent_s_claude_agent_instructions_without_the_rules_as_they_were(tmp_path):
+def test_opencode_2_only_adds_the_subagent_text_to_a_subagent_s_claude_agent_instructions_without_the_rules(tmp_path):
     # Given a subagent request whose Claude Agent option holds AGENTS.md alone
     project_rules(tmp_path)
     system = [{"type": "text", "text": "Base prompt."}, instructions_part(f"Instructions from: {tmp_path / 'AGENTS.md'}\nAgents.\n")]
@@ -2343,8 +2356,8 @@ def test_opencode_2_leaves_a_subagent_s_claude_agent_instructions_without_the_ru
     # When
     results = drive_v2(tmp_path, [{"kind": "context", "sessionID": CHILD_SESSION, "system": system, "options": dict(options)}])
 
-    # Then the option is untouched
-    assert results[0]["options"] == options
+    # Then AGENTS.md stays and the subagent text follows it
+    assert results[0]["options"] == with_subagent_text(options)
 
 
 def test_opencode_2_leaves_the_main_session_s_claude_agent_instructions_with_one_copy_of_the_rules(tmp_path):
@@ -2407,7 +2420,7 @@ def test_opencode_2_takes_the_reply_rules_out_of_a_subagent_request_wherever_the
     rest = [text for text in loaded if text != rules]
     assert result["system"] == [
         {"type": "text", "text": "Base prompt."}, instructions_part(*rest), {"type": "text", "text": canonical_subagent_reminder()}]
-    assert result["options"] == {"claudeCodeAgent": "", "claudeCodeInstructions": "\n\n".join(rest)}
+    assert result["options"] == with_subagent_text({"claudeCodeAgent": "", "claudeCodeInstructions": "\n\n".join(rest)})
 
 
 def test_opencode_2_takes_the_global_fallback_rules_out_of_a_subagent_request(tmp_path):
@@ -2471,7 +2484,7 @@ def test_opencode_2_leaves_text_that_is_not_a_known_copy_of_the_rules(tmp_path, 
 
     # Then nothing is taken out
     assert result["system"][:2] == system
-    assert result["options"] == claude_agent_options(system)
+    assert result["options"] == with_subagent_text(claude_agent_options(system))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows compares the file name without case")
@@ -2503,7 +2516,6 @@ def test_opencode_2_compares_the_rules_file_name_without_case_on_windows(tmp_pat
 def test_opencode_2_gives_the_main_session_the_project_rules_when_2_x_loaded_only_the_global_copy(tmp_path):
     # Given a project copy, while 2.x loaded the global install's copy into a main-thread request
     project_rules(tmp_path)
-    project = tmp_path / ".agents" / "instructions" / "reply-rules.md"
     home, global_rules = write_global_rules(tmp_path)
     system = [{"type": "text", "text": "Base prompt."}, instructions_part(f"Instructions from: {global_rules}\nGlobal rules.\n")]
 
@@ -2511,8 +2523,7 @@ def test_opencode_2_gives_the_main_session_the_project_rules_when_2_x_loaded_onl
     results = drive_v2(tmp_path, [{"kind": "context", "sessionID": ROOT_SESSION, "system": system}], home=home)
 
     # Then the global copy goes and the project copy, which wins, is the only one
-    assert results[0]["system"] == [
-        system[0], instructions_part(), {"type": "text", "text": f"Instructions from: {project}\nProject rules.\n"}]
+    assert results[0]["system"] == [system[0], instructions_part(), {"type": "text", "text": picked_project_rules(tmp_path)}]
 
 
 def test_opencode_2_still_gives_a_subagent_its_text_when_the_request_options_are_frozen(tmp_path):
@@ -2556,7 +2567,7 @@ def test_opencode_2_leaves_a_longer_body_that_starts_with_a_known_copy(tmp_path)
 
     # Then nothing is taken out
     assert result["system"][:2] == system
-    assert result["options"] == claude_agent_options(system)
+    assert result["options"] == with_subagent_text(claude_agent_options(system))
 
 
 def rules_without_a_final_line_break(root):
@@ -2578,7 +2589,7 @@ def test_opencode_2_leaves_an_edited_copy_that_goes_on_after_a_single_line_break
 
     # Then nothing is taken out of the part text, its per-source copy or the Claude Agent option
     assert result["system"][:2] == system
-    assert result["options"] == claude_agent_options(system)
+    assert result["options"] == with_subagent_text(claude_agent_options(system))
 
 
 def test_opencode_2_takes_out_a_copy_without_a_final_line_break_before_the_next_source(tmp_path):
@@ -2591,7 +2602,7 @@ def test_opencode_2_takes_out_a_copy_without_a_final_line_break_before_the_next_
 
     # Then the copy goes from the part text, its per-source copy and the Claude Agent option
     assert result["system"][1] == instructions_part(agents_text(tmp_path))
-    assert result["options"] == {"claudeCodeAgent": "", "claudeCodeInstructions": agents_text(tmp_path)}
+    assert result["options"] == with_subagent_text({"claudeCodeAgent": "", "claudeCodeInstructions": agents_text(tmp_path)})
 
 
 def test_opencode_2_treats_an_empty_rules_file_as_no_copy_at_all(tmp_path):
@@ -2609,6 +2620,206 @@ def test_opencode_2_treats_an_empty_rules_file_as_no_copy_at_all(tmp_path):
     # Then nothing is taken out of either, and the main thread gets no empty rules part
     assert child["system"][:2] == system
     assert root["system"] == system
+
+
+MAIN_REMINDER = "Main reminder."
+
+
+def main_reminder_hook(root):
+    """A project reminder hook whose REMINDER constant is MAIN_REMINDER."""
+    target = root / ".agents" / "hooks" / "copilot" / "prompt-reminder" / "prompt_reminder.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(f'REMINDER = (\n    "{MAIN_REMINDER}"\n)\n', encoding="utf-8")
+
+
+def main_context(root, system, options=None, home=None, **flags):
+    """One main-thread request through the context hook, with the driver flags given."""
+    step = {"kind": "context", "sessionID": ROOT_SESSION, "system": system, **flags}
+    if options is not None:
+        step["options"] = options
+
+    return drive_v2(root, [step], home=home)[0]
+
+
+def test_opencode_2_gives_the_main_s_claude_agent_instructions_the_reminder_once_and_one_rules_copy(tmp_path):
+    # Given a main-thread request whose option already holds the project rules 2.x loaded
+    rules = f"Instructions from: {project_rules(tmp_path)}\nProject rules.\n"
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path), rules)]
+
+    # When
+    result = main_context(tmp_path, system, options=claude_agent_options(system))
+
+    # Then the option keeps its one copy and gains the reminder at its end, as the system parts do
+    expected = agents_text(tmp_path) + "\n\n" + rules + "\n\n" + MAIN_REMINDER
+    assert result["options"]["claudeCodeInstructions"] == expected
+    assert result["system"] == [*system, {"type": "text", "text": MAIN_REMINDER}]
+
+
+def test_opencode_2_gives_a_main_option_without_rules_the_picked_copy_once(tmp_path):
+    # Given a main-thread request in which 2.x loaded AGENTS.md but no rules
+    project_rules(tmp_path)
+    project = picked_project_rules(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path))]
+
+    # When
+    result = main_context(tmp_path, system, options=claude_agent_options(system))
+
+    # Then both places gain the project copy once
+    assert result["options"]["claudeCodeInstructions"] == agents_text(tmp_path) + "\n\n" + project
+    assert result["system"] == [*system, {"type": "text", "text": project}]
+
+
+def test_opencode_2_swaps_the_global_copy_for_the_project_copy_in_the_main_option(tmp_path):
+    # Given a project copy, while the main-thread option holds the global copy 2.x loaded
+    project_rules(tmp_path)
+    project = picked_project_rules(tmp_path)
+    home, global_rules = write_global_rules(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."},
+              instructions_part(agents_text(tmp_path), f"Instructions from: {global_rules}\nGlobal rules.\n")]
+
+    # When
+    result = main_context(tmp_path, system, options=claude_agent_options(system), home=home)
+
+    # Then the option ends with the project copy only
+    assert result["options"]["claudeCodeInstructions"] == agents_text(tmp_path) + "\n\n" + project
+
+
+def test_opencode_2_adds_the_reminder_to_the_option_when_agents_md_quotes_it(tmp_path):
+    # Given a main-thread option whose AGENTS.md quotes the reminder word for word in its middle
+    project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    agents = f"Instructions from: {tmp_path / 'AGENTS.md'}\nBefore.\n{MAIN_REMINDER}\nAfter.\n"
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents)]
+
+    # When
+    instructions = main_context(tmp_path, system, options=claude_agent_options(system))["options"]["claudeCodeInstructions"]
+
+    # Then the reminder still goes at its end
+    assert instructions.endswith("\n\n" + MAIN_REMINDER)
+
+
+def test_opencode_2_gives_the_main_option_the_rules_when_only_the_system_parts_carry_them(tmp_path):
+    # Given a main-thread request whose parts hold the project rules while its option does not
+    project_rules(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path), picked_project_rules(tmp_path))]
+    options = {"claudeCodeAgent": "", "claudeCodeInstructions": agents_text(tmp_path)}
+
+    # When
+    result = main_context(tmp_path, system, options=options)
+
+    # Then the option gains the project copy and the parts stay as they were
+    assert result["options"]["claudeCodeInstructions"] == agents_text(tmp_path) + "\n\n" + picked_project_rules(tmp_path)
+    assert result["system"] == system
+
+
+def test_opencode_2_gives_the_main_system_parts_the_rules_when_only_the_option_carries_them(tmp_path):
+    # Given a main-thread request whose option holds the project rules while its parts do not
+    project_rules(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path))]
+    options = {"claudeCodeAgent": "", "claudeCodeInstructions": agents_text(tmp_path) + "\n\n" + picked_project_rules(tmp_path)}
+
+    # When
+    result = main_context(tmp_path, system, options=dict(options))
+
+    # Then the parts gain the project copy and the option stays as it was
+    assert result["system"] == [*system, {"type": "text", "text": picked_project_rules(tmp_path)}]
+    assert result["options"] == options
+
+
+def test_opencode_2_gives_an_unplaced_session_s_option_the_rules_and_no_reminder(tmp_path):
+    # Given a request from a session that cannot be placed, with the option, and a project reminder hook
+    project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path))]
+    step = {"kind": "context", "sessionID": "unknown", "system": system, "options": claude_agent_options(system)}
+
+    # When
+    result = drive_v2(tmp_path, [step])[0]
+
+    # Then the option gains the picked copy, and the reminder goes nowhere
+    assert result["options"]["claudeCodeInstructions"] == agents_text(tmp_path) + "\n\n" + picked_project_rules(tmp_path)
+    assert MAIN_REMINDER not in json.dumps(result)
+
+
+@pytest.mark.parametrize("session", [CHILD_SESSION, ROOT_SESSION])
+def test_opencode_2_still_changes_the_system_parts_when_reading_the_option_throws(tmp_path, session):
+    # Given a request whose option getter throws on every read
+    project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path))]
+    step = {"kind": "context", "sessionID": session, "system": system, "options": claude_agent_options(system), "throwing": True}
+
+    # When
+    result = drive_v2(tmp_path, [step])[0]
+
+    # Then the system parts gain what they gain without the option
+    added = [canonical_subagent_reminder()] if session == CHILD_SESSION else [picked_project_rules(tmp_path), MAIN_REMINDER]
+    assert result["system"] == [*system, *({"type": "text", "text": text} for text in added)]
+
+
+def test_opencode_2_starts_an_empty_claude_agent_option_with_no_blank_line(tmp_path):
+    # Given requests whose option is empty, as instructions() returns when no part after the first has a source to send
+    project_rules(tmp_path)
+    project = picked_project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}]
+    empty = {"claudeCodeAgent": "", "claudeCodeInstructions": ""}
+
+    # When
+    child = subagent_context(tmp_path, system, options=dict(empty))
+    root = main_context(tmp_path, system, options=dict(empty))
+
+    # Then each option starts with the first text it gains
+    assert child["options"]["claudeCodeInstructions"] == canonical_subagent_reminder()
+    assert root["options"]["claudeCodeInstructions"] == project + "\n\n" + MAIN_REMINDER
+
+
+@pytest.mark.parametrize("flag", ["frozen", "getters"])
+def test_opencode_2_still_gives_the_main_thread_its_system_parts_when_the_options_refuse_a_write(tmp_path, flag):
+    # Given a main-thread request whose options object refuses every write
+    project_rules(tmp_path)
+    project = picked_project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path))]
+    options = claude_agent_options(system)
+
+    # When
+    result = main_context(tmp_path, system, options=dict(options), **{flag: True})
+
+    # Then the system parts gain the rules and the reminder, and the option is left as it was
+    assert result["system"] == [*system, {"type": "text", "text": project}, {"type": "text", "text": MAIN_REMINDER}]
+    assert result["options"] == options
+
+
+def test_opencode_2_leaves_a_main_request_without_the_option_as_before(tmp_path):
+    # Given a main-thread request on another provider, with no Claude Agent option
+    project_rules(tmp_path)
+    project = picked_project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}]
+
+    # When
+    result = main_context(tmp_path, system)
+
+    # Then no option appears and the system parts gain what they always did
+    assert result["options"] is None
+    assert result["system"] == [*system, {"type": "text", "text": project}, {"type": "text", "text": MAIN_REMINDER}]
+
+
+@pytest.mark.parametrize("session", [CHILD_SESSION, ROOT_SESSION])
+def test_opencode_2_adds_nothing_twice_when_the_hook_runs_again_on_one_request(tmp_path, session):
+    # Given a request with the Claude Agent option, whose hook runs once and then twice
+    project_rules(tmp_path)
+    main_reminder_hook(tmp_path)
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents_text(tmp_path))]
+    step = {"kind": "context", "sessionID": session, "system": system, "options": claude_agent_options(system)}
+
+    # When
+    once, twice = drive_v2(tmp_path, [step, {**step, "runs": 2}])
+
+    # Then the second run changes nothing
+    assert (twice["system"], twice["options"]) == (once["system"], once["options"])
 
 
 def test_opencode_2_hands_no_reply_text_from_a_subagent_session(tmp_path):

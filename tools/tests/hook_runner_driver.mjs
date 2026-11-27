@@ -20,7 +20,8 @@
 //       {"kind": "message", "input": {...}, "output": {...}},
 //       {"kind": "text", "input": {...}, "output": {"text": "..."}},
 //       {"kind": "todo", "input": {"todos": [...]}},
-//       {"kind": "context", "sessionID": "...", "system": [...], "options": {...}, "frozen": true},
+//       {"kind": "context", "sessionID": "...", "system": [...], "options": {...},
+//        "frozen": true, "getters": true, "throwing": true, "runs": 2},
 //       {"kind": "lookups"},
 //       {"kind": "fetches"},
 //       {"kind": "write", "path": "relative/name.py", "content": "..."},
@@ -35,10 +36,13 @@
 // with the number of session.get calls made so far. A text step answers
 // {"ok": true, "text": "..."} with the text the plugin left on the output. A
 // context step hands the 2.x session context hook the system parts it names,
-// none when absent, and the request options it names, none when absent and
-// frozen when "frozen" is true, and answers
+// none when absent, and the request options it names, none when absent,
+// frozen when "frozen" is true, read-only by getters when "getters" is true
+// and unreadable when "throwing" is true, runs the hook "runs" times on that
+// one event, once when absent, and answers
 // {"ok": true, "system": [...], "options": {...}} with the parts and the
-// options the plugin left, options null when the step named none. A fetches
+// options the plugin left, options null when the step named none and
+// "unreadable" when they throw on read. A fetches
 // step answers {"ok": true, "limits": [...]} with the limit each
 // session.messages call asked for so far, null for a call that asked for the
 // whole history.
@@ -158,6 +162,28 @@ if (job.v2) {
   handler = hooks["tool.execute.before"]
 }
 
+// The options of a context step: frozen when "frozen" is true, with every key
+// a getter that refuses a write when "getters" is true, and with every key a
+// getter that throws on read when "throwing" is true.
+const contextOptions = (step) => {
+  if (step.frozen) return Object.freeze(step.options)
+  if (!step.getters && !step.throwing) return step.options
+
+  const options = {}
+
+  for (const [key, value] of Object.entries(step.options)) {
+    const get = step.throwing
+      ? () => {
+          throw new Error("unreadable option")
+        }
+      : () => value
+
+    Object.defineProperty(options, key, { get, enumerable: true })
+  }
+
+  return options
+}
+
 const results = []
 
 for (const step of job.steps) {
@@ -195,12 +221,16 @@ for (const step of job.steps) {
     const event = {
       system: step.system ?? [],
       ...(step.sessionID ? { sessionID: step.sessionID } : {}),
-      ...(step.options ? { options: step.frozen ? Object.freeze(step.options) : step.options } : {}),
+      ...(step.options ? { options: contextOptions(step) } : {}),
     }
     const callback = hooks["session.context"]
 
-    if (typeof callback === "function") await callback(event)
-    results.push({ ok: true, system: event.system, options: event.options ?? null })
+    for (let run = 0; run < (step.runs ?? 1); run++) {
+      if (typeof callback === "function") await callback(event)
+    }
+    const options = step.throwing ? "unreadable" : event.options ? { ...event.options } : null
+
+    results.push({ ok: true, system: event.system, options })
     continue
   }
 

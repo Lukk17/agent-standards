@@ -196,12 +196,17 @@ Reading the tables row by row:
   ([instructions.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/provider/claude-agent/instructions.ts),
   where `INSTRUCTIONS_OPTION = "claudeCodeInstructions"` in
   [system-prompt.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/provider/claude-agent/language-model/system-prompt.ts),
-  fetched 2026-11-26). So for a subagent the hook also takes the rules out of `claudeCodeInstructions`, and leaves a
-  main-thread request's copy and a request without that option as they are. That provider skips every system message
-  on a chat request and sends `ClaudeSystemPrompt.make(agent, instructions)` instead
+  fetched 2026-11-26). That provider skips every system message on a chat request and sends
+  `ClaudeSystemPrompt.make(agent, instructions)` instead
   ([claude-agent-language-model.ts](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/provider/claude-agent/language-model/claude-agent-language-model.ts)),
-  so a part the plugin adds to `event.system`, the subagent text and the main-thread reminder included, does not reach
-  a Claude Agent model. Read in the source, not measured.
+  so when `claudeCodeInstructions` is a string the hook treats it as a second place the model reads and changes it
+  the way it changes the system parts. For a subagent it takes the rules out and puts the subagent text at the end. For
+  the main thread and an unplaced session it takes out every copy that is not the picked file and adds the picked copy
+  when the option does not carry it, so the option ends with exactly one copy of the rules, the right one, and for the
+  main thread alone it then adds the main-thread reminder. Each text goes in once, after a blank line, or alone when the option is empty, which
+  `instructions()` returns when no part after the first has a source to send, and which `make` skips with
+  `if (instructions) blocks.push(instructions)`. A request without the option, or with an options object that refuses
+  a write, keeps its option as it was, and its system parts still change. Read in the source, not measured.
 - The per-agent tool permissions are the generator's `permission` block. OpenCode and Kilo Code read a subagent's
   `tools` map as overrides on top of everything it already has, so a read-only definition listing only `read`, `grep`
   and `glob` still had `edit` and `bash`. The generator now writes `edit: deny` unless `write` or `edit` is listed and
