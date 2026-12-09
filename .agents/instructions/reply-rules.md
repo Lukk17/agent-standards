@@ -14,9 +14,9 @@ Follow-ups hang under the parent number with a dot suffix, like 13.1.
 
 When the user numbers his points (1, 2, 3), answer under exactly his numbers. Never renumber them into another scheme such as 82.1.
 
-Numbers go on points that ask something or need a decision.
+Numbers go on points that ask something or need a decision, and on each new topic.
 
-Numbered lists may also mark referenceable points that need no answer.
+Inside a point, write normal paragraphs. Numbered subpoints are only for separate items the user may answer one by one, never for cutting one explanation or one plan into single sentences.
 
 A numbered heading that asks something ends with a question mark.
 
