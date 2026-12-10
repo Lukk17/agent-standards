@@ -76,11 +76,12 @@ have disabled them, or may not have the keys set yet.
 
 The project MCP files are real files, not templates, so there is nothing to rename:
 
-- `.mcp.json` (key `mcpServers`) for Claude Code and the GitHub Copilot CLI, which ships with `context7` alone
 - `opencode.json` (key `mcp`) for OpenCode and Kilo Code
 - `.codex/config.toml` (`[mcp_servers.*]` tables) for Codex
 - `.vscode/mcp.json` (key `servers`) for GitHub Copilot in VS Code
-- `.github/mcp.json` (key `mcpServers`), the GitHub Copilot CLI fallback, read only in a folder that has no `.mcp.json`
+- `.github/mcp.json` (key `mcpServers`) for the GitHub Copilot CLI
+
+Claude Code takes every MCP server as an `mcp-<server>` plugin, listed in `.claude/settings.json`. No root `.mcp.json` ships. Report one if the project has it, because the Copilot CLI reads it in place of `.github/mcp.json`.
 
 Report which of those exist. Do not assume any particular server should be present, just report what is there.
 
@@ -223,7 +224,7 @@ failure mark for wiring that is genuinely broken or missing.
 - [ ] No `.claude/skills` link and no agent-standards copy in `.claude/agents` left from an older import
 - [ ] Preflight gate wired (the scripts in `.agents/hooks/` plus the hook config your runtime reads)
 - [ ] Python 3 on the path (version quoted, or "FAIL: gate wired but disarmed")
-- [ ] MCP runtime checked (names, or "none active") and the five config files accounted for
+- [ ] MCP runtime checked (names, or "none active") and the four config files accounted for
 - [ ] `/tasks.md` ignored (already there, or added by a subagent)
 - [ ] docs/MCP_SETUP.md trimmed to the active servers (show the subagent's diff, or "no trim needed")
 - [ ] OpenSpec callable (slash command name, version if available)

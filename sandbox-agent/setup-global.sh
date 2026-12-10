@@ -582,7 +582,7 @@ install_claude() {
   install_config "$CLAUDE_INSTRUCTIONS" "$CLAUDE_IMPORT" "$CLAUDE_IMPORT"
   install_claude_plugins
 
-  log_info "Claude Code gets no MCP server at user scope; each project declares its own in its .mcp.json"
+  log_info "Claude Code gets no MCP server at user scope. Each project installs its own mcp-<server> plugins at project scope"
 }
 
 install_codex() {

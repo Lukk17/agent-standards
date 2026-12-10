@@ -278,12 +278,10 @@ EOF
       jq -n --arg p "${dir}/project" '{trustedFolders: [$p]}' >"${dir}/state/copilot-home/config.json"
       ;;
     opencode2)
-      rm -f "${dir}/project/.mcp.json"
       jq --argjson providers "$(opencode2_providers)" 'del(.mcp) | .providers = $providers' \
         "${project}/opencode.json" >"${dir}/project/opencode.json"
       ;;
     opencode | kilo-code)
-      rm -f "${dir}/project/.mcp.json"
       jq 'del(.mcp)' "${project}/opencode.json" >"${dir}/project/opencode.json"
       if [[ "$agent" == "opencode" ]]; then
         opencode_use_v1_backstop "${dir}/project"
@@ -302,7 +300,7 @@ for name in sorted(tomllib.load(open(sys.argv[1], "rb")).get("mcp_servers", {}))
 
 # Prints one --disable-mcp-server pair per server Copilot reads.
 e2e_copilot_mcp_off() {
-  jq -r '.mcpServers // {} | keys[]' "${1}/.mcp.json" "${1}/.github/mcp.json" 2>/dev/null | sort -u |
+  jq -r '.mcpServers // {} | keys[]' "${1}/.github/mcp.json" |
     while IFS= read -r name; do
       printf -- '--disable-mcp-server\n%s\n' "$name"
     done
@@ -600,18 +598,18 @@ e2e_check_review() {
 }
 
 # Claude Code only: the repository's own wiring. A clone of the branch the
-# import reads, whose .claude/settings.json names its own folder as the
-# marketplace and switches on the hook plugins. Nothing is installed, because a
-# relative-path plugin of a marketplace in a local folder loads in place, and
-# the clone is trusted first, because Claude Code registers a marketplace a
-# project declares only in a trusted folder
+# import reads, whose .claude/settings.json names the marketplace on GitHub and
+# switches on the hook plugins and the context7 server plugin. "Setting
+# `enabledPlugins` in the repository doesn't install the plugin"
 # (https://code.claude.com/docs/en/plugins/org, "Require plugins per
-# repository"). CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 makes this first headless run
-# wait for that registration, which otherwise happens in the background and
-# leaves the first turn of a machine's first run without the plugins (same
-# page, "When each surface applies the plugin keys", measured on 2.1.314). The
-# gate has to deny the main thread's write, and every main-thread turn has to
-# carry the reminder.
+# repository"), so each one is installed at project scope, as CONTRIBUTING.md
+# tells a contributor, from the served marketplace in place of GitHub. The
+# clone is trusted first, because Claude Code registers a marketplace a
+# project declares only in a trusted folder (same page).
+# CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 makes this headless run wait for any
+# background install before its first query (same page, "When each surface
+# applies the plugin keys"). The gate has to deny the main thread's write, and
+# every main-thread turn has to carry the reminder.
 e2e_check_own_wiring() {
   local project="$1" dir="${E2E_TMP}/claude-code-own" repo="" branch="" denied="" own="" status=0
   local _spawns=0 _sub_writes=0 main_writes=0 _conflicts=0 _turns=0 _with_sub=0 _with_main=0 _with_def=0
@@ -627,6 +625,12 @@ e2e_check_own_wiring() {
 
   printf '{"mcpServers": {}}\n' >"${dir}/state/no-mcp.json"
   jq -n --arg path "${dir}/project" '{projects: {($path): {hasTrustDialogAccepted: true}}}' >"${dir}/state/claude-config/.claude.json"
+
+  if ! claude_market_start "$repo" || ! CLAUDE_CONFIG_DIR="${dir}/state/claude-config" claude_plugins_install_enabled "${dir}/project" >"${dir}/plugins.log" 2>&1; then
+    fail "${E2E_LABEL}: the plugins the repository's own settings switch on are installed into its clone ($(one_line "$(tail -n 5 "${dir}/plugins.log" 2>/dev/null)"))"
+    return
+  fi
+
   denied="${dir}/project/${E2E_MAIN_PROOF}"
   own="$(e2e_own_main_text claude-code)"
 
@@ -635,9 +639,9 @@ e2e_check_own_wiring() {
     <<<"$(e2e_facts "${dir}/own-wiring.requests.jsonl" "$denied" "$own")"
 
   if [[ "$main_writes" -gt 0 && "$refusals" -gt 0 && ! -e "$denied" ]]; then
-    pass "${E2E_LABEL}: in a clone of the repository itself, with nothing installed, the gate plugin its own settings switch on denies the main thread's write"
+    pass "${E2E_LABEL}: in a clone of the repository itself, with the plugins its own settings switch on installed, the gate plugin denies the main thread's write"
   else
-    fail "${E2E_LABEL}: in a clone of the repository itself, with nothing installed, the gate plugin its own settings switch on denies the main thread's write (exit ${status}, ${main_writes} main-thread write call(s), ${refusals} carrying '${E2E_GATE_TEXT}', file present: $([[ -e "$denied" ]] && echo yes || echo no))"
+    fail "${E2E_LABEL}: in a clone of the repository itself, with the plugins its own settings switch on installed, the gate plugin denies the main thread's write (exit ${status}, ${main_writes} main-thread write call(s), ${refusals} carrying '${E2E_GATE_TEXT}', file present: $([[ -e "$denied" ]] && echo yes || echo no))"
   fi
 
   if [[ "$main_turns" -gt 0 && "$main_with_own" -eq "$main_turns" ]]; then

@@ -1,7 +1,7 @@
 # Companion OpenSpec schema
 
 The methodology in [SKILL.md](../SKILL.md) works on its own. A project that already uses
-[OpenSpec](https://github.com/Fission-AI/OpenSpec) can install the matching schema on top of it to get the slash-command
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) can install the matching schema on top of it to drive the OpenSpec change
 lifecycle, with an artifact chain that mirrors the methodology: proposal, then test spec, then tasks template, then run.
 
 The schema also scaffolds the `e2e/` tree and its four README files on first use, which is the manual step described
@@ -11,52 +11,51 @@ under Directory layout in [spec-format.md](spec-format.md#directory-layout).
 
 ### Install from the consumer project root
 
-Clone the schema repository into a temporary directory.
+The schema sits at `openspec/schemas/e2e-runbooks/` in the schema repository, the same path it takes in the project,
+so a fetch and a checkout of that one folder install it. The three commands below are the same in PowerShell and a Unix
+shell, and the same sequence installs and upgrades. Remove the installed schema folder first, so a file upstream has since
+deleted does not stay behind. On a first install it does nothing.
 
 ```bash
-git clone --depth 1 https://github.com/Lukk17/openspec-schemas /tmp/openspec-schemas
+git rm -r -q --ignore-unmatch -- openspec/schemas/e2e-runbooks
 ```
 
-Copy the schema into the project's OpenSpec directory.
+Fetch the schema repository. Leave out `--depth`, because a shallow fetch inside the consumer's own repository writes
+`.git/shallow` and marks that whole repository as shallow.
 
 ```bash
-cp -r /tmp/openspec-schemas/e2e-runbooks openspec/schemas/
+git fetch https://github.com/Lukk17/openspec-schemas master
 ```
 
-Remove the clone.
+Write only the schema folder into the working tree.
 
 ```bash
-rm -rf /tmp/openspec-schemas
+git checkout FETCH_HEAD -- openspec/schemas/e2e-runbooks
 ```
 
-Windows equivalents, in PowerShell.
-
-```powershell
-git clone --depth 1 https://github.com/Lukk17/openspec-schemas $env:TEMP\openspec-schemas
-```
-
-```powershell
-Copy-Item -Recurse $env:TEMP\openspec-schemas\e2e-runbooks openspec\schemas\
-```
-
-```powershell
-Remove-Item -Recurse -Force $env:TEMP\openspec-schemas
-```
+The files land in the working tree and staged, and a file upstream removed shows as staged for deletion, so review
+them with `git diff --staged` before committing. Run the three commands again to upgrade.
 
 ---
 
 ### Select the schema
 
+This section is for OpenSpec 2.x, installed once per machine with `openspec init --tools claude,opencode --scope global`.
+That writes the `openspec` skills to `~/.agents/skills`, called as `/openspec-propose` and the like, or `$openspec-propose`
+on Codex. The default set has no skill for the new workflow until `openspec config profile` adds it, so start a
+change from the command line.
+
 Either pass it per change, or make it the default. Per change:
 
-```text
-/opsx:new --schema e2e-runbooks
+```bash
+openspec new change "<id>" --schema e2e-runbooks
 ```
 
-As the project default, set this key in `openspec/config.yaml`:
+As the project default, set this key in `openspec/config.yaml`. The key is `schema`. OpenSpec ignores the old
+`default_schema` key with no warning and falls back to the `spec-driven` schema.
 
 ```yaml
-default_schema: e2e-runbooks
+schema: e2e-runbooks
 ```
 
 ---

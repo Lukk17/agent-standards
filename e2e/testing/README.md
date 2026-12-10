@@ -86,6 +86,6 @@ own What this verifies section, because it bounds what a PASS verdict means.
 
 ### Adding a new test
 
-With OpenSpec initialised, run `openspec new change "add-<capability>-test" --schema e2e-runbooks`, or `/opsx:propose`
-when `default_schema: e2e-runbooks` is configured. Otherwise hand-write the spec and tasks-template pair following the
-methodology in the [e2e-runbooks skill](../../.agents/skills/e2e-runbooks/SKILL.md).
+With OpenSpec set up, run `openspec new change "add-<capability>-test" --schema e2e-runbooks`, or `/openspec-propose`
+(`$openspec-propose` on Codex) when `schema: e2e-runbooks` is set in `openspec/config.yaml`. Otherwise hand-write the
+spec and tasks-template pair following the methodology in the [e2e-runbooks skill](../../.agents/skills/e2e-runbooks/SKILL.md).

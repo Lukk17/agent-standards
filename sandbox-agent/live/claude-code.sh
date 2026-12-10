@@ -49,8 +49,9 @@ CANARY_PROBLEM=""
 MARKET_URL=""
 GIT_HTTP_PID=""
 
-# --strict-mcp-config with the filtered .mcp.json keeps every other server out,
-# so each request carries the tool descriptions of one small server only.
+# --strict-mcp-config with the filtered .github/mcp.json, upstream shipping no
+# .mcp.json, keeps every other server out, so each request carries the tool
+# descriptions of one small server only.
 # The project import installs the Claude Code plugins at project scope, so the
 # configuration directory every later run reads is named before it runs.
 agent_before_import() {
@@ -74,7 +75,7 @@ agent_configure() {
   export DISABLE_AUTOUPDATER=1
 
   mkdir -p "$CLAUDE_CONFIG_DIR"
-  mcp_json_only_probe_server "${PROJECT}/.mcp.json" mcpServers > "$MCP_CONFIG"
+  mcp_json_only_probe_server "${PROJECT}/.github/mcp.json" mcpServers > "$MCP_CONFIG"
 }
 
 agent_invoke() {

@@ -112,11 +112,14 @@ def test_every_server_plugin_carries_the_block_of_its_map_entry_inline(by_name):
         assert plugins[f"mcp-{name}"]["source"] == gen.ENTRY_ONLY_SOURCE
 
 
-def test_the_root_mcp_file_starts_context7_alone_with_the_block_of_its_plugin(by_name):
-    root = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+def test_the_repository_ships_no_root_mcp_file_for_the_copilot_cli_to_prefer():
+    assert not (REPO_ROOT / ".mcp.json").exists()
 
-    assert list(root) == ["context7"]
-    assert by_name["mcp-context7"]["mcpServers"] == root
+
+def test_the_copilot_cli_file_sends_the_context7_key_the_way_its_plugin_does(by_name):
+    copilot = json.loads((REPO_ROOT / ".github" / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+
+    assert copilot["context7"] == by_name["mcp-context7"]["mcpServers"]["context7"]
 
 
 def test_every_entry_carries_the_listing_fields_of_the_map(committed):
@@ -304,7 +307,6 @@ def build_lab(root: pathlib.Path) -> pathlib.Path:
     agent(root, "pro", ["shared", "own"])
     agent(root, "front", ["shared", "solo"])
     write(root / ".agents" / "hooks" / "gate" / "gate.py", "print()\n")
-    write(root / ".mcp.json", json.dumps({"mcpServers": {"docs": {"type": "http", "url": "https://docs.example"}}}))
     write(root / "tools" / "plugins.yaml", MAP)
     return root
 
@@ -361,8 +363,7 @@ def test_the_fixture_repository_renders_with_the_wiring_of_its_hook_entry(lab):
         pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', ".agents/hooks/gate/gate.py", "hook 'gate' on PreToolUse names a script by its project path", id="hook-by-project-path"),
         pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', "gate.py", "hook 'gate' on PreToolUse must run exactly one script from", id="hook-without-plugin-root"),
         pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', '"${CLAUDE_PLUGIN_ROOT}"/other.py', "hook 'gate' on PreToolUse runs other.py, which .agents/hooks/gate does not hold", id="hook-script-missing"),
-        pytest.param(DOCS_ENTRY, "", "server 'docs' in the root .mcp.json has no server entry", id="server-without-entry"),
-        pytest.param('url: "https://docs.example"}', 'url: "https://docs.example/v2"}', "server 'docs' in the root .mcp.json differs from the block of its server entry", id="root-block-differs"),
+        pytest.param(DOCS_ENTRY, DOCS_ENTRY + DOCS_ENTRY, "server 'docs' has 2 server entries", id="server-entered-twice"),
     ],
 )
 def test_a_broken_map_names_the_rule_it_breaks(lab, old, new, expected):

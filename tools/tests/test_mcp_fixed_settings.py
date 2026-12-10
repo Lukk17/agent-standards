@@ -3,7 +3,9 @@
 A value in a server's env block that holds no substitution, such as
 N8N_MCP_TELEMETRY_DISABLED set to "true", is a setting and not the default of
 a variable a user may override. Each MCP file that declares the server, and
-each `claude mcp add` line of the documents that adds it, carries it unchanged.
+each `claude mcp add` line of the documents that adds it, at project or local
+scope, carries it unchanged. Claude Code takes every shipped server from its
+plugin, so the documents need not show such a line for every server.
 """
 
 import json
@@ -16,13 +18,12 @@ from plugin_model import MAP_FILE, load_map
 from tests.conftest import REPO_ROOT
 
 JSON_FILES = {
-    ".mcp.json": ("mcpServers", "env"),
     ".github/mcp.json": ("mcpServers", "env"),
     ".vscode/mcp.json": ("servers", "env"),
     "opencode.json": ("mcp", "environment"),
 }
 
-MCP_ADD_PREFIX = ["claude", "mcp", "add", "--scope", "project"]
+MCP_ADD_PREFIXES = (["claude", "mcp", "add", "--scope", "project"], ["claude", "mcp", "add", "--scope", "local"])
 ENV_OPTIONS = frozenset({"-e", "--env"})
 
 
@@ -48,12 +49,13 @@ def shipped_env() -> dict[str, dict[str, dict[str, str]]]:
 
 def add_command_env(line: str) -> tuple[str, dict[str, str]] | None:
     """The server a `claude mcp add` line adds and the values its env options set, or None for any other line."""
-    if not line.strip().startswith(" ".join(MCP_ADD_PREFIX) + " "):
+    prefix = next((prefix for prefix in MCP_ADD_PREFIXES if line.strip().startswith(" ".join(prefix) + " ")), None)
+    if prefix is None:
         return None
     words = shlex.split(line)
-    options = words[len(MCP_ADD_PREFIX) + 1 : words.index("--") if "--" in words else len(words)]
+    options = words[len(prefix) + 1 : words.index("--") if "--" in words else len(words)]
     values = [options[index + 1] for index, word in enumerate(options[:-1]) if word in ENV_OPTIONS]
-    return words[len(MCP_ADD_PREFIX)], dict(value.split("=", 1) for value in values)
+    return words[len(prefix)], dict(value.split("=", 1) for value in values)
 
 
 def documented_env() -> list[tuple[str, str, dict[str, str]]]:
@@ -80,6 +82,7 @@ def documented_env() -> list[tuple[str, str, dict[str, str]]]:
             id="long-option-and-an-equals-sign-in-the-value",
         ),
         pytest.param("claude mcp add --scope project docs -- npx docs-mcp@1.2.3", ("docs", {}), id="no-env"),
+        pytest.param("claude mcp add --scope local docs -e 'QUIET=true' -- npx docs-mcp@1.2.3", ("docs", {"QUIET": "true"}), id="local-scope"),
         pytest.param("claude mcp remove --scope project docs", None, id="another-claude-command"),
     ],
 )
@@ -108,7 +111,6 @@ def test_every_documented_add_command_carries_the_fixed_settings_of_its_server()
     settings = fixed_settings()
     documented = documented_env()
 
-    assert {server for _document, server, _env in documented} >= set(settings)
     for document, server, env in documented:
         for key, value in settings.get(server, {}).items():
             assert env.get(key) == value, f"{document}: {server} sets {key}={env.get(key)!r}"

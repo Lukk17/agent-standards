@@ -54,13 +54,14 @@ the same CI workflow first, so a release runs the container suite as well.
 - Generator output in sync. If you edit any canonical subagent under `subagents/`, re-run
   `python tools/gen_subagents.py` and commit the regenerated copies under `.claude/agents/`, `.agents/agents/`,
   `.codex/agents/`, and `.github/agents/`. CI runs `--check` and fails on drift.
-- JSON validity for `.mcp.json`, `opencode.json`, `.vscode/mcp.json`, `.github/mcp.json`, `.claude/settings.json`,
+- JSON validity for `opencode.json`, `.vscode/mcp.json`, `.github/mcp.json`, `.claude/settings.json`,
   and `.github/hooks/preflight.json` if you touch those, and TOML validity for `.codex/config.toml`.
-- Pinned MCP servers. Every server command names one exact version, the same one in every file, chosen as "Updating a pinned server" in [docs/MCP_SETUP.md](docs/MCP_SETUP.md) says, and [.mcp.json](.mcp.json) keeps `context7` alone.
+- Pinned MCP servers. Every server command names one exact version, the same one in every file, chosen as "Updating a pinned server" in [docs/MCP_SETUP.md](docs/MCP_SETUP.md) says, and no root `.mcp.json` ships, because the Copilot CLI would read it in place of [.github/mcp.json](.github/mcp.json).
 - Tests for the shared hooks. If you change any script in [.agents/hooks/](.agents/hooks/), add or
   update the matching case in [tools/tests/](tools/tests/). CI runs the suite. Keep every hook standard library only,
   because they run on `-S -E`, and keep `argparse` out of them, because it exits 2 on a usage error and 2 is
   the deny code.
+- A removed hook leaves no copy behind. A refresh in [docs/AGENTS-UPDATE.md](docs/AGENTS-UPDATE.md) adds and updates files and never deletes one, and the runner keeps starting every hook folder it finds, so removing a hook also adds its folder to every removal step of that guide, for both shells: `.agents/hooks/<hook>` in the `.agents` refresh, and `.opencode/hooks/<hook>` in the `.opencode` refresh and in its copy under "OpenCode 2.x with everything in .opencode" in [README.md](README.md).
 - Dependencies declared once. [tools/pyproject.toml](tools/pyproject.toml) is the only file where a dependency or
   a version is written by hand, and no lock file sits beside it. Every version is an exact pin: the runtime ones
   under `[project.dependencies]`, the test ones in the `dev` dependency group, and the build backend under
@@ -145,7 +146,7 @@ python tools/check-shared-wording.py
 Check that every JSON configuration and hook file parses:
 
 ```bash
-python -c "import json; [json.load(open(f)) for f in ['.mcp.json','opencode.json','.vscode/mcp.json','.github/mcp.json','.claude/settings.json','.github/hooks/preflight.json']]"
+python -c "import json; [json.load(open(f)) for f in ['opencode.json','.vscode/mcp.json','.github/mcp.json','.claude/settings.json','.github/hooks/preflight.json']]"
 ```
 
 Check that the Codex configuration parses:
@@ -261,7 +262,7 @@ Give the source a top-level `level`, unquoted, beside `version`: a whole number 
 
 Write the description in the third person, at 300 to 386 characters, so the generated description, with its 14-character level sentence, stays at 300 to 400. Open it with "Use when the user ..." and the phrases a user would actually say, then say what the agent does, and end with exactly one "Not for X, use `agent`" pointer naming the agent that owns the nearest neighbouring job. This rule belongs to subagents alone, and the shorter limit of a skill description does not apply here. [tools/tests/test_gen_subagents.py](tools/tests/test_gen_subagents.py) checks the opening, the single pointer and the length on every canonical subagent, and the length of every generated description. The version rule for skills applies here unchanged: the major version or versions the agent targets where it matters, and no date, no "current" claim, no real commit hash or digest and no new exact patch-version pin.
 
-List in `skills` only the three to six skills the role uses on every run. Claude Code preloads every listed skill and "the full skill content is injected, not only the description" ([Claude Code subagents, frontmatter fields](https://code.claude.com/docs/en/sub-agents)), so a long list spends the context window before the agent reads any code. Name a stack skill in the body instead, as one to load when the change touches that stack. Never write a skill path into the body: the generator's Preloaded skills section tells the agent to load a skill by name or to read `<name>/SKILL.md` from the skills folder it was installed with, which is `.agents/skills/` in a project and the global skills folder under [docs/GLOBAL_SETUP.md](docs/GLOBAL_SETUP.md). Give the agent every tool its routine needs and no other, and never promise work in the body that needs a tool the `tools` list does not grant. A subagent cannot ask the user mid-run, so it stops and returns the open question to its caller, and it stops and returns the proposed command for anything that changes production, deploys, rolls back, kills, evicts, sends load or attack traffic, or closes or merges a tracker item.
+List in `skills` only the three to six skills the role uses on every run. Claude Code preloads every listed skill and "the full skill content is injected, not only the description" ([Claude Code subagents, frontmatter fields](https://code.claude.com/docs/en/sub-agents)), so a long list spends the context window before the agent reads any code. Name a stack skill in the body instead, as one to load when the change touches that stack. Never write a skill path into the body: the generator's Preloaded skills section tells a Claude Code agent that its listed skills are preloaded and to read an on-demand skill from the plugin cache, and tells every other agent to load a skill by name or to read `<name>/SKILL.md` from the skills folder of its layout, which is `.opencode/skills/` in a project that has no `.agents` folder, `.agents/skills/` in any other project, and the global skills folder under [docs/GLOBAL_SETUP.md](docs/GLOBAL_SETUP.md). Give the agent every tool its routine needs and no other, and never promise work in the body that needs a tool the `tools` list does not grant. A subagent cannot ask the user mid-run, so it stops and returns the open question to its caller, and it stops and returns the proposed command for anything that changes production, deploys, rolls back, kills, evicts, sends load or attack traffic, or closes or merges a tracker item.
 
 The generator validates before it writes. Every name in the `skills` list needs a folder under `.agents/skills/`,
 every name in `tools` has to be one it knows, and a `model` key is rejected outright: a subagent never pins a model,
@@ -295,7 +296,7 @@ refuses to load it.
 - a skill becomes the plugin named for it, with its folder as the plugin source and its `metadata.version` as the plugin version;
 - a subagent becomes `agent-<name>`, with its own folder of the generated Claude Code tree as the source, its canonical `version`, and the skills it preloads as its dependencies;
 - a hook in the `hooks` list of the map becomes `hook-<name>`, with its folder under [.agents/hooks/](.agents/hooks/) as the source and its `wiring` inline: the events, matchers, timeouts and commands, each command starting with `cd "${CLAUDE_PROJECT_DIR}"` and running one script of that folder from `"${CLAUDE_PLUGIN_ROOT}"/`. Its version and description live in the same entry, and [.claude/settings.json](.claude/settings.json) switches every hook plugin on for this repository and wires no hook itself, which [tools/tests/test_claude_wiring.py](tools/tests/test_claude_wiring.py) holds it to;
-- a server in the `servers` list of the map becomes `mcp-<server>` with its `block` inline, and its version and description live in the same entry. [.mcp.json](.mcp.json) holds `context7` alone, with the same block as its entry.
+- a server in the `servers` list of the map becomes `mcp-<server>` with its `block` inline, and its version and description live in the same entry. [.claude/settings.json](.claude/settings.json) switches on `mcp-context7`, and the `context7` block of [.github/mcp.json](.github/mcp.json) is the same block as its entry, which [tools/tests/test_claude_wiring.py](tools/tests/test_claude_wiring.py) and [tools/tests/test_gen_plugins.py](tools/tests/test_gen_plugins.py) hold them to.
 
 Every entry also carries `author`, `homepage`, `repository` and `license` from the `marketplace` block of the map, and `keywords` and `tags` the generator derives from the kind of plugin, the bundle that holds it and its name, so none of them is written by hand.
 
@@ -321,10 +322,77 @@ A consumer installs a plugin at project scope, or with the user scope for every 
 
 ### Claude Code plugins on a contributor's machine
 
-This repository's own [.claude/settings.json](.claude/settings.json) declares the marketplace `agent-standards` as its own folder and switches on the hook plugins from it. On a machine that also installed plugins from the upstream marketplace with the user scope, two things follow:
+This repository's own [.claude/settings.json](.claude/settings.json) names the marketplace `agent-standards` by its GitHub repository, the source every consumer install records, and switches on the eight hook plugins and `mcp-context7`. Claude Code keeps one record per marketplace name for the whole machine: "There is one `known_marketplaces.json` per user, so a marketplace you add in one project is available in every project" ([plugin loading](https://code.claude.com/docs/en/plugins/loading), "Check which stage a plugin reached"). A folder source here would replace the GitHub one in every project on your machine, so this repository uses GitHub too.
 
-1. A session in this repository replaces the registration of `agent-standards` made from GitHub with this folder, for the whole machine, measured in the sandbox on Claude Code 2.1.314. Every project then reads its plugins from your clone. `claude plugin marketplace list` names the source that is registered, and "Updating the Claude Code plugins" in [docs/GLOBAL_SETUP.md](docs/GLOBAL_SETUP.md) has the way back.
-2. [.claude/skills](.claude/skills) links the working copy of every skill into this repository's own sessions. A skill you also installed as a plugin with the user scope is listed twice here, once from the link and once under its plugin name, because Claude Code loads a plugin skill and a skill of the same name in a skills folder side by side ([skills docs, "Resolve skills that share a name"](https://code.claude.com/docs/en/skills)). This follows from that rule and was not measured in a session.
+The settings switch the plugins on but do not install them: "Setting `enabledPlugins` in the repository doesn't install the plugin. Once the marketplace is registered, ask each contributor to run `claude plugin install <name>@<marketplace> --scope project`." ([plugins for an organization](https://code.claude.com/docs/en/plugins/org), "Require plugins per repository"). A clone runs no hook, the gate included, until you install them. Accept the workspace trust dialog once, then install every plugin the settings switch on, from the repository root. Unix shell:
+
+```bash
+python3 -c "import json,subprocess;[subprocess.run(['claude','plugin','install',p,'--scope','project'],check=True) for p,on in json.load(open('.claude/settings.json',encoding='utf-8'))['enabledPlugins'].items() if on is True]"
+```
+
+PowerShell:
+
+```powershell
+(Get-Content .claude/settings.json -Raw | ConvertFrom-Json).enabledPlugins.PSObject.Properties | Where-Object Value | ForEach-Object { claude plugin install $_.Name --scope project }
+```
+
+Check them, in either shell. Each of the nine shows `Scope: project` and `Status: ✔ enabled`:
+
+```bash
+claude plugin list
+```
+
+Check the server, in either shell. It lists `plugin:mcp-context7:context7: https://mcp.context7.com/mcp (HTTP) - ✔ Connected`, measured with Claude Code 2.1.332 on 2026-12-10:
+
+```bash
+claude mcp list
+```
+
+Those plugins are the copies installed from GitHub `master`, and each one stays at the version you installed until you update it. To pick up hook changes pushed since, refresh the marketplace record, then update every plugin the settings switch on, and start a new session, because `claude plugin update --help` says "Update a plugin to the latest version (restart required to apply)", read on Claude Code 2.1.332. Refresh the marketplace, in either shell:
+
+```bash
+claude plugin marketplace update agent-standards
+```
+
+Update the plugins, from the repository root. Unix shell:
+
+```bash
+python3 -c "import json,subprocess;[subprocess.run(['claude','plugin','update',p,'--scope','project'],check=True) for p,on in json.load(open('.claude/settings.json',encoding='utf-8'))['enabledPlugins'].items() if on is True]"
+```
+
+PowerShell:
+
+```powershell
+(Get-Content .claude/settings.json -Raw | ConvertFrom-Json).enabledPlugins.PSObject.Properties | Where-Object Value | ForEach-Object { claude plugin update $_.Name --scope project }
+```
+
+A hook change in your working tree runs in no session until it is pushed and the plugin is updated. To try it first, load the working tree's hooks for one session. `claude --help` documents `--plugin-dir <path>` as "Load a plugin from a directory or .zip for this session only; a folder of plugins loads each child", and the copy replaces the installed plugin of the same name: "An enabled `--plugin-dir`, `--plugin-url`, or `CLAUDE_CODE_PLUGIN_DIRS` plugin. It replaces a same-named installed marketplace plugin or skills-directory plugin" ([plugin loading](https://code.claude.com/docs/en/plugins/loading), "Name conflicts"). A hook folder cannot be passed as it is, because its wiring lives only in its marketplace entry, so the next command copies each hook folder into `~/.cache/agent-standards-hook-plugins/<plugin>/` and writes that entry beside it as the plugin's `.claude-plugin/plugin.json`. It replaces the whole folder on every run. Run it from the repository root after every hook edit. Unix shell:
+
+```bash
+python3 -c "import json,pathlib,shutil;o=pathlib.Path.home()/'.cache'/'agent-standards-hook-plugins';shutil.rmtree(o,ignore_errors=True);[(shutil.copytree(e['source'],o/e['name'],ignore=shutil.ignore_patterns('__pycache__')),(o/e['name']/'.claude-plugin').mkdir(),(o/e['name']/'.claude-plugin'/'plugin.json').write_text(json.dumps({k:e[k] for k in ('name','version','description','hooks')},indent=2),encoding='utf-8')) for e in json.load(open('.claude-plugin/marketplace.json',encoding='utf-8'))['plugins'] if e.get('category')=='hook']"
+```
+
+PowerShell:
+
+```powershell
+python -c "import json,pathlib,shutil;o=pathlib.Path.home()/'.cache'/'agent-standards-hook-plugins';shutil.rmtree(o,ignore_errors=True);[(shutil.copytree(e['source'],o/e['name'],ignore=shutil.ignore_patterns('__pycache__')),(o/e['name']/'.claude-plugin').mkdir(),(o/e['name']/'.claude-plugin'/'plugin.json').write_text(json.dumps({k:e[k] for k in ('name','version','description','hooks')},indent=2),encoding='utf-8')) for e in json.load(open('.claude-plugin/marketplace.json',encoding='utf-8'))['plugins'] if e.get('category')=='hook']"
+```
+
+Then start the session on that folder. Unix shell:
+
+```bash
+claude --plugin-dir ~/.cache/agent-standards-hook-plugins
+```
+
+PowerShell:
+
+```powershell
+claude --plugin-dir $HOME/.cache/agent-standards-hook-plugins
+```
+
+Measured with Claude Code 2.1.332 on 2026-12-10 in this repository: the `init` event of a `claude -p` run with that option listed `hook-preflight-gate@inline` at the working tree's version 1.2.0, and the seven other hooks the same way, in place of the installed `@agent-standards` copies, of which the gate was 1.1.0 from GitHub. `claude plugin list` still shows the installed rows as enabled, because "that row reflects your settings" (same page). Run `/reload-plugins` in the session after the next copy, or start a new one.
+
+[.claude/skills](.claude/skills) links the working copy of every skill into this repository's own sessions. On a machine that also installed plugins from the upstream marketplace with the user scope, a skill you also installed as a plugin with the user scope is listed twice here, once from the link and once under its plugin name, because Claude Code loads a plugin skill and a skill of the same name in a skills folder side by side ([skills docs, "Resolve skills that share a name"](https://code.claude.com/docs/en/skills)). This follows from that rule and was not measured in a session.
 
 ---
 

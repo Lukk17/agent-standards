@@ -220,3 +220,21 @@ def test_an_unplaced_request_gets_no_reminder_on_opencode_2(tmp_path):
     results = drive_v2(tmp_path, [{"kind": "context", "sessionID": "unknown"}, {"kind": "context"}])
 
     assert [result["system"] for result in results] == [[], []]
+
+
+@needs_node
+def test_a_root_session_request_gets_the_reminder_from_the_opencode_hooks_on_opencode_2(tmp_path):
+    # Given a project that keeps its hooks and reply rules in .opencode, with no .agents folder
+    with_reminder_hook(tmp_path / ".opencode" / "hooks")
+    rules = tmp_path / ".opencode" / "instructions" / "reply-rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("Project rules.\n", encoding="utf-8")
+
+    # When
+    system = drive_v2(tmp_path, [{"kind": "context", "sessionID": ROOT_SESSION}])[0]["system"]
+
+    # Then
+    assert system == [
+        {"type": "text", "text": f"Instructions from: {rules}\nProject rules.\n"},
+        {"type": "text", "text": canonical_reminder()},
+    ]

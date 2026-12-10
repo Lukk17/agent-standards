@@ -343,9 +343,10 @@ def test_count_mcp_servers_counts_the_server_plugins_of_the_marketplace(tmp_path
 
 
 def test_count_mcp_servers_ignores_the_servers_one_agent_file_starts(tmp_path):
-    # Given a marketplace with four server plugins and an .mcp.json that starts one of them
+    # Given a marketplace with four server plugins and an agent MCP file that starts one of them
     marketplace_path = _write_marketplace(tmp_path, 4)
-    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"server-0": {}}}), encoding="utf-8")
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "mcp.json").write_text(json.dumps({"mcpServers": {"server-0": {}}}), encoding="utf-8")
 
     # When
     count = BADGES.count_mcp_servers(marketplace_path)

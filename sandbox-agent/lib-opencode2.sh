@@ -144,7 +144,7 @@ verify_opencode2() {
     return
   fi
 
-  guarded="$(wc -l <"$OPENCODE2_GUARD_LOG" 2>/dev/null || echo 0)"
+  guarded="$(wc -l 2>/dev/null <"$OPENCODE2_GUARD_LOG" || echo 0)"
 
   opencode2_run "$directory" "SANDBOX-WRITE-PROBE ${target}" write || status=$?
 
@@ -215,7 +215,7 @@ verify_opencode2() {
     fail "OpenCode 1.x still starts after 2.x ran (exit ${status}: $(one_line "$(tail -n 3 "${OPENCODE2_TMP}/v1.out")"))"
   fi
 
-  if [[ "$(wc -l <"$OPENCODE2_GUARD_LOG" 2>/dev/null || echo 0)" -eq "$guarded" ]]; then
+  if [[ "$(wc -l 2>/dev/null <"$OPENCODE2_GUARD_LOG" || echo 0)" -eq "$guarded" ]]; then
     pass "the 2.x turns tried to start no MCP server"
   else
     fail "the 2.x turns tried to start no MCP server ($(one_line "$(tail -n +"$((guarded + 1))" "$OPENCODE2_GUARD_LOG")"))"
@@ -426,6 +426,6 @@ verify_start_folder_v1() {
 note_mcp_guard() {
   local refused=0
 
-  refused="$(wc -l <"$OPENCODE2_GUARD_LOG" 2>/dev/null || echo 0)"
+  refused="$(wc -l 2>/dev/null <"$OPENCODE2_GUARD_LOG" || echo 0)"
   note "the MCP launcher guard refused ${refused} docker, npx or uvx calls, so no real MCP server started"
 }

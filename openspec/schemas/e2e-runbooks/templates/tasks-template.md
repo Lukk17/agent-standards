@@ -1,10 +1,10 @@
 # {capability}: run tasks template
 
-Spec: [`{N}-{capability}-test.md`]({N}-{capability}-test.md)
+Spec: [../{N}-{capability}-test.md](../{N}-{capability}-test.md)
 
-Copy this file to `runs/<UTC-timestamp>_{N}-{capability}-tasks.md` before
-starting a run. Tick boxes as you go. Add anything you did beyond the spec
-under **Additional tasks I did**.
+Copy this file to `e2e/testing/runs/<UTC-timestamp>_{N}-{capability}-tasks.md`
+before starting a run. Tick boxes as you go. Add anything you did beyond the
+spec under "Additional tasks I did".
 
 ## Tasks
 

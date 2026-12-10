@@ -32,8 +32,7 @@
 # - Every server entry carries its block, the mcpServers entry its plugin
 #   installs, and a block that starts a local server names one exact release:
 #   no latest, no missing version, no untagged image, no pull on every start.
-# - Every server in the root .mcp.json has exactly one server entry, with the
-#   same block. A server entry the root file leaves out is a plugin only.
+# - No two server entries share a name.
 # - The bundle category is development, host or bundle. mcp-all depends on
 #   every server plugin, hooks-all on every hook plugin, and all installs core
 #   and every development bundle, nothing else.
@@ -53,7 +52,7 @@ marketplace:
 
 hooks:
   - name: preflight-gate
-    version: 1.1.0
+    version: 1.2.0
     description: The preflight gate on PreToolUse. The main thread may not write project files, run scripts or browse, and a subagent with no skills or a read-only one is held to its definition.
     wiring:
       PreToolUse:
@@ -64,7 +63,7 @@ hooks:
               command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_gate.py --format claude ; exit 0'
 
   - name: task-list-sync
-    version: 1.0.1
+    version: 1.1.0
     description: Mirrors the session task list into tasks.md at the project root, puts it back in context after a compaction, and stops a turn that leaves tasks open.
     wiring:
       SessionStart:

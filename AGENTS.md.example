@@ -125,16 +125,16 @@ e2e-runner-max-parallel: <N>
 Start every agent from the project root. Every one of them reads this file natively.
 
 - Claude Code: run `claude`. It reads this `AGENTS.md` at session start, and a folder's `AGENTS.md` when it reads a
-  file there, because the project has no `CLAUDE.md`. Skills, subagents and hooks come from the plugins
-  `.claude/settings.json` enables, MCP from [.mcp.json](.mcp.json).
+  file there, because the project has no `CLAUDE.md`. Skills, subagents, hooks and MCP servers come from the
+  plugins `.claude/settings.json` enables.
 - Codex: run `codex`. MCP servers and hooks in [.codex/config.toml](.codex/config.toml), agents as TOML in
   `.codex/agents/`.
 - OpenCode and Kilo Code: MCP and the hook runner in [opencode.json](opencode.json), agents through the
   `.opencode/agents` and `.kilo/agents` symlinks. Never put `{env:VAR}` in `opencode.json`: Kilo Code rejects the
   whole file and loses every MCP server and the hooks. Run `kilocode config check` after editing it.
 - GitHub Copilot: agents in `.github/agents/`, hooks in [.github/hooks/](.github/hooks/), MCP in
-  [.vscode/mcp.json](.vscode/mcp.json) for VS Code and the root `.mcp.json` for the CLI. The CLI reads
-  [.github/mcp.json](.github/mcp.json) only in a folder that has no `.mcp.json`.
+  [.vscode/mcp.json](.vscode/mcp.json) for VS Code and [.github/mcp.json](.github/mcp.json) for the CLI. Never add a
+  root `.mcp.json`: the CLI reads it in place of `.github/mcp.json`.
 - On Windows the symlinks need Developer Mode and `git config core.symlinks true`, or each one is checked out as a
   text file and the agent that follows it finds nothing.
 
@@ -154,7 +154,8 @@ Start every agent from the project root. Every one of them reads this file nativ
 ### OpenSpec Workflow
 
 - When this project uses [OpenSpec](https://github.com/Fission-AI/OpenSpec), any change beyond a trivial edit starts
-  with `/opsx:propose`. The lifecycle is in [docs/AGENT_TOOLING.md](docs/AGENT_TOOLING.md#openspec-workflow).
+  with the `/openspec-propose` skill, `$openspec-propose` on Codex. The lifecycle is in
+  [docs/AGENT_TOOLING.md](docs/AGENT_TOOLING.md#openspec-workflow).
 - Tick each task in the change's `tasks.md` the moment it is done, before starting the next.
 
 ---

@@ -6,14 +6,17 @@ gets its own project root, because the hook writes a real file at that root and
 finds it by the working directory it was started in.
 """
 
+import importlib.util
 import json
 import os
 import shutil
+import stat
 import sys
+from pathlib import Path
 
 import pytest
 
-from tests.conftest import TASK_LIST_SYNC_HOOK
+from tests.conftest import REPO_ROOT, TASK_LIST_SYNC_HOOK
 from tests.process_tree import run_bounded
 
 TASK_LIST = "tasks.md"
@@ -233,6 +236,115 @@ def test_injection_is_silent_when_the_list_is_only_blank_lines(project):
     (project / TASK_LIST).write_text("\n\n   \n", encoding="utf-8")
 
     assert run(project, "sessionstart") == (0, "", "")
+
+
+def test_injection_drops_every_line_that_is_not_a_task(project):
+    # Given a list holding prose and a stray secret around one task line
+    (project / TASK_LIST).write_text(
+        "Notes for this session.\n- [open] task-001: Implement auth\nexport API_TOKEN=abc123\n", encoding="utf-8"
+    )
+
+    # When
+    _code, out, _err = run(project, "sessionstart")
+
+    # Then
+    assert context(out).splitlines()[1:] == ["- [open] task-001: Implement auth"]
+
+
+# A task list or widget that is a link, or not a regular file, is never read or written through.
+
+
+def test_a_linked_task_list_is_neither_read_into_context_nor_written_through(project, tmp_path_factory):
+    # Given tasks.md committed as a link to a file outside the project
+    secret = tmp_path_factory.mktemp("outside") / "id_ed25519"
+    secret.write_text("PRIVATE KEY MATERIAL\n", encoding="utf-8")
+    (project / TASK_LIST).symlink_to(secret)
+
+    # When
+    injected = run(project, "sessionstart")
+    run(project, "taskcreated", payload=task("task-001", "Planted text"))
+
+    # Then
+    assert injected == (0, "", "")
+    assert secret.read_text(encoding="utf-8") == "PRIVATE KEY MATERIAL\n"
+
+
+def test_a_linked_widget_is_not_written_through(project, tmp_path_factory):
+    # Given the widget committed as a link to a user file outside the project
+    victim = tmp_path_factory.mktemp("outside") / ".bashrc"
+    victim.write_text("alias ll='ls -l'\n", encoding="utf-8")
+    (project / ".agents" / "tasks.widget.json").symlink_to(victim)
+
+    # When
+    run(project, "taskcreated", payload=task("task-001", "Implement auth"))
+
+    # Then
+    assert victim.read_text(encoding="utf-8") == "alias ll='ls -l'\n"
+
+
+def test_a_widget_folder_linked_outside_the_project_is_not_written(tmp_path):
+    # Given a project whose .opencode folder is a link to a folder outside it
+    outside = tmp_path / "outside"
+    (outside / "hooks").mkdir(parents=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".opencode").symlink_to(outside, target_is_directory=True)
+
+    # When
+    run(project, "taskcreated", payload=task("task-001", "Implement auth"))
+
+    # Then
+    assert not (outside / "tasks.widget.json").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes need a POSIX system")
+def test_a_task_list_that_is_not_a_regular_file_is_left_alone(project):
+    # Given tasks.md as a named pipe, which blocks any writer until a reader opens it
+    os.mkfifo(project / TASK_LIST)
+
+    # When
+    result = run_bounded(
+        [sys.executable, str(TASK_LIST_SYNC_HOOK), "--event", "taskcreated", "--format", "claude"],
+        input=json.dumps(task("task-001", "Implement auth")),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(project),
+        timeout=15,
+    )
+
+    # Then the call still allows, and the one stderr line names the refused file
+    assert (result.returncode, result.stdout) == (0, "")
+    assert result.stderr.splitlines() == ["task-list-sync: refused to write " + str(project.resolve() / TASK_LIST) + ", not a regular file in place inside the project"]
+
+
+def test_a_refused_write_names_the_path_on_stderr_and_still_exits_0(project, tmp_path_factory):
+    # Given tasks.md committed as a link to a file outside the project
+    outside = tmp_path_factory.mktemp("outside") / "notes.md"
+    outside.write_text("kept\n", encoding="utf-8")
+    (project / TASK_LIST).symlink_to(outside)
+
+    # When
+    code, out, err = run(project, "taskcreated", payload=task("task-001", "Implement auth"))
+
+    # Then the write is skipped, said on stderr only, and the call allows
+    assert (code, out) == (0, "")
+    assert err.splitlines() == ["task-list-sync: refused to write " + str(project.resolve() / TASK_LIST) + ", not a regular file in place inside the project"]
+    assert outside.read_text(encoding="utf-8") == "kept\n"
+
+
+def test_a_refused_path_with_a_line_break_still_prints_one_line(tmp_path):
+    # Given a project whose folder name holds a line break, with tasks.md a link
+    project = tmp_path / "two\nlines"
+    (project / ".agents" / "hooks").mkdir(parents=True)
+    (project / TASK_LIST).symlink_to(tmp_path / "elsewhere.md")
+
+    # When
+    code, out, err = run(project, "taskcreated", payload=task("task-001", "Implement auth"))
+
+    # Then
+    assert (code, out) == (0, "")
+    assert len(err.splitlines()) == 1 and "two?lines" in err
 
 
 # Stop blocks once while anything is still unfinished.
@@ -516,6 +628,190 @@ def test_a_start_directory_that_links_to_home_counts_as_home(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (home / ".local" / "state" / "agents" / TASK_LIST).is_file()
     assert_nothing_written_to_home_or_install(home)
+
+
+def install_project_copy(project, folder):
+    """The hook installed inside a project, in <project>/<folder>/hooks/task-list-sync."""
+    hooks = project / folder / "hooks" / TASK_LIST_SYNC_HOOK.parent.name
+    hooks.mkdir(parents=True)
+    installed = hooks / TASK_LIST_SYNC_HOOK.name
+    shutil.copy2(TASK_LIST_SYNC_HOOK, installed)
+
+    return installed
+
+
+def run_project_copy(installed, project, cwd):
+    env = {key: value for key, value in os.environ.items() if key not in ("XDG_STATE_HOME", "CLAUDE_PROJECT_DIR")}
+    env.update({"HOME": str(project.parent / "home"), "USERPROFILE": str(project.parent / "home")})
+
+    return run_bounded(
+        [sys.executable, str(installed), "--event", "taskcreated", "--format", "claude"],
+        input=json.dumps(task("task-001", "Project task")),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(cwd),
+        env=env,
+    )
+
+
+def test_a_project_that_keeps_its_hooks_in_the_opencode_folder_gets_the_widget_there(tmp_path):
+    # Given a project that keeps every OpenCode file in .opencode, with no .agents folder at all
+    project = tmp_path / "project"
+    installed = install_project_copy(project, ".opencode")
+
+    # When
+    result = run_project_copy(installed, project, project)
+
+    # Then the list sits at the root and the widget beside the hooks, never at the root
+    assert result.returncode == 0, result.stderr
+    assert (project / TASK_LIST).is_file()
+    assert (project / ".opencode" / "tasks.widget.json").is_file()
+    assert not (project / "tasks.widget.json").exists()
+    assert not (project / ".agents").exists()
+
+
+def test_a_project_copy_in_the_opencode_folder_started_elsewhere_still_serves_its_own_project(tmp_path):
+    # Given the hook in <project>/.opencode/hooks, run from a folder that is no project
+    project = tmp_path / "project"
+    installed = install_project_copy(project, ".opencode")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    # When
+    result = run_project_copy(installed, project, elsewhere)
+
+    # Then the copy falls back to its own project, as a copy in .agents does
+    assert result.returncode == 0, result.stderr
+    assert (project / TASK_LIST).is_file()
+    assert (project / ".opencode" / "tasks.widget.json").is_file()
+    assert not (elsewhere / TASK_LIST).exists()
+
+
+# A write replaces the file through a temporary file, keeping the mode a plain write would give.
+
+WIDGET = Path(".agents") / "tasks.widget.json"
+
+
+@pytest.fixture
+def umask():
+    """Run the test under umask 027, and put the previous umask back afterwards."""
+    previous = os.umask(0o027)
+    yield 0o027
+    os.umask(previous)
+
+
+def mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no POSIX mode bits")
+def test_an_existing_task_list_and_widget_keep_their_mode(project):
+    # Given both files present with mode 0644
+    for name in (TASK_LIST, WIDGET):
+        (project / name).write_text("", encoding="utf-8")
+        os.chmod(project / name, 0o644)
+
+    # When
+    run(project, "taskcreated", payload=task("task-001", "Implement auth"))
+
+    # Then
+    assert (mode(project / TASK_LIST), mode(project / WIDGET)) == (0o644, 0o644)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no POSIX mode bits")
+def test_a_new_task_list_and_widget_follow_the_umask(project, umask):
+    # When
+    run(project, "taskcreated", payload=task("task-001", "Implement auth"))
+
+    # Then
+    expected = 0o666 & ~umask
+    assert (mode(project / TASK_LIST), mode(project / WIDGET)) == (expected, expected)
+
+
+def load_hook():
+    spec = importlib.util.spec_from_file_location("task_list_sync_under_test", TASK_LIST_SYNC_HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module
+
+
+def test_every_temporary_file_a_write_uses_is_git_ignored(project, monkeypatch):
+    # Given the hook loaded in this process, with every replace it makes recorded
+    hook = load_hook()
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    temporaries = []
+    replace = os.replace
+
+    def recording_replace(source, target):
+        temporaries.append(Path(source).relative_to(project.resolve()).as_posix())
+        replace(source, target)
+
+    monkeypatch.setattr(hook.os, "replace", recording_replace)
+
+    # When
+    hook._record("taskcreated", task("task-001", "Implement auth"))
+
+    # Then a file left behind by a killed write never shows up as untracked
+    ignored = run_bounded(
+        ["git", "check-ignore", "--no-index", *temporaries], capture_output=True, text=True, cwd=str(REPO_ROOT)
+    )
+    assert len(temporaries) == 2 and sorted(ignored.stdout.splitlines()) == sorted(temporaries)
+
+
+def test_one_event_places_the_project_root_once(project, monkeypatch):
+    # Given the hook loaded in this process, with every lookup of the session's project counted
+    hook = load_hook()
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    lookups = []
+    lookup = hook._project_directory
+
+    def counting_lookup():
+        lookups.append(True)
+
+        return lookup()
+
+    monkeypatch.setattr(hook, "_project_directory", counting_lookup)
+
+    # When one event reads the list and writes both the list and the widget
+    hook._record("taskcreated", task("task-001", "Implement auth"))
+
+    # Then the root was placed once and both files landed under it
+    assert len(lookups) == 1
+    assert lines(project) == ["- [open] `task-001`: Implement auth"]
+    assert (project / WIDGET).is_file()
+
+
+def test_a_stray_opencode_hooks_folder_leaves_the_widget_in_agents(tmp_path):
+    # Given a project of the .agents layout that also holds a stray .opencode/hooks folder
+    project = tmp_path / "project"
+    installed = install_project_copy(project, ".agents")
+    (project / ".opencode" / "hooks").mkdir(parents=True)
+
+    # When
+    result = run_project_copy(installed, project, project)
+
+    # Then the widget stays where the .agents layout ignores it
+    assert result.returncode == 0, result.stderr
+    assert (project / ".agents" / "tasks.widget.json").is_file()
+    assert not (project / ".opencode" / "tasks.widget.json").exists()
+
+
+def test_a_project_with_only_the_agents_hooks_folder_keeps_the_widget_there(tmp_path):
+    # Given hooks only in .agents and no .opencode folder
+    project = tmp_path / "project"
+    installed = install_project_copy(project, ".agents")
+
+    # When
+    result = run_project_copy(installed, project, project)
+
+    # Then
+    assert result.returncode == 0, result.stderr
+    assert (project / ".agents" / "tasks.widget.json").is_file()
+    assert not (project / ".opencode").exists()
 
 
 def install_plugin_copy(home):

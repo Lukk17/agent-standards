@@ -17,6 +17,7 @@ import stat
 import sys
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -627,6 +628,175 @@ def test_a_session_started_in_home_outside_git_never_makes_home_a_project_for_th
     assert not (home / "tasks.widget.json").exists()
 
 
+# Outside git, OpenCode 1.x and Kilo Code hand server() the start folder and "/"
+# as the worktree, and OpenCode 2.x hands setup() the start folder as the
+# project directory, while each still loads the configuration and plugins of the
+# folders above it. The root is then the nearest folder at or above the start
+# folder that holds a project marker, never home or a folder above it.
+NON_GIT_ENTRIES = ["v1", "v2"]
+
+
+def drive_from_start(entry, start, steps, home):
+    """Steps through the 1.x and Kilo Code entry, or the 2.x one, for a session started in `start` outside git."""
+    if entry == "v2":
+        return drive_v2(start, steps, home=home)
+
+    return drive(start, steps, home=home, directory=start, worktree=NO_GIT_WORKTREE)
+
+
+def main_thread_write(entry, path):
+    """One main-thread file write in the tool shape of the given entry."""
+    if entry == "v2":
+        return v2_call(tool="write", args={"filePath": str(path)})
+
+    return call(tool="Edit", args={"file_path": str(path)}, session=ROOT_SESSION)
+
+
+@pytest.mark.parametrize("entry", NON_GIT_ENTRIES)
+def test_a_session_started_in_a_subfolder_of_a_project_outside_git_is_gated_by_the_project_hooks(tmp_path, entry):
+    # Given a project outside git that ships the gate at its root, and a session started in its subfolder
+    project = tmp_path / "project"
+    start = project / "sub"
+    start.mkdir(parents=True)
+    folder = project / ".agents" / "hooks" / PREFLIGHT_GATE.parent.name
+    folder.mkdir(parents=True)
+    copy_gate(folder)
+    home = tmp_path / "home"
+    home.mkdir()
+
+    # When the main thread writes a file in the subfolder
+    results = drive_from_start(entry, start, [main_thread_write(entry, start / "main-write.txt")], home)
+
+    # Then the project's gate denies it
+    assert results[0]["ok"] is False
+    assert "may not write files directly" in results[0]["error"]
+
+
+@pytest.mark.parametrize("entry", NON_GIT_ENTRIES)
+@pytest.mark.parametrize(
+    "marker",
+    [
+        Path(".agents", "plugin"),
+        Path(".agents", "hooks"),
+        Path(".opencode", "plugins", "agent-standards"),
+        Path(".opencode", "hooks"),
+        Path(".opencode", "opencode.json"),
+        Path("opencode.json"),
+    ],
+    ids=["agents-plugin", "agents-hooks", "opencode-plugin", "opencode-hooks", "opencode-folder-json", "opencode-json"],
+)
+def test_outside_git_the_nearest_folder_holding_a_project_marker_is_the_root(tmp_path, entry, marker):
+    # Given a project outside git holding one marker, a session started two levels below it, and a recording hook
+    # in that marker when it is a hooks folder, else in the global install
+    project = tmp_path / "project"
+    start = project / "a" / "b"
+    start.mkdir(parents=True)
+    log = tmp_path / "log.jsonl"
+    home, hooks = global_home(tmp_path)
+    if marker.suffix == ".json":
+        (project / marker).parent.mkdir(parents=True, exist_ok=True)
+        (project / marker).write_text("{}\n", encoding="utf-8")
+    else:
+        (project / marker).mkdir(parents=True)
+    folder = project / marker if marker.name == "hooks" else hooks
+    (folder / "recorded_hook.py").write_text(recorder_source("recorded_hook.py", 10, log), encoding="utf-8")
+
+    # When
+    drive_from_start(entry, start, [main_thread_write(entry, start / "notes.md")], home)
+
+    # Then the hooks ran against the project root rather than the start folder
+    assert read_log(log)[0]["envelope"]["cwd"] == str(project)
+
+
+@pytest.mark.parametrize("entry", NON_GIT_ENTRIES)
+@pytest.mark.parametrize("marker_in_home", [False, True], ids=["no-marker", "marker-in-home"])
+def test_outside_git_with_no_marker_below_home_the_start_folder_stays_the_root(tmp_path, entry, marker_in_home):
+    # Given a start folder below home with no marker between them, home itself perhaps holding one, and global hooks
+    log = tmp_path / "log.jsonl"
+    home, hooks = global_home(tmp_path)
+    global_recorder(hooks, "global_hook.py", log)
+    start = home / "work" / "sub"
+    start.mkdir(parents=True)
+    if marker_in_home:
+        (home / "opencode.json").write_text("{}\n", encoding="utf-8")
+
+    # When
+    drive_from_start(entry, start, [main_thread_write(entry, start / "notes.md")], home)
+
+    # Then the start folder is the root, because home is never a project
+    assert read_log(log)[0]["envelope"]["cwd"] == str(start)
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["no-marker", "marked-project"])
+def test_a_git_worktree_that_is_home_is_never_the_root(tmp_path, marked):
+    # Given a home that is itself a git repository, as a dotfiles setup makes it, global hooks, and a session
+    # started below home in a folder that is no git root, perhaps inside a project that holds a marker
+    log = tmp_path / "log.jsonl"
+    home, hooks = global_home(tmp_path)
+    git_repository(home)
+    global_recorder(hooks, "global_hook.py", log)
+    project = home / "project"
+    start = project / "sub"
+    start.mkdir(parents=True)
+    if marked:
+        (project / "opencode.json").write_text("{}\n", encoding="utf-8")
+
+    # When OpenCode 1.x or Kilo Code names home as the worktree
+    drive(start, [main_thread_write("v1", start / "notes.md")], home=home, directory=start, worktree=home)
+
+    # Then the root is the marked project, else the start folder, never home
+    assert read_log(log)[0]["envelope"]["cwd"] == str(project if marked else start)
+
+
+def setup_output(ctx, cwd, home):
+    """What the 2.x entry prints when a host hands it `ctx`, run in `cwd` with `home` as the home folder."""
+    script = "const m = await import(process.argv[1]); await m.default.setup(JSON.parse(process.argv[2]))"
+    result = run_bounded(
+        [NODE, "--input-type=module", "-e", script, PLUGIN.as_uri(), json.dumps(ctx)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=cwd,
+        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    return result.stdout + result.stderr
+
+
+# The context OpenCode 1.x and Kilo Code hand setup() beside server(), measured
+# on OpenCode 1.18.25 and Kilo Code 7.5.5: no location, no tool, no session.
+V1_SETUP_CONTEXT = {
+    key: {} for key in ("options", "agent", "aisdk", "catalog", "command", "integration", "plugin", "reference", "skill")
+}
+
+
+def test_setup_stays_silent_for_the_context_opencode_1_and_kilo_code_hand_it(tmp_path):
+    # Given a project, and the setup context 1.x and Kilo Code pass beside server()
+    project = tmp_path / "project"
+    project.mkdir()
+
+    # When the 2.x entry runs with it
+    printed = setup_output(V1_SETUP_CONTEXT, project, isolated_home(project))
+
+    # Then it registers nothing and prints nothing, because server() already serves that runtime
+    assert printed == ""
+
+
+def test_setup_still_reports_a_2x_host_that_lacks_the_tool_hooks(tmp_path):
+    # Given a 2.x-shaped context that names its location but offers no tool or session hooks
+    project = tmp_path / "project"
+    project.mkdir()
+    ctx = {"location": {"directory": str(project), "project": {"directory": str(project)}}}
+
+    # When
+    printed = setup_output(ctx, project, isolated_home(project))
+
+    # Then the stand-down is reported, because a 2.x host whose hook interface moved would otherwise run no gate
+    assert "setup stands down: host has no tool/session hooks" in printed
+
+
 def test_the_legacy_home_hooks_directory_is_no_longer_read(tmp_path):
     # Given hooks left in ~/.agents/hooks by the layout before the migration
     project = tmp_path / "project"
@@ -706,6 +876,101 @@ def test_the_fallback_is_decided_on_every_call(tmp_path):
     # Then only the first call reached the global hook
     assert results == [{"ok": True}] * 3
     assert hooks_run(log) == ["global_hook.py"]
+
+
+# A project that runs only OpenCode 2.x can keep every file OpenCode reads in
+# .opencode, with no .agents folder at all. The plugin tries .opencode first,
+# then .agents, then the global install.
+
+
+def opencode_recorder(root, name, log, deny=False):
+    hooks = root / ".opencode" / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    path = hooks / name
+    path.write_text(recorder_source(name, 10, log, deny), encoding="utf-8")
+
+    return path
+
+
+def test_the_opencode_hooks_win_over_the_agents_hooks_and_the_global_ones(tmp_path):
+    # Given hooks in both project folders and a global install
+    project = tmp_path / "project"
+    log = tmp_path / "log.jsonl"
+    home, hooks = global_home(tmp_path)
+    opencode_recorder(project, "opencode_hook.py", log)
+    recorder(project, "agents_hook.py", 10, log, deny=True)
+    global_recorder(hooks, "global_hook.py", log, deny=True)
+
+    # When
+    results = drive(project, [call()], home=home)
+
+    # Then only the .opencode hook ran
+    assert results == [{"ok": True}]
+    assert hooks_run(log) == ["opencode_hook.py"]
+
+
+def test_a_project_with_only_opencode_hooks_runs_them_against_the_project(tmp_path):
+    # Given a project with no .agents folder and a global install
+    project = tmp_path / "project"
+    log = tmp_path / "log.jsonl"
+    home, hooks = global_home(tmp_path)
+    opencode_recorder(project, "opencode_hook.py", log, deny=True)
+    global_recorder(hooks, "global_hook.py", log)
+
+    # When
+    results = drive(project, [call()], home=home)
+
+    # Then
+    assert results == [{"ok": False, "error": "denied by opencode_hook.py"}]
+    assert hooks_run(log) == ["opencode_hook.py"]
+    assert read_log(log)[0]["envelope"]["cwd"] == str(project)
+    assert not (project / ".agents").exists()
+
+
+def test_an_empty_opencode_hooks_directory_still_wins(tmp_path):
+    # Given an empty .opencode/hooks folder and a denying hook in .agents/hooks
+    project = tmp_path / "project"
+    (project / ".opencode" / "hooks").mkdir(parents=True)
+    log = tmp_path / "log.jsonl"
+    recorder(project, "agents_hook.py", 10, log, deny=True)
+
+    # When
+    results = drive(project, [call()])
+
+    # Then no hook runs, because the .opencode folder wins even when it is empty
+    assert results == [{"ok": True}]
+    assert hooks_run(log) == []
+
+
+def test_the_shipped_gate_in_the_opencode_folder_denies_a_main_thread_write(tmp_path):
+    # Given the shipped gate in .opencode/hooks/preflight-gate and no .agents folder
+    folder = tmp_path / ".opencode" / "hooks" / PREFLIGHT_GATE.parent.name
+    folder.mkdir(parents=True)
+    copy_gate(folder)
+
+    # When the main thread edits a project file
+    results = drive(tmp_path, [call(tool="Edit", args={"file_path": "src/app.py"}, session=ROOT_SESSION)])
+
+    # Then
+    assert results[0]["ok"] is False
+    assert "src/app.py" in results[0]["error"]
+
+
+def test_the_opt_out_file_in_the_opencode_folder_turns_the_global_fallback_off(tmp_path):
+    # Given a project holding only .opencode/no-global-hooks, and a global install
+    project = tmp_path / "project"
+    (project / ".opencode").mkdir(parents=True)
+    (project / ".opencode" / "no-global-hooks").write_text("", encoding="utf-8")
+    log = tmp_path / "log.jsonl"
+    home, hooks = global_home(tmp_path)
+    global_recorder(hooks, "global_hook.py", log, deny=True)
+
+    # When
+    results = drive(project, [call()], home=home)
+
+    # Then
+    assert results == [{"ok": True}]
+    assert hooks_run(log) == []
 
 
 @pytest.mark.parametrize(
@@ -2046,6 +2311,154 @@ def test_project_plugin_copy_still_exposes_the_gate(tmp_path):
     assert results[1] == {"ok": False, "error": "denied by gate.py"}
 
 
+OPENCODE_PLUGIN = (".opencode", "plugins", "agent-standards")
+
+
+def opencode_plugin_copy(project):
+    """The plugin as a project that keeps every OpenCode file in .opencode ships it, index.js beside hooks.js."""
+    own = project.joinpath(*OPENCODE_PLUGIN)
+    own.mkdir(parents=True)
+    shutil.copy(PLUGIN, own / "hooks.js")
+    shutil.copy(PLUGIN.parent / "index.js", own / "index.js")
+
+    return own / "hooks.js"
+
+
+def global_plugin_copy(tmp_path):
+    global_plugin = tmp_path / "global" / "hooks.js"
+    global_plugin.parent.mkdir(parents=True)
+    shutil.copy(PLUGIN, global_plugin)
+
+    return global_plugin
+
+
+def test_opencode_1_global_plugin_keeps_the_gate_when_the_project_ships_only_an_opencode_copy(tmp_path):
+    # Given the project ships its own copy only in .opencode/plugins/agent-standards, which OpenCode 1.x and Kilo Code never load
+    project = tmp_path / "project"
+    opencode_plugin_copy(project)
+    opencode_recorder(project, "gate.py", tmp_path / "log.jsonl", deny=True)
+    global_plugin = global_plugin_copy(tmp_path)
+
+    # When the global copy serves that project through the OpenCode 1.x and Kilo Code entry
+    results = drive_with_plugin(project, global_plugin, [{"kind": "keys"}, call()])
+
+    # Then it keeps the gate, because no copy that runtime loads would run it
+    assert "tool.execute.before" in results[0]["keys"]
+    assert results[1] == {"ok": False, "error": "denied by gate.py"}
+
+
+def test_the_opencode_project_copy_still_exposes_the_gate(tmp_path):
+    # Given the project's own copy in .opencode/plugins/agent-standards
+    project = tmp_path / "project"
+    own = opencode_plugin_copy(project)
+    opencode_recorder(project, "gate.py", tmp_path / "log.jsonl", deny=True)
+
+    # When that copy serves the project
+    results = drive_with_plugin(project, own, [{"kind": "keys"}, call()])
+
+    # Then
+    assert "tool.execute.before" in results[0]["keys"]
+    assert results[1] == {"ok": False, "error": "denied by gate.py"}
+
+
+def test_a_project_copy_in_agents_keeps_the_gate_when_an_opencode_copy_exists_too(tmp_path):
+    # Given a project that ships both copies, each loaded by its own runtime
+    project = tmp_path / "project"
+    opencode_plugin_copy(project)
+    own = project / ".agents" / "plugin"
+    own.mkdir(parents=True)
+    shutil.copy(PLUGIN, own / "hooks.js")
+    recorder(project, "gate.py", 10, tmp_path / "log.jsonl", deny=True)
+
+    # When the .agents copy serves the project
+    results = drive_with_plugin(project, own / "hooks.js", [{"kind": "keys"}, call()])
+
+    # Then a project copy never stands down, so the gate is never lost
+    assert "tool.execute.before" in results[0]["keys"]
+    assert results[1] == {"ok": False, "error": "denied by gate.py"}
+
+
+def drive_entry(entry, project, plugin):
+    """The keys step and one gated call through the OpenCode 1.x and Kilo Code entry or the OpenCode 2.x one."""
+    if entry == "v2":
+        return drive_v2_with_plugin(project, plugin, [{"kind": "keys"}, v2_call()])
+
+    return drive_with_plugin(project, plugin, [{"kind": "keys"}, call()])
+
+
+@pytest.mark.parametrize("entry", ["v1", "v2"])
+def test_a_project_copy_below_the_root_never_stands_down(tmp_path, entry):
+    # Given a project copy at the root, and a second, different project copy in a subfolder below it
+    project = tmp_path / "project"
+    root_copy = project / ".agents" / "plugin"
+    root_copy.mkdir(parents=True)
+    shutil.copy(PLUGIN, root_copy / "hooks.js")
+    recorder(project, "gate.py", 10, tmp_path / "log.jsonl", deny=True)
+    nested = opencode_plugin_copy(project / "sub")
+
+    # When the subfolder copy serves the project root
+    results = drive_entry(entry, project, nested)
+
+    # Then it keeps the gate, because a file inside the project is a project copy whatever its path
+    assert "tool.execute.before" in results[0]["keys"]
+    assert results[1] == {"ok": False, "error": "denied by gate.py"}
+
+
+def folder_named_like_the_plugin(project, folder, link):
+    """A folder at the path of a project plugin copy, or a link to a folder there."""
+    path = project / folder
+    path.parent.mkdir(parents=True)
+    if link:
+        target = project / "elsewhere"
+        target.mkdir()
+        path.symlink_to(target, target_is_directory=True)
+    else:
+        path.mkdir()
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["folder", "link-to-folder"])
+@pytest.mark.parametrize(
+    ("entry", "folder"),
+    [
+        ("v1", Path(".agents", "plugin", "hooks.js")),
+        ("v2", Path(".agents", "plugin", "hooks.js")),
+        ("v2", Path(*OPENCODE_PLUGIN, "hooks.js")),
+    ],
+    ids=["v1-agents", "v2-agents", "v2-opencode"],
+)
+def test_a_folder_named_like_the_plugin_is_no_project_copy(tmp_path, entry, folder, link):
+    # Given a project whose plugin path holds a folder rather than a file, and a global copy
+    project = tmp_path / "project"
+    folder_named_like_the_plugin(project, folder, link)
+    recorder(project, "gate.py", 10, tmp_path / "log.jsonl", deny=True)
+
+    # When the global copy serves that project
+    results = drive_entry(entry, project, global_plugin_copy(tmp_path))
+
+    # Then it keeps the gate, because no plugin file there could run it
+    assert "tool.execute.before" in results[0]["keys"]
+    assert results[1] == {"ok": False, "error": "denied by gate.py"}
+
+
+@pytest.mark.parametrize("entry", ["v1", "v2"])
+def test_a_link_to_a_plugin_file_counts_as_a_project_copy(tmp_path, entry):
+    # Given a project whose plugin path is a link to a plugin file kept outside the project, and a global copy
+    project = tmp_path / "project"
+    vendored = tmp_path / "vendored" / "hooks.js"
+    vendored.parent.mkdir(parents=True)
+    shutil.copy(PLUGIN, vendored)
+    linked = project / ".agents" / "plugin" / "hooks.js"
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(vendored)
+    recorder(project, "gate.py", 10, tmp_path / "log.jsonl", deny=True)
+
+    # When the global copy serves that project
+    results = drive_entry(entry, project, global_plugin_copy(tmp_path))
+
+    # Then it stands down, because the link resolves to a regular plugin file
+    assert results == [{"ok": True, "keys": []}, {"ok": True}]
+
+
 def home_with_linked_agents_directory(tmp_path):
     """A home whose ~/.agents links to the global install in ~/.config/agents."""
     home = tmp_path / "home"
@@ -2873,6 +3286,88 @@ def test_opencode_2_hands_each_new_reply_to_the_hooks_once(tmp_path):
     # Then the formatting check sees each reply only at the next tool call, and once
     texts = [entry["envelope"]["assistant_text"] for entry in read_log(log)]
     assert texts == ["first reply", "", "second reply"]
+
+
+def drive_v2_with_plugin(project, plugin, steps):
+    job = {
+        "plugin": str(plugin),
+        "root": str(project),
+        "sessions": SESSIONS,
+        "v2": True,
+        "steps": steps,
+        "home": str(isolated_home(project)),
+    }
+    result = run_bounded([NODE, str(RUNNER_DRIVER)], input=json.dumps(job), capture_output=True, text=True, encoding="utf-8")
+
+    assert result.returncode == 0, result.stderr
+
+    return json.loads(result.stdout)
+
+
+def test_opencode_2_global_copy_stands_down_when_the_project_ships_an_opencode_copy(tmp_path):
+    # Given the project ships its own copy in .opencode/plugins/agent-standards and no .agents folder
+    project = tmp_path / "project"
+    opencode_plugin_copy(project)
+    opencode_recorder(project, "gate.py", tmp_path / "log.jsonl", deny=True)
+
+    # When the global copy serves that project through the OpenCode 2.x entry
+    results = drive_v2_with_plugin(project, global_plugin_copy(tmp_path), [{"kind": "keys"}, v2_call()])
+
+    # Then it exposes no handlers and the denying hook never runs
+    assert results == [{"ok": True, "keys": []}, {"ok": True}]
+
+
+def test_opencode_2_project_copy_in_the_opencode_folder_runs_the_hooks_there(tmp_path):
+    # Given the layout with no .agents folder: plugin, hooks and reply rules all under .opencode
+    project = tmp_path / "project"
+    own = opencode_plugin_copy(project)
+    opencode_recorder(project, "gate.py", tmp_path / "log.jsonl", deny=True)
+    rules = project / ".opencode" / "instructions" / "reply-rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("Project rules.\n", encoding="utf-8")
+
+    # When
+    results = drive_v2_with_plugin(project, own, [{"kind": "keys"}, v2_call(), {"kind": "context"}])
+
+    # Then
+    assert sorted(results[0]["keys"]) == ["session.context", "tool.execute.before"]
+    assert results[1] == {"ok": False, "error": "denied by gate.py"}
+    assert results[2]["system"] == [{"type": "text", "text": f"Instructions from: {rules}\nProject rules.\n"}]
+    assert not (project / ".agents").exists()
+
+
+def test_opencode_2_prefers_the_opencode_reply_rules_over_the_agents_ones(tmp_path):
+    # Given reply rules in both project folders
+    opencode_rules = tmp_path / ".opencode" / "instructions" / "reply-rules.md"
+    agents_rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
+    for path, text in ((opencode_rules, "OpenCode rules.\n"), (agents_rules, "Agents rules.\n")):
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+
+    # When
+    results = drive_v2(tmp_path, [{"kind": "context"}])
+
+    # Then
+    assert results[0]["system"] == [{"type": "text", "text": f"Instructions from: {opencode_rules}\nOpenCode rules.\n"}]
+
+
+def test_opencode_2_takes_the_opencode_reply_rules_2_x_loaded_out_of_a_subagent_request(tmp_path):
+    # Given the rules 2.x loaded itself from the instructions entry .opencode/instructions/reply-rules.md
+    rules = tmp_path / ".opencode" / "instructions" / "reply-rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("Project rules.\n", encoding="utf-8")
+    agents = f"Instructions from: {tmp_path / 'AGENTS.md'}\nAgents.\n"
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents, f"Instructions from: {rules}\nProject rules.\n")]
+
+    # When a subagent session's request passes the context hook
+    results = drive_v2(tmp_path, [{"kind": "context", "sessionID": CHILD_SESSION, "system": system}])
+
+    # Then
+    assert results[0]["system"] == [
+        {"type": "text", "text": "Base prompt."},
+        instructions_part(agents),
+        {"type": "text", "text": canonical_subagent_reminder()},
+    ]
 
 
 def test_opencode_2_global_copy_stands_down_when_the_project_ships_its_own(tmp_path):

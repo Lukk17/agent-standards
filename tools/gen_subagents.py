@@ -211,6 +211,13 @@ CLAUDE_READ_ONLY_PERMISSION_MODE = "plan"
 LEVEL_MAX = 4
 CLAUDE_EFFORTS = {1: "low", 2: "medium", 3: "high", 4: "xhigh"}
 
+CLAUDE_CONFIG_ENVIRONMENT = "CLAUDE_CONFIG_DIR"
+CLAUDE_SKILL_CACHE_FOLDER = "plugins/cache/agent-standards"
+CLAUDE_SKILL_CACHE = f"~/.claude/{CLAUDE_SKILL_CACHE_FOLDER}"
+CLAUDE_CONFIG_SKILL_CACHE = f"${CLAUDE_CONFIG_ENVIRONMENT}/{CLAUDE_SKILL_CACHE_FOLDER}"
+CLAUDE_USER_SKILLS = "~/.claude/skills/"
+CLAUDE_CONFIG_SKILLS = f"${CLAUDE_CONFIG_ENVIRONMENT}/skills/"
+
 # Subagents never pin a model, and every target omits the key. Each agent then
 # falls back to the user's configured subagent default, else the session model:
 # Claude Code reads CLAUDE_CODE_SUBAGENT_MODEL, then the main conversation's model
@@ -424,10 +431,22 @@ def skills_block(skills: list[str] | None) -> str:
     items = "\n".join(f"- `{s}`" for s in skills)
     return (
         "\n\n### Preloaded skills\n\n"
-        "Load and follow these skills before acting. Load a skill by name, or read "
-        "`<name>/SKILL.md` from the skills folder this agent was installed with: "
-        "`.agents/skills/` in a project, the global skills folder otherwise. A skill "
-        "this prompt names to load on demand is found the same way. The skills "
+        "Load and follow these skills before acting. On Claude Code they are already in "
+        "your context, preloaded at startup. There, read a skill this prompt names to "
+        "load on demand from "
+        f"`{CLAUDE_SKILL_CACHE}/<name>/<version>/SKILL.md`, or "
+        f"`{CLAUDE_CONFIG_SKILL_CACHE}/<name>/<version>/SKILL.md` when "
+        f"`{CLAUDE_CONFIG_ENVIRONMENT}` is set, in the "
+        "version folder with no `.orphaned_at` file, because each skill is a plugin, or "
+        "from `<name>/SKILL.md` in `.claude/skills/`, "
+        f"`{CLAUDE_USER_SKILLS}`, or `{CLAUDE_CONFIG_SKILLS}` when "
+        f"`{CLAUDE_CONFIG_ENVIRONMENT}` is set, for a skill "
+        "that is not. On every other agent, load a skill by name, or read "
+        "`<name>/SKILL.md` from the skills folder of the layout this agent was installed "
+        "with: `.opencode/skills/` in a project that has no `.agents` folder, "
+        "`.agents/skills/` in any other project, and the global skills "
+        "folder for an agent installed globally, and find a skill to load on demand "
+        "the same way. The skills "
         "contain the reusable procedure and patterns, and this prompt only defines "
         "persona and scope.\n\n"
         f"{items}\n"

@@ -31,10 +31,10 @@ readonly OUTPUT_TOKENS=8192
 
 MCP_ARGS=()
 
-# Copilot reads .mcp.json, where an unset ${CONTEXT7_API_KEY:-} becomes an
-# empty header (CLI 1.0.103), so MCP_SERVER comes from the filtered
-# .github/mcp.json, which sends no header, through --additional-mcp-config,
-# which outranks both workspace files. Every other workspace server and the
+# Upstream ships no .mcp.json, so Copilot reads .github/mcp.json, whose context7
+# header goes out empty with CONTEXT7_API_KEY unset, which Context7 answers on
+# the free tier. MCP_SERVER comes from the filtered .github/mcp.json through
+# --additional-mcp-config, which outranks the workspace file. Every other workspace server and the
 # built-in GitHub server are disabled for this run only.
 agent_configure() {
   local mcp_config="${WORK}/mcp-live.json" name
@@ -59,12 +59,7 @@ agent_configure() {
   MCP_ARGS=(--disable-builtin-mcps --additional-mcp-config "@${mcp_config}")
   while IFS= read -r name; do
     [[ -n "$name" ]] && MCP_ARGS+=(--disable-mcp-server "$name")
-  done < <(
-    {
-      mcp_json_other_servers "${PROJECT}/.mcp.json" mcpServers
-      mcp_json_other_servers "${PROJECT}/.github/mcp.json" mcpServers
-    } | sort -u
-  )
+  done < <(mcp_json_other_servers "${PROJECT}/.github/mcp.json" mcpServers | sort -u)
 }
 
 agent_invoke() {

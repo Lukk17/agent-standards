@@ -49,13 +49,14 @@ The gate is enforcing, not advisory. One shared rule in
 
 Each agent wires the starter, and the hooks beside it, to its own hook surface. Before you touch any wiring, read
 "Wiring details per surface" in [docs/agent-compatibility.md](docs/agent-compatibility.md). On Claude Code the hooks
-are plugins loaded in place, so they run only in a trusted folder, and a worktree runs the main checkout's copies.
+are plugins of the `agent-standards` marketplace on GitHub, installed once per clone at project scope, so a session runs the installed copies until `claude plugin update` refreshes them, and
+`claude --plugin-dir` runs the working tree's for one session, as "Claude Code plugins on a contributor's machine" in [CONTRIBUTING.md](CONTRIBUTING.md) shows.
 
 | Agent | Wiring | Gate matcher |
 | --- | --- | --- |
-| Claude Code | the eight `hook-<name>` plugins, wired in [tools/plugins.yaml](tools/plugins.yaml) and switched on from the repository's own marketplace by [.claude/settings.json](.claude/settings.json), which wires no hook itself | `^(Edit\|Write\|MultiEdit\|NotebookEdit\|Bash\|PowerShell\|WebFetch\|WebSearch)$` |
+| Claude Code | the eight `hook-<name>` plugins, wired in [tools/plugins.yaml](tools/plugins.yaml) and switched on from the repository's own marketplace on GitHub by [.claude/settings.json](.claude/settings.json), which wires no hook itself | `^(Edit\|Write\|MultiEdit\|NotebookEdit\|Bash\|PowerShell\|WebFetch\|WebSearch)$` |
 | Codex | inline `[[hooks.*]]` tables in [.codex/config.toml](.codex/config.toml) | `^(Bash\|shell\|apply_patch\|Edit\|Write\|NotebookEdit)$` |
-| OpenCode 1.x and 2.x, Kilo Code | [.agents/plugin/hooks.js](.agents/plugin/hooks.js), one default export `{ id, server, setup }`, declared by its directory `./.agents/plugin` in the `plugin` array of [opencode.json](opencode.json) | none, every tool call |
+| OpenCode 1.x and 2.x, Kilo Code | [.agents/plugin/hooks.js](.agents/plugin/hooks.js), one default export `{ id, server, setup }`, declared by its directory `./.agents/plugin` in the `plugin` array of [opencode.json](opencode.json), or its copy in `.opencode/plugins/agent-standards/`, which OpenCode 2.x finds with no declaration | none, every tool call |
 | GitHub Copilot | [.github/hooks/preflight.json](.github/hooks/preflight.json) | `bash\|powershell\|create\|edit\|apply_patch` |
 
 Verified against Claude Code 2.1.281, Codex 0.156.1, OpenCode 1.18.32, and Kilo Code 7.7.9. The dual-format plugin was measured on OpenCode 1.19.0 and 2.0.26 and Kilo Code 7.8.9. GitHub Copilot CLI was
@@ -117,7 +118,7 @@ On top of the global rules in `~/.claude/CLAUDE.md`:
 - **Markdown lint.** The rules live in [.agents/hooks/markdown-lint-check/_check_markdown.py](.agents/hooks/markdown-lint-check/_check_markdown.py), which ships so the lint hook works downstream, and [tools/check-markdown.py](tools/check-markdown.py) only runs them. They cover every human-facing document but this
   `AGENTS.md`, whose style matches anyway. One runnable command per fenced code block, language tag, no `#` comments.
 - **One server list, one pinned command per server.** The `servers` list of [tools/plugins.yaml](tools/plugins.yaml) holds every server block, each on an exact version. [opencode.json](opencode.json), [.codex/config.toml](.codex/config.toml), [.vscode/mcp.json](.vscode/mcp.json) and
-  [.github/mcp.json](.github/mcp.json) carry that set and change together. [.mcp.json](.mcp.json) holds `context7` alone, so Claude Code starts one server and takes each other one as a project-scope plugin or by `claude mcp add --scope project`, never at user scope.
+  [.github/mcp.json](.github/mcp.json) carry that set and change together. No root `.mcp.json` ships, because the Copilot CLI reads one in place of `.github/mcp.json`. Claude Code takes every server, `context7` included, as an `mcp-<server>` plugin at project scope, never at user scope.
   Each difference has its reason under "What ships" in [docs/MCP_SETUP.md](docs/MCP_SETUP.md), and [tools/tests/test_mcp_pins.py](tools/tests/test_mcp_pins.py) fails on a command that floats.
 - **No substitution token may appear in [opencode.json](opencode.json).** Kilo Code rejects the whole file on a `{env:VAR}`, which
   drops the MCP block and the `plugin` array that declares the gate. Local servers inherit the environment instead, and `context7`
@@ -147,7 +148,7 @@ On top of the global rules in `~/.claude/CLAUDE.md`:
 - **A skill or a subagent:** before adding one, read "Adding a new skill" or "Adding a new subagent" in
   [CONTRIBUTING.md](CONTRIBUTING.md). A subagent's source and its four generated trees are committed together, and
   each kind bumps its count badge in [README.md](README.md) and its count on the social card.
-- **An MCP server:** add an entry with its block, pinned as "Updating a pinned server" in [docs/MCP_SETUP.md](docs/MCP_SETUP.md) says, to the `servers` list of [tools/plugins.yaml](tools/plugins.yaml) and to `mcp-all`, and the block to the four files that carry the full set, never to [.mcp.json](.mcp.json). Document it in [docs/MCP_SETUP.md](docs/MCP_SETUP.md),
+- **An MCP server:** add an entry with its block, pinned as "Updating a pinned server" in [docs/MCP_SETUP.md](docs/MCP_SETUP.md) says, to the `servers` list of [tools/plugins.yaml](tools/plugins.yaml) and to `mcp-all`, and the block to the four files that carry the full set. Document it in [docs/MCP_SETUP.md](docs/MCP_SETUP.md),
   and bump the MCP count in the badge and on the social card. A file that leaves a server out or ships it switched off
   gets its reason under "What ships" there, never a silent gap.
 - **A shipped document:** name it in UPPERCASE under `docs/`, add its path to every
@@ -192,3 +193,4 @@ scripts, `bash` and `powershell` the update scripts in [docs/AGENTS-UPDATE.md](d
 - **JetBrains Copilot MCP is global-only and undocumented,** read from `~/.config/github-copilot/intellij/mcp.json`,
   so no JetBrains MCP file ships here. Ship one if GitHub documents a per-project path
   (`https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp/extend-copilot-chat-with-mcp`).
+- OpenCode 2.x runs only the first plugin copy with a given id, measured on 2.0.28, 2.4.2 and 2.5.1 and written in `packages/core/src/plugin/supervisor.ts` at each of those tags, so an `.agents`-layout project has no gate beside a global copy. Re-measure on each new 2.x release, and drop the limit under "Wiring details per surface" in [docs/agent-compatibility.md](docs/agent-compatibility.md) when 2.x runs every copy or the plugin copies stop sharing one id.

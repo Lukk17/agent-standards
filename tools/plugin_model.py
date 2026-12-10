@@ -17,7 +17,6 @@ SKILLS_DIR = pathlib.PurePosixPath(".agents/skills")
 HOOKS_DIR = pathlib.PurePosixPath(".agents/hooks")
 SUBAGENTS_DIR = pathlib.PurePosixPath("subagents")
 CLAUDE_AGENTS_DIR = pathlib.PurePosixPath(".claude/agents")
-MCP_FILE = pathlib.PurePosixPath(".mcp.json")
 
 ENTRY_ONLY_SOURCE = "./.claude-plugin"
 AGENT_PREFIX = "agent-"
@@ -142,7 +141,6 @@ class Sources:
     plugin_map: PluginMap
     skills: dict[str, Skill]
     agents: dict[str, Agent]
-    root_servers: dict[str, dict[str, object]]
 
 def _string(raw: dict, key: str, where: str) -> str:
     value = raw.get(key)

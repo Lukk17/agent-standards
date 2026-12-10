@@ -602,7 +602,6 @@ def test_copilot_talks_to_openai_in_the_responses_format_it_asks_for(tmp_path):
     case_dir.mkdir()
     project = tmp_path / "project"
     (project / ".github").mkdir(parents=True)
-    shutil.copyfile(REPO_ROOT / ".mcp.json", project / ".mcp.json")
     shutil.copyfile(REPO_ROOT / ".github" / "mcp.json", project / ".github" / "mcp.json")
     call = f"WORK='{tmp_path.as_posix()}'; PROJECT='{project.as_posix()}'; agent_configure; printf '%s|%s' \"$COPILOT_PROVIDER_WIRE_API\" \"$HEALTH_FORMAT\"; true"
 

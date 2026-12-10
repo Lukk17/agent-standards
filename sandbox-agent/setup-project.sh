@@ -38,7 +38,6 @@ readonly IMPORT_PATHS=(
   ".github/hooks"
   ".github/mcp.json"
   ".vscode/mcp.json"
-  ".mcp.json"
   "opencode.json"
   "docs/AGENT_TOOLING.md"
   "docs/MCP_SETUP.md"

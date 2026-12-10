@@ -171,7 +171,7 @@ def claude_handler():
 
 
 def claude_command():
-    """The gate plugin's command, with the environment Claude Code gives a plugin loaded in place."""
+    """The gate plugin's command, with the environment Claude Code gives a plugin whose root holds the gate's folder."""
     handler = claude_handler()
 
     return handler.command, wiring.hook_environment(handler, REPO_ROOT, dict(os.environ))

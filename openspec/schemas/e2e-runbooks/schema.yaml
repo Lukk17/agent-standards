@@ -62,9 +62,8 @@ artifacts:
       assert on log substrings; logs drift across versions. Setup cost
       class determines the {N} prefix in the spec filename and the
       execution order in a sweep. Lower N = lower setup cost = runs first.
-      The companion skill at `.agents/skills/e2e-runbooks/SKILL.md`
-      (shipped by Lukk17/agent-standards) explains the methodology in
-      full.
+      The companion `e2e-runbooks` skill (shipped by
+      Lukk17/agent-standards) explains the methodology in full.
 
       The proposal MUST declare a Concurrency profile, with three fields:
 
@@ -77,8 +76,8 @@ artifacts:
           restarts the stack", "any test that talks to the license server".
           Leave blank if the only conflicts are obvious from Mutates.
         - Serial: literal `true` or `false`. `true` means this test must run
-          alone (schema migrations, full-stack restarts, anything that
-          touches global config). Default `false`.
+          alone: schema migrations, full-stack restarts, anything that
+          touches global config. Default `false`.
 
       The main agent driving the sweep reads these three fields from every
       spec before spawning runners. Two specs whose Mutates lists do not
@@ -91,8 +90,8 @@ artifacts:
       costs minutes of extra serialisation, a missing entry costs a
       corrupted run and a forced re-execution.
 
-      The e2e-runner subagent is available in agent-standards at
-      `.claude/agents/e2e-runner/e2e-runner.md` and `.opencode/agents/e2e-runner.md`.
+      The e2e-runner subagent ships with Lukk17/agent-standards, in
+      Claude Code as the `agent-e2e-runner` plugin.
       Use it as the sweep delegate; it owns the runner contract and the
       dual-write into `e2e/testing/runs/`.
 
@@ -197,8 +196,8 @@ artifacts:
         6. Write the Result summary paragraph and the Verdict (PASS or FAIL).
         7. Log anything done outside the spec under "Additional tasks I did".
 
-      The e2e-runner subagent is available in agent-standards at
-      `.claude/agents/e2e-runner/e2e-runner.md` and `.opencode/agents/e2e-runner.md`.
+      The e2e-runner subagent ships with Lukk17/agent-standards, in
+      Claude Code as the `agent-e2e-runner` plugin.
       Use it as the sweep delegate; it owns the runner contract and the
       dual-write into `e2e/testing/runs/`.
     requires: [tasks-template]
@@ -209,4 +208,6 @@ apply:
   instruction: |
     The apply phase for a capability test IS the run record. The run
     artifact is the executable artifact; there is no separate apply step.
-    Treat any `/opsx:apply` invocation as "execute the next pending run".
+    Treat any apply request, such as the `openspec-apply-change` skill
+    (`/openspec-apply-change`, or `$openspec-apply-change` in Codex),
+    as "execute the next pending run".

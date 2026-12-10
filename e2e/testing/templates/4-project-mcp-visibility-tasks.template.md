@@ -33,7 +33,7 @@ go. Add anything you did beyond the spec under Additional tasks I did.
 
 #### Expected
 
-- [ ] `.mcp.json` declares at least one server
+- [ ] the import brought no `.mcp.json`
 - [ ] `.codex/config.toml` declares at least one server
 - [ ] `opencode.json` declares at least one server
 - [ ] `.vscode/mcp.json` declares at least one server under its own `servers` key

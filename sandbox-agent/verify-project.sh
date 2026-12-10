@@ -54,7 +54,8 @@ SKILL_COUNT=0
 SUBAGENTS=()
 CLAUDE_PLUGINS=()
 CLAUDE_WIRING=""
-MCP_JSON_SERVERS=()
+CLAUDE_MCP_SERVERS=("plugin:mcp-context7:context7")
+COPILOT_MCP_SERVERS=()
 CODEX_MCP_SERVERS=()
 OPENCODE_MCP_SERVERS=()
 OPENCODE_V1_PROJECT=""
@@ -320,7 +321,7 @@ prepare_project() {
   fi
 
   mapfile -t SUBAGENTS < <(find "${PROJECT}/.agents/agents" -maxdepth 1 -name '*.md' -printf '%f\n' | sed 's/\.md$//' | sort)
-  mapfile -t MCP_JSON_SERVERS < <(jq -r '.mcpServers | keys[]' "${PROJECT}/.mcp.json")
+  mapfile -t COPILOT_MCP_SERVERS < <(jq -r '.mcpServers | keys[]' "${PROJECT}/.github/mcp.json")
   mapfile -t CODEX_MCP_SERVERS < <(python3 -c 'import sys, tomllib; print("\n".join(sorted(tomllib.load(open(sys.argv[1], "rb")).get("mcp_servers", {}))))' "${PROJECT}/.codex/config.toml")
   mapfile -t OPENCODE_MCP_SERVERS < <(jq -r '.mcp | keys[]' "${PROJECT}/opencode.json")
   SKILL_COUNT="$(cd "$PROJECT" && find .agents/skills -mindepth 1 -maxdepth 1 -type d | wc -l)"
@@ -456,11 +457,10 @@ verify_claude() {
     assert_json_at "the standards advisory is wired into PostToolUse" "$CLAUDE_WIRING" \
       '[.hooks.PostToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/standards_advisory_check.py --format claude"))' "the plugin wiring"
   }
-  assert_json "MCP servers are present in the file Claude Code reads" ".mcp.json" \
-    '(.mcpServers | length) > 0'
+  assert_absent "the import brings no .mcp.json, because upstream ships none, so Claude Code takes its servers from plugins" ".mcp.json"
 
-  assert_cli_lists "Claude Code itself lists the project MCP servers" claude mcp list \
-    < <(printf '%s\n' "${MCP_JSON_SERVERS[@]}")
+  assert_cli_lists "Claude Code itself lists the server of every project-scope server plugin" claude mcp list \
+    < <(printf '%s\n' "${CLAUDE_MCP_SERVERS[@]}")
 }
 
 verify_codex() {
@@ -540,7 +540,6 @@ verify_opencode_v2() {
 
   probe="$(mktemp -d -t sandbox-opencode2-project-XXXXXXXX)"
   cp -a "${PROJECT}/." "${probe}/"
-  rm -f "${probe}/.mcp.json"
   jq --argjson providers "$(opencode2_providers)" 'del(.mcp) | .providers = $providers' \
     "${PROJECT}/opencode.json" >"${probe}/opencode.json"
 
@@ -583,7 +582,6 @@ verify_reply_style() {
 
   probe="$(mktemp -d -t sandbox-reply-style-project-XXXXXXXX)"
   cp -a "${PROJECT}/." "${probe}/"
-  rm -f "${probe}/.mcp.json"
   jq 'del(.mcp)' "${PROJECT}/opencode.json" >"${probe}/opencode.json"
 
   probe_v1="$(mktemp -d -t sandbox-reply-style-project-v1-XXXXXXXX)"
@@ -646,8 +644,8 @@ verify_copilot() {
     "failed to load" copilot skill list
   assert_front_matter_safe "every imported subagent's front matter is one Copilot can parse" \
     ".github/agents/*.agent.md"
-  assert_cli_lists "Copilot itself lists the project MCP servers" copilot mcp list \
-    < <(printf '%s\n' "${MCP_JSON_SERVERS[@]}")
+  assert_cli_lists "Copilot itself lists the project MCP servers of .github/mcp.json, read because no .mcp.json sits beside it" copilot mcp list \
+    < <(printf '%s\n' "${COPILOT_MCP_SERVERS[@]}")
 }
 
 # Every agent binary runs a real main thread and a real python-pro subagent in

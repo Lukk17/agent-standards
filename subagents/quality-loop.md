@@ -1,6 +1,6 @@
 ---
 name: quality-loop
-version: "1.1.0"
+version: "1.1.1"
 level: 3
 description: 'Use when the user says "clean up this code", "run the quality loop" or "measure CRAP and mutants", and after a feature before review. Runs Robert C. Martin''s crapper, dryer and mutator with the project wrapper, fixes the worst scores in code and tests, re-measures for up to three rounds, and reports before and after. Not for writing the tests of a new feature, use `test-automator`.'
 tools: [read, write, edit, grep, glob, bash]

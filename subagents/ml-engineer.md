@@ -1,6 +1,6 @@
 ---
 name: ml-engineer
-version: "1.1.0"
+version: "1.1.1"
 level: 3
 description: 'Use when the user says "write the training loop", "add checkpointing", "review this PyTorch model" or "package the model for serving". Builds and hardens PyTorch pipelines, model and dataset modules, the training loop, checkpointing, the evaluation harness, mixed precision, device placement and serving, not the architecture. Not for general Python services, use `python-pro`.'
 tools: [read, write, edit, grep, glob, bash]

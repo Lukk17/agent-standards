@@ -103,7 +103,8 @@ repository a command run there would read.
 Rule A protects a project, not the whole filesystem, and the boundary is
 every root in _roots(): the process working directory, the project root the
 payload names in its cwd field, and the project the gate itself sits in,
-three folders up from <project>/.agents/hooks/preflight-gate/. That last one
+three folders up from <project>/.agents/hooks/preflight-gate/ or
+<project>/.opencode/hooks/preflight-gate/. That last one
 counts only while it really is a project. The user-level install in
 docs/GLOBAL_SETUP.md puts the gate in ~/.config/agents/hooks/preflight-gate,
 which _install_root() maps to the home directory, so it is dropped there, and a
@@ -232,9 +233,9 @@ AGENT_TREES = (
 GLOBAL_INSTALL_DIRECTORY = (".config", "agents")
 
 # The gate sits in <install>/hooks/preflight-gate/, where <install> is a
-# project's .agents or the user-level ~/.config/agents above.
+# project's .opencode or .agents, or the user-level ~/.config/agents above.
 HOOKS_DIRECTORY_NAME = "hooks"
-PROJECT_INSTALL_DIRECTORY_NAME = ".agents"
+PROJECT_INSTALL_DIRECTORY_NAMES = frozenset({".opencode", ".agents"})
 
 GLOBAL_AGENT_TREES = (
     AgentTree(".config/agents/agents", ".md"),
@@ -8554,7 +8555,9 @@ def _install_root() -> Optional[Path]:
     """The directory the gate was installed into, from the folder it sits in.
 
     A project keeps the gate in
-    <project>/.agents/hooks/preflight-gate/, and that project
+    <project>/.agents/hooks/preflight-gate/, or in
+    <project>/.opencode/hooks/preflight-gate/ when it keeps every OpenCode
+    file in .opencode, and that project
     is where the agent trees Rule B reads sit beside it. The user-level install
     in docs/GLOBAL_SETUP.md keeps it in
     ~/.config/agents/hooks/preflight-gate/ instead, so there
@@ -8581,7 +8584,7 @@ def _install_root() -> Optional[Path]:
     if home is not None and install == installed:
         return home
 
-    return install.parent if install.name == PROJECT_INSTALL_DIRECTORY_NAME else None
+    return install.parent if install.name in PROJECT_INSTALL_DIRECTORY_NAMES else None
 
 
 def _script_root() -> Optional[Path]:

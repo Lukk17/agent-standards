@@ -16,7 +16,8 @@
 // never checked.
 //
 // This file holds no rules. It discovers every hook in the project's own
-// .agents/hooks/<hook>/, or in the user's ~/.config/agents/hooks/<hook>/ when the project has none,
+// .opencode/hooks/<hook>/ or .agents/hooks/<hook>/, the first of the two that
+// exists, or in the user's ~/.config/agents/hooks/<hook>/ when the project has none,
 // runs them in declared order against one envelope, and turns the first exit
 // code 2 into a thrown Error. Adding a hook needs no edit here. The contract a
 // hook must follow is documented at
@@ -49,7 +50,7 @@ import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path"
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // Tried in this order, the way every other wiring resolves its interpreter:
@@ -66,13 +67,32 @@ const PROBE = ["-c", "import sys; sys.stdout.write('ok')"]
 // takes a measurable slice off the interpreter start the runner pays on every
 // tool call. Every hook here is stdlib only, so neither flag costs it anything.
 const PYTHON_FLAGS = ["-S", "-E"]
-const HOOKS_DIR = join(".agents", "hooks")
+// The project folders this plugin reads its files from, in the order they are
+// tried: .opencode, where a project that runs only OpenCode 2.x keeps every
+// file OpenCode reads, then .agents, the folder every agent shares. Each entry
+// also names where that folder keeps the project's copy of this plugin.
+// AGENTS_FOLDER is the only one OpenCode 1.x and Kilo Code load a plugin from.
+const AGENTS_FOLDER = { folder: ".agents", plugin: join("plugin", "hooks.js") }
+const PROJECT_FOLDERS = [
+  { folder: ".opencode", plugin: join("plugins", "agent-standards", "hooks.js") },
+  AGENTS_FOLDER,
+]
+const HOOKS_NAME = "hooks"
+// What marks a project root outside git: the folder of a project plugin copy
+// or a project hooks directory in any PROJECT_FOLDERS entry, or the
+// configuration file every runtime here loads, at the root or inside .opencode,
+// where a project that keeps every OpenCode file there holds it.
+const PROJECT_MARKERS = [
+  ...PROJECT_FOLDERS.flatMap(({ folder, plugin }) => [join(folder, dirname(plugin)), join(folder, HOOKS_NAME)]),
+  join(".opencode", "opencode.json"),
+  "opencode.json",
+]
 // Where the global install in docs/GLOBAL_SETUP.md keeps the hooks, under the
 // home directory.
 const GLOBAL_HOOKS_DIR = join(".config", "agents", "hooks")
 const PLUGIN_ID = "agent-standards.preflight"
 const REPLY_RULES_NAME = "reply-rules.md"
-const REPLY_RULES = join(".agents", "instructions", REPLY_RULES_NAME)
+const REPLY_RULES = join("instructions", REPLY_RULES_NAME)
 // The line 2.x puts above the text of each instruction file it loads.
 const RULES_HEADER = "Instructions from: "
 // The request option OpenCode 2.x's Claude Agent provider writes, in its own
@@ -82,9 +102,13 @@ const RULES_HEADER = "Instructions from: "
 // system parts.
 const CLAUDE_INSTRUCTIONS_OPTION = "claudeCodeInstructions"
 // A project that deliberately runs without the user's global hooks holds this
-// file. Only its presence counts, and it never switches off hooks the project
-// ships in its own .agents/hooks/.
-const OPT_OUT = join(".agents", "no-global-hooks")
+// file in any of its project folders. Only its presence counts, and it never
+// switches off hooks the project ships in its own hooks directory.
+const OPT_OUT = "no-global-hooks"
+
+// The path of `relative` inside each project folder of `root`, in the order
+// PROJECT_FOLDERS tries them.
+const projectPaths = (root, relative) => PROJECT_FOLDERS.map(({ folder }) => join(root, folder, relative))
 
 // The subagent text, word for word the SUBAGENT_TEXT of the Claude Code hook
 // .agents/hooks/claude/subagent-reminder/subagent_reminder.py.
@@ -154,16 +178,17 @@ const isDirectory = (path) => {
   }
 }
 
-// The directory whose hooks serve this project. The project's own
-// .agents/hooks/ wins whenever it exists, even empty. Without one, the hooks the
-// global install in docs/GLOBAL_SETUP.md puts under ~/.config/agents/hooks/ serve it,
-// unless the project opted out, which leaves it with none. Resolved on every call,
-// like the directory listing, so either change takes effect without a restart.
+// The directory whose hooks serve this project. The project's own hooks
+// directory, .opencode/hooks/ and then .agents/hooks/, wins whenever it exists,
+// even empty. Without one, the hooks the global install in docs/GLOBAL_SETUP.md
+// puts under ~/.config/agents/hooks/ serve it, unless the project opted out,
+// which leaves it with none. Resolved on every call, like the directory
+// listing, so either change takes effect without a restart.
 const hooksDirectory = (root) => {
-  const own = join(root, HOOKS_DIR)
+  const own = projectPaths(root, HOOKS_NAME).find(isDirectory)
 
-  if (isDirectory(own)) return own
-  if (existsSync(join(root, OPT_OUT))) return null
+  if (own) return own
+  if (projectPaths(root, OPT_OUT).some((path) => existsSync(path))) return null
 
   try {
     const home = homedir()
@@ -638,17 +663,26 @@ const remind = async (root, input, output, place) => {
 
 // Inside a git repository `worktree` is the project root and `directory` only
 // the session's start folder, a subdirectory whenever the runtime was started
-// deeper in the tree. Anchoring on the root is what keeps .agents/hooks/
-// findable. Outside one, OpenCode 1.x and Kilo Code hand "/" as `worktree`, so
-// there the start folder is the project, as it is on Claude Code, Codex and
-// OpenCode 2.x. A hook taken from the global directory still runs with the
-// project root as its working directory and its envelope cwd, so it protects
-// the project, not home.
-// A global copy stands down when the project ships its own plugin file, so the
-// gate runs exactly once, from the project copy. Both paths are compared after
-// links are followed, so a ~/.agents linked to the global install is the same
-// file rather than a project copy, and a path that cannot be followed is
-// compared as written.
+// deeper in the tree. Anchoring on the root is what keeps the project's hooks
+// directory findable. Outside one, OpenCode 1.x and Kilo Code hand "/" as
+// `worktree` and OpenCode 2.x hands the start folder as the project directory,
+// while each still loads the configuration and plugins of the folders above
+// it, so there the root is the nearest folder at or above the start folder
+// that holds one of PROJECT_MARKERS, and the start folder when none below home
+// does. A hook taken from the global directory still runs with the project
+// root as its working directory and its envelope cwd, so it protects the
+// project, not home.
+// A global copy stands down when the project ships its own plugin file in one
+// of `folders`, the project folders the running runtime loads a plugin from, so
+// the gate runs exactly once, from the project copy. OpenCode 2.x loads both
+// PROJECT_FOLDERS, OpenCode 1.x and Kilo Code only AGENTS_FOLDER, so a copy in
+// .opencode never makes their global copy stand down and leave the project
+// with no gate. A copy that lies anywhere inside the project root never stands
+// down, whatever folder it was loaded from. Only a regular file, after links
+// are followed, counts as a project copy, so a folder named hooks.js does not.
+// Paths are compared after links are followed, so a ~/.agents linked to the
+// global install is the same file rather than a project copy, and a path that
+// cannot be followed is compared as written.
 const realPath = (path) => {
   try {
     return realpathSync(path)
@@ -657,15 +691,8 @@ const realPath = (path) => {
   }
 }
 
-const standsDown = (root) => {
-  const ownPath = realPath(fileURLToPath(import.meta.url))
-  const projectPluginPath = join(root, ".agents", "plugin", "hooks.js")
-  const projectPath = realPath(projectPluginPath)
-  const same =
-    process.platform === "win32" ? ownPath.toLowerCase() === projectPath.toLowerCase() : ownPath === projectPath
-
-  return !same && existsSync(projectPluginPath)
-}
+const samePath = (left, right) =>
+  process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right
 
 // Whether `inner` is `outer` or sits below it, after links are followed.
 const holds = (outer, inner) => {
@@ -674,14 +701,58 @@ const holds = (outer, inner) => {
   return path === "" || (path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path))
 }
 
-// The OpenCode 1.x and Kilo Code project root: the worktree while it is a git
-// root holding the start folder, else the start folder.
+const standsDown = (root, folders) => {
+  const ownFile = fileURLToPath(import.meta.url)
+
+  if (holds(root, ownFile)) return false
+
+  const ownPath = realPath(ownFile)
+  const projectCopies = folders.map(({ folder, plugin }) => join(root, folder, plugin)).filter(isFile)
+
+  return projectCopies.length > 0 && !projectCopies.some((path) => samePath(ownPath, realPath(path)))
+}
+
+const homeFolder = () => {
+  try {
+    return homedir() || null
+  } catch {
+    return null
+  }
+}
+
+// Whether `folder` is the filesystem root, home, or a folder above home, none
+// of which is ever a project, the way gate_rules.py drops such an install root.
+const homeOrAbove = (folder, home) => dirname(folder) === folder || (home !== null && holds(folder, home))
+
+// The nearest folder at or above `start` that holds one of PROJECT_MARKERS and
+// lies below home, or null when there is none.
+const markedRoot = (start) => {
+  const home = homeFolder()
+
+  for (let folder = resolve(start); !homeOrAbove(folder, home); folder = dirname(folder)) {
+    if (PROJECT_MARKERS.some((marker) => existsSync(join(folder, marker)))) return folder
+  }
+
+  return null
+}
+
+// The project root: the worktree while it is a git root holding the start
+// folder and lies below home, else the nearest marked folder from the start
+// folder up, else the start folder. A home that is itself a git repository, as
+// a dotfiles setup makes it, is never the root, the way markedRoot never takes
+// it. OpenCode 2.x passes its project directory as both.
 const projectRoot = (directory, worktree) => {
   if (typeof directory !== "string" || !directory) return worktree || process.cwd()
 
-  const gitRoot = typeof worktree === "string" && worktree && existsSync(join(worktree, ".git"))
+  const gitRoot =
+    typeof worktree === "string" &&
+    worktree &&
+    existsSync(join(worktree, ".git")) &&
+    !homeOrAbove(resolve(worktree), homeFolder())
 
-  return gitRoot && holds(worktree, directory) ? worktree : directory
+  if (gitRoot && holds(worktree, directory)) return worktree
+
+  return markedRoot(directory) ?? directory
 }
 
 // Runs every discovered hook against one tool call and throws the first denial.
@@ -722,7 +793,7 @@ const gate = async (root, call) => {
 export const Preflight = async ({ directory, worktree, client } = {}) => {
   const root = projectRoot(directory, worktree)
 
-  if (standsDown(root)) return {}
+  if (standsDown(root, [AGENTS_FOLDER])) return {}
 
   const seen = new Map()
   const placed = new Map()
@@ -863,12 +934,13 @@ const globalReplyRules = () => {
   }
 }
 
-// The reply rules file for a project: its own copy when it ships one, else the
-// global install's, else null.
+// The reply rules file for a project: its own copy when it ships one, the
+// first that exists in PROJECT_FOLDERS order, else the global install's, else
+// null.
 const replyRules = (root) => {
-  const own = join(root, REPLY_RULES)
+  const own = projectPaths(root, REPLY_RULES).find((path) => existsSync(path))
 
-  if (existsSync(own)) return own
+  if (own) return own
 
   const global = globalReplyRules()
 
@@ -949,13 +1021,13 @@ const withoutSpans = (text, spans) =>
 // The reply rules as this plugin knows them: `text`, the file replyRules
 // picks under a RULES_HEADER line, null when there is none or it is empty,
 // `found`, whether a text holds a copy of that file, `strip`, which takes out
-// every copy of the project's file and of the global install's, each under any
+// every copy of the project's files and of the global install's, each under any
 // reply rules path, and `others.strip`, which takes out every copy whose
 // content is not the picked file's. An empty file is never a copy.
 const replyRulesMatcher = (root) => {
   const path = replyRules(root)
   const own = readText(path) || null
-  const copies = [join(root, REPLY_RULES), globalReplyRules()].map(readText)
+  const copies = [...projectPaths(root, REPLY_RULES), globalReplyRules()].map(readText)
   const contents = [...new Set(copies)]
     .filter((content) => content)
     .sort((a, b) => b.length - a.length)
@@ -1129,11 +1201,16 @@ const addSessionContext = (root, place) => async (event) => {
 // no assistant text, so no reply check can block it. The gate itself still runs
 // for every session.
 const setup = async (ctx) => {
-  const root = ctx?.location?.project?.directory || ctx?.location?.directory || process.cwd()
+  // OpenCode 1.x and Kilo Code call setup beside server, with a context that
+  // names no location, and server already serves them, so this stays silent.
+  if (!ctx?.location) return
 
-  if (standsDown(root)) return
+  const directory = ctx.location.project?.directory || ctx.location.directory || process.cwd()
+  const root = projectRoot(directory, directory)
 
-  // Loud stand-down: a host without the tool hook API would die on the
+  if (standsDown(root, PROJECT_FOLDERS)) return
+
+  // Loud stand-down: a 2.x host without the tool hook API would die on the
   // first await below and the loader drops the failure quiet, so say so in
   // the service log instead and register nothing.
   if (typeof ctx?.tool?.hook !== "function" || typeof ctx?.session?.get !== "function") {

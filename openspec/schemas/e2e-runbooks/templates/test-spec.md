@@ -64,6 +64,6 @@ content the model can't have memorised. "None." if none. -->
 
 ## Concurrency
 
-- **Mutates:** <copy the Mutates line verbatim from the proposal's Concurrency profile.>
-- **Conflicts with:** <copy the Conflicts with line verbatim from the proposal's Concurrency profile.>
-- **Serial:** <copy the Serial value verbatim from the proposal's Concurrency profile.>
+- Mutates: <copy the Mutates line verbatim from the proposal's Concurrency profile.>
+- Conflicts with: <copy the Conflicts with line verbatim from the proposal's Concurrency profile.>
+- Serial: <copy the Serial value verbatim from the proposal's Concurrency profile.>

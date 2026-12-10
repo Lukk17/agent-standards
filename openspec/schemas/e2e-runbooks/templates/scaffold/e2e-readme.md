@@ -1,7 +1,7 @@
 # End-to-end capability tests
 
 Manual / AI-runnable e2e suite for this project. Each test exercises one capability end-to-end against a live stack
-and asserts only **observable behaviour**: HTTP status codes, response body content, persisted state in backing
+and asserts only observable behaviour: HTTP status codes, response body content, persisted state in backing
 services (databases, object stores, vector stores, caches). Logs are diagnostic, not pass criteria.
 
 ## What's here
@@ -64,6 +64,7 @@ Create the change with the e2e-runbooks schema:
 openspec new change "add-<capability>-test" --schema e2e-runbooks
 ```
 
-Then drive it with `/opsx:propose` (if `default_schema: e2e-runbooks` is set in `openspec/config.yaml`). The schema
-walks through proposal → test-spec → tasks-template → run. Or, without OpenSpec, follow the methodology in the
+Or ask for it with `/openspec-propose` (`$openspec-propose` in Codex), naming the e2e-runbooks schema, or with no
+schema named when `schema: e2e-runbooks` is set in `openspec/config.yaml`. The schema walks through proposal →
+test-spec → tasks-template → run. Or, without OpenSpec, follow the methodology in the
 `e2e-runbooks` skill and hand-write the three files in the conventional shape.

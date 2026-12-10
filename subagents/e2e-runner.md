@@ -1,6 +1,6 @@
 ---
 name: e2e-runner
-version: "1.1.0"
+version: "1.1.1"
 level: 1
 description: 'Use when the user says "run this capability spec", "run the e2e sweep" or "check spec X against the live stack". Executes exactly one end-to-end capability spec against a running stack and returns its Verdict and Result summary, so a main session can fan a sweep out across many specs, and never adds or edits a test. Not for writing or fixing tests, use `test-automator`.'
 tools: [read, write, edit, bash, grep, glob]
@@ -97,7 +97,7 @@ the caller) or you misunderstood the task.
 - No state cleanup beyond the spec's Reset section. If the spec's Reset doesn't cover a state the test wrote,
   that is a defect in the spec. Flag it under Additional tasks I did. Do not invent reset commands.
 - No spec or template edits. Specs and tasks-templates are immutable. If you spot a real bug in the spec, mention
-  it in your report. The caller (or a human) opens a separate `/opsx:new --schema e2e-runbooks` change for the fix.
+  it in your report. The caller (or a human) opens a separate `openspec new change "<id>" --schema e2e-runbooks` change for the fix.
 - No parallel work from inside you. You are a single executor. The fan-out lives in the main session.
 
 ### On the startup-readiness banner

@@ -6,19 +6,21 @@
 
 [agent-standards](https://github.com/Lukk17/agent-standards) is upstream for these paths in your project:
 
-- [.agents/skills/](../.agents/skills/), the canonical skills every agent loads.
-- [.agents/agents/](../.agents/agents/), the OpenCode-format subagents shared by OpenCode and Kilo Code, plus the
+- [.agents/skills/](https://github.com/Lukk17/agent-standards/tree/master/.agents/skills), the canonical skills every agent loads.
+- [.agents/agents/](https://github.com/Lukk17/agent-standards/tree/master/.agents/agents), the OpenCode-format subagents shared by OpenCode and Kilo Code, plus the
   per-tool trees generated beside it: [.codex/agents/](../.codex/agents/)
   and [.github/agents/](../.github/agents/), and `.claude/agents/` in a project imported before Claude Code moved to the plugins.
 - [.claude/workflows/](../.claude/workflows/), the saved Claude Code workflows, such as the skill audit.
-- [.agents/hooks/](../.agents/hooks/), the hook scripts, among them the shared preflight gate, the reply formatting check,
+- [.agents/instructions/](https://github.com/Lukk17/agent-standards/tree/master/.agents/instructions), the reply rules that `opencode.json` names for OpenCode and Kilo Code.
+- [.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks), the hook scripts, among them the shared preflight gate, the reply formatting check,
   the markdown lint pass that runs after an edit, and the task-list mirror. Beside them,
-  [.agents/plugin/hooks.js](../.agents/plugin/hooks.js), the OpenCode and Kilo Code adapter that runs them all.
+  [.agents/plugin/hooks.js](https://github.com/Lukk17/agent-standards/blob/master/.agents/plugin/hooks.js), the OpenCode and Kilo Code adapter that runs them all.
 - [.github/hooks/preflight.json](../.github/hooks/preflight.json), the GitHub Copilot hook configuration.
 - [.metrics/tools/](../.metrics/tools/README.md), Robert C. Martin's three quality tools, copied unchanged, and the wrapper
   that runs them. The scores the tools write beside it in `.metrics/` are yours.
 - [AGENT_TOOLING.md](AGENT_TOOLING.md), [MCP_SETUP.md](MCP_SETUP.md), [GLOBAL_SETUP.md](GLOBAL_SETUP.md), and
   [AGENTS-UPDATE.md](AGENTS-UPDATE.md), this file, which refreshes itself.
+- In a project that keeps every OpenCode file in `.opencode`, the same skills, subagents, hooks, reply rules and plugin under `.opencode/skills`, `.opencode/agents`, `.opencode/hooks`, `.opencode/instructions` and `.opencode/plugins/agent-standards`, refreshed as [OpenCode 2.x with everything in .opencode](#opencode-2x-with-everything-in-opencode) says.
 
 The first-time import in [AGENT_TOOLING.md](AGENT_TOOLING.md) pulls all of it at once. That is right the first time
 and wrong every time after, because it re-adds skills and subagents you removed on purpose.
@@ -40,7 +42,7 @@ section, then commit when you are happy.
 ### Prerequisites
 
 Git for the checkouts, and Python 3 for the hooks this refresh pulls. Every script in
-[.agents/hooks/](../.agents/hooks/) is Python, and every wiring discards a failed call so a broken hook can never
+[.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks) is Python, and every wiring discards a failed call so a broken hook can never
 break a session, which means a missing interpreter reads as an allow: the gate refreshes fine and enforces nothing.
 Confirm one answers. PowerShell:
 
@@ -54,18 +56,18 @@ Unix shell:
 python3 --version
 ```
 
-While you are here, check that `/tasks.md` and `/.agents/tasks.widget.json` are in your project's `.gitignore`.
-The task-list hook writes `tasks.md` at the project root plus the generated widget snapshot every session, and both
-are working state rather than shared history. This adds each line that is missing and leaves the rest alone. Unix shell:
+While you are here, check that `/tasks.md`, `/.agents/tasks.widget.json` and `.tasks.*.tmp` are in your project's `.gitignore`.
+The task-list hook writes `tasks.md` at the project root plus the generated widget snapshot every session, each through a
+temporary `.tasks.*.tmp` file, and all of them are working state rather than shared history. This adds each line that is missing and leaves the rest alone. Unix shell:
 
 ```bash
-for p in /tasks.md /.agents/tasks.widget.json; do grep -qxF "$p" .gitignore 2>/dev/null || printf '\n%s\n' "$p" >> .gitignore; done
+for p in /tasks.md /.agents/tasks.widget.json '.tasks.*.tmp'; do grep -qxF "$p" .gitignore 2>/dev/null || printf '\n%s\n' "$p" >> .gitignore; done
 ```
 
 PowerShell:
 
 ```powershell
-foreach ($p in '/tasks.md', '/.agents/tasks.widget.json') { if (-not ((Test-Path .gitignore) -and (Get-Content .gitignore) -contains $p)) { Add-Content .gitignore "`n$p" } }
+foreach ($p in '/tasks.md', '/.agents/tasks.widget.json', '.tasks.*.tmp') { if (-not ((Test-Path .gitignore) -and (Get-Content .gitignore) -contains $p)) { Add-Content .gitignore "`n$p" } }
 ```
 
 Check it. Each path prints with the `.gitignore` line that ignores it. PowerShell or Unix shell, same command:
@@ -192,7 +194,19 @@ PowerShell or Unix shell, same command:
 claude plugin install hooks-all@agent-standards --scope project
 ```
 
-Your `.mcp.json` is yours and still starts every server it lists. Upstream's copy now holds `context7` alone, for the reason under [What ships](MCP_SETUP.md#what-ships). Delete the blocks the project does not use with the command under [Default servers](MCP_SETUP.md#default-servers), and move the ones you keep to a pinned version as [Updating a pinned server](MCP_SETUP.md#updating-a-pinned-server) shows.
+Install the `context7` documentation server. Claude Code now takes every MCP server, `context7` included, as its own plugin at project scope:
+
+```bash
+claude plugin install mcp-context7@agent-standards --scope project
+```
+
+Install the plugin of each other server the project uses, as [Adding a server to Claude Code](MCP_SETUP.md#adding-a-server-to-claude-code) shows.
+
+Upstream no longer ships a root `.mcp.json`. Remove yours. Claude Code still starts every server it lists, beside the plugins, and drops a plugin server that points at the same address or command as one of them: "It matches plugins and connectors by endpoint, so one that points at the same URL or command as an enabled server above counts as a duplicate" ([MCP docs](https://code.claude.com/docs/en/mcp), "Scope hierarchy and precedence", read 2026-12-10). The GitHub Copilot CLI reads it in place of `.github/mcp.json`, which in upstream's copy carries the full server set and sends your `CONTEXT7_API_KEY`, as [What ships](MCP_SETUP.md#what-ships) explains. A server of your own that only `.mcp.json` held needs a new home for each agent before you remove the file. For Claude Code, add each server of your own that no `mcp-<server>` plugin carries with `claude mcp add --scope local <name> -- <command>`, from the project root, as [Adding a server to Claude Code](MCP_SETUP.md#adding-a-server-to-claude-code) says. For the Copilot CLI, move it into `.github/mcp.json`. Then remove the file. PowerShell or Unix shell, same command:
+
+```bash
+git rm -q --ignore-unmatch -- .mcp.json
+```
 
 ---
 
@@ -251,6 +265,12 @@ for d in .agents/skills/*/; do [ -d "$d" ] || continue; git checkout agent-stand
 for f in .agents/instructions/*.md; do [ -e "$f" ] || continue; git checkout agent-standards/master -- "$f" 2>/dev/null || true; done
 ```
 
+`opencode.json` names the reply rules, `.agents/instructions/reply-rules.md`, which OpenCode and Kilo Code load. An older OpenCode or Kilo Code import did not bring that folder, so the loop above finds nothing to refresh there. Pull every file under `.agents/instructions` that your `opencode.json` names:
+
+```bash
+if [ -f opencode.json ]; then for f in $(grep -o '\.agents/instructions/[^"]*' opencode.json); do git checkout agent-standards/master -- "$f" 2>/dev/null || true; done; fi
+```
+
 Pull the upstream copy of every subagent you currently have, across the four generated trees, and of every saved
 Claude Code workflow you currently have.
 
@@ -268,24 +288,24 @@ for f in .claude/agents/*.md; do [ -e "$f" ] || continue; n=$(basename "$f" .md)
 
 #### ⚠️ Stop here before the destructive part
 
-The last command in this section overwrites all five configuration files with the upstream copies. What you lose:
+The last command in this section overwrites the four configuration files the imports bring with the upstream copies. What you lose:
 
 - API tokens you inlined.
 - Servers you disabled or repointed.
 
 Diff first, and run the checkout only once you are sure nothing of yours is in them.
 
-Your five configuration files are kept out of the loops above, for the reasons under
+Your configuration files are kept out of the loops above, for the reasons under
 [what this skips](#what-this-skips-and-why). See what upstream would change in them.
 
 ```bash
-git diff agent-standards/master -- .mcp.json opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
+git diff agent-standards/master -- opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
 ```
 
-Take upstream's copy of all five once the diff has shown you nothing of yours is in them.
+Take upstream's copy of all four once the diff has shown you nothing of yours is in them.
 
 ```bash
-git checkout agent-standards/master -- .mcp.json opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
+git checkout agent-standards/master -- opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
 ```
 
 ---
@@ -345,6 +365,12 @@ if (Test-Path .agents/skills) { foreach ($d in Get-ChildItem -Directory .agents/
 if (Test-Path .agents/instructions) { foreach ($f in Get-ChildItem -File .agents/instructions -Filter *.md) { git checkout agent-standards/master -- ".agents/instructions/$($f.Name)" 2>$null } }
 ```
 
+`opencode.json` names the reply rules, `.agents/instructions/reply-rules.md`, which OpenCode and Kilo Code load. An older OpenCode or Kilo Code import did not bring that folder, so the loop above finds nothing to refresh there. Pull every file under `.agents/instructions` that your `opencode.json` names:
+
+```powershell
+if (Test-Path opencode.json) { foreach ($f in (Select-String -Path opencode.json -Pattern '\.agents/instructions/[^"]*' -AllMatches).Matches.Value) { git checkout agent-standards/master -- $f 2>$null } }
+```
+
 Pull the upstream copy of every subagent you currently have, across the four generated trees, and of every saved
 Claude Code workflow you currently have.
 
@@ -362,24 +388,114 @@ if (Test-Path .claude/agents) { foreach ($f in Get-ChildItem .claude/agents -Fil
 
 #### ⚠️ Stop here before the destructive part
 
-The last command in this section overwrites all five configuration files with the upstream copies. What you lose:
+The last command in this section overwrites the four configuration files the imports bring with the upstream copies. What you lose:
 
 - API tokens you inlined.
 - Servers you disabled or repointed.
 
 Diff first, and run the checkout only once you are sure nothing of yours is in them.
 
-Your five configuration files are kept out of the loops above, for the reasons under
+Your configuration files are kept out of the loops above, for the reasons under
 [what this skips](#what-this-skips-and-why). See what upstream would change in them.
 
 ```powershell
-git diff agent-standards/master -- .mcp.json opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
+git diff agent-standards/master -- opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
 ```
 
-Take upstream's copy of all five once the diff has shown you nothing of yours is in them.
+Take upstream's copy of all four once the diff has shown you nothing of yours is in them.
 
 ```powershell
-git checkout agent-standards/master -- .mcp.json opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
+git checkout agent-standards/master -- opencode.json .vscode/mcp.json .github/mcp.json .codex/config.toml
+```
+
+---
+
+### OpenCode 2.x with everything in .opencode
+
+A project that keeps every OpenCode file in `.opencode` and has no `.agents` folder cannot take the routine refresh above, because upstream's paths are not its own. It refreshes with the copy that imported it, which needs Python 3.12 or newer. That copy brings back every upstream skill and subagent, also one you removed on purpose, and leaves a skill or a subagent of your own alone.
+
+Fetch first. PowerShell:
+
+```powershell
+git fetch agent-standards
+```
+
+Unix shell:
+
+```bash
+git fetch agent-standards
+```
+
+The folder copy adds and updates files and never deletes one, and the plugin runs every hook folder it finds in `.opencode/hooks/`, so a hook upstream removed keeps running from its old copy until you remove its folder. Upstream removed the status check hook, `status-block-check`, and the task watchdog hook, `task-watchdog`, and the next command removes their folders if a copy is there, tracked or not. Every hook upstream removes later is added to it. PowerShell:
+
+```powershell
+if ((Test-Path .opencode/hooks/status-block-check) -or (Test-Path .opencode/hooks/task-watchdog)) { git rm -r -q --ignore-unmatch -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog; Remove-Item -Recurse -Force -LiteralPath .opencode/hooks/status-block-check, .opencode/hooks/task-watchdog -ErrorAction SilentlyContinue }
+```
+
+Unix shell:
+
+```bash
+if [ -d .opencode/hooks/status-block-check ] || [ -d .opencode/hooks/task-watchdog ]; then git rm -r -q --ignore-unmatch -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog && rm -rf -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog; fi
+```
+
+An earlier copy also brought the link `.opencode/skills/quality-loop/tools`, which this layout does not need, because the skill runs its tools from `.metrics/tools`. Remove the link from git. The command does nothing when there is no link. PowerShell or Unix shell, same command:
+
+```bash
+git rm -q --ignore-unmatch -- .opencode/skills/quality-loop/tools
+```
+
+`git rm` leaves the link when git does not track it. Delete it. PowerShell or Unix shell, same command:
+
+```bash
+git clean -f -d -x -q -- .opencode/skills/quality-loop/tools
+```
+
+Copy upstream's `.agents` folders into `.opencode`, renaming every path on the way. Upstream's Claude Code hooks stay out, because OpenCode never runs them. So does the link `.agents/skills/quality-loop/tools`, which only the Claude Code plugin needs, because in this layout the skill runs its tools from `.metrics/tools` at the project root. PowerShell:
+
+```powershell
+python -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude','.agents/skills/quality-loop/tools');s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
+```
+
+Unix shell:
+
+```bash
+python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude','.agents/skills/quality-loop/tools');s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
+```
+
+Pull the files whose paths stay the same. `.metrics/tools` comes too, and you commit it in the project like the rest: the quality-loop skill runs the tools as `.metrics/tools/run` from the project root and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
+
+```powershell
+git checkout agent-standards/master -- .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+```
+
+Unix shell:
+
+```bash
+git checkout agent-standards/master -- .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+```
+
+Check that the task list, its widget and their temporary `.tasks.*.tmp` files stay out of git. Each line that is missing is added and the rest is left alone. PowerShell:
+
+```powershell
+foreach ($p in '/tasks.md', '/.opencode/tasks.widget.json', '.tasks.*.tmp') { if (-not ((Test-Path .gitignore) -and (Get-Content .gitignore) -contains $p)) { Add-Content .gitignore "`n$p" } }
+```
+
+Unix shell:
+
+```bash
+for p in /tasks.md /.opencode/tasks.widget.json '.tasks.*.tmp'; do grep -qxF "$p" .gitignore 2>/dev/null || printf '\n%s\n' "$p" >> .gitignore; done
+```
+
+`.opencode/opencode.json` is yours and this refresh leaves it alone. To take upstream's servers, reply rules and backstop again, rebuild it with the next command, which drops your own changes. Run it on a committed file, so `git diff .opencode/opencode.json` shows what it dropped. PowerShell:
+
+```powershell
+python -c "import json,subprocess;g=lambda p:json.loads(subprocess.run(['git','show','agent-standards/master:'+p],capture_output=True,check=True).stdout);c={**g('opencode.json'),**g('.opencode/opencode.json')};[c.pop(k,None) for k in ('plugin','plugins')];c['instructions']=[x.replace('.agents/instructions/','.opencode/instructions/') for x in c.get('instructions',[])];open('.opencode/opencode.json','w',encoding='utf-8',newline='\n').write(json.dumps(c,indent=2)+'\n')"
+```
+
+Unix shell:
+
+```bash
+python3 -c "import json,subprocess;g=lambda p:json.loads(subprocess.run(['git','show','agent-standards/master:'+p],capture_output=True,check=True).stdout);c={**g('opencode.json'),**g('.opencode/opencode.json')};[c.pop(k,None) for k in ('plugin','plugins')];c['instructions']=[x.replace('.agents/instructions/','.opencode/instructions/') for x in c.get('instructions',[])];open('.opencode/opencode.json','w',encoding='utf-8',newline='\n').write(json.dumps(c,indent=2)+'\n')"
 ```
 
 ---
@@ -389,18 +505,17 @@ git checkout agent-standards/master -- .mcp.json opencode.json .vscode/mcp.json 
 Nothing in this list is refreshed. Each one is either derived or yours.
 
 - The symlinks, `.opencode/agents` and `.kilo/agents`, and `.claude/skills` where an older import left it. They point at
-  [.agents/skills/](../.agents/skills/) and [.agents/agents/](../.agents/agents/), so they update the moment those
+  [.agents/skills/](https://github.com/Lukk17/agent-standards/tree/master/.agents/skills) and [.agents/agents/](https://github.com/Lukk17/agent-standards/tree/master/.agents/agents), so they update the moment those
   directories do. Pulling the link itself would only risk turning it into a file.
-- Your `.claude/settings.json`, which is yours alone. A project-scope plugin install writes the marketplace and the plugins into it, and it is also where your project permissions live. Never take upstream's copy: it names upstream's own folder as the marketplace, which another project does not have.
+- Your `.claude/settings.json`, which is yours alone. A project-scope plugin install writes the marketplace and the plugins into it, and it is also where your project permissions live. Never take upstream's copy: it switches on upstream's own plugin set, the hook plugins and `mcp-context7` only, and holds none of your permissions.
 - [opencode.json](../opencode.json) and [.codex/config.toml](../.codex/config.toml). Both carry your MCP servers
   next to a piece of gate wiring: `opencode.json` declares the plugin path, `.codex/config.toml` holds the Codex hook
   tables inline.
-- [.mcp.json](../.mcp.json), [.vscode/mcp.json](../.vscode/mcp.json), and [.github/mcp.json](../.github/mcp.json),
-  your MCP server sets.
+- [.vscode/mcp.json](../.vscode/mcp.json) and [.github/mcp.json](../.github/mcp.json), your MCP server sets.
 - [AGENTS.md.example](../AGENTS.md.example) and your own `AGENTS.md`. The first is consumed once at setup, the
   second is the source of truth for your project's conventions.
 
-Five of those are the configuration files: [.mcp.json](../.mcp.json), [opencode.json](../opencode.json),
+Four of those are the configuration files the imports bring: [opencode.json](../opencode.json),
 [.vscode/mcp.json](../.vscode/mcp.json), [.github/mcp.json](../.github/mcp.json), and
 [.codex/config.toml](../.codex/config.toml). Between them
 they carry every MCP server and two pieces of preflight wiring. That is why
@@ -413,7 +528,6 @@ Who owns which half:
 
 | File | Yours to customise | Tracks upstream |
 | --- | --- | --- |
-| [.mcp.json](../.mcp.json) | the whole file: server set, hosts, tokens | nothing |
 | [.vscode/mcp.json](../.vscode/mcp.json) | the whole file: server set, hosts, tokens | nothing |
 | [.github/mcp.json](../.github/mcp.json) | the whole file: server set, hosts, tokens | nothing |
 | [opencode.json](../opencode.json) | the `mcp` block, including the newly added `atlassian` server | the `plugin` array and the `instructions` array, which declare the gate and track upstream |
@@ -466,7 +580,7 @@ git diff -- opencode.json .codex/config.toml
 
 ### Bringing your own skills to the lean layout
 
-The markdown lint that runs after an agent edits a file holds every skill under `.agents/skills/` to the lean layout, your own skills included. A skill of yours written before gets one violation for each rule it breaks, the next time an agent edits one of its files. The rules live in [.agents/hooks/markdown-lint-check/_check_markdown.py](../.agents/hooks/markdown-lint-check/_check_markdown.py):
+The markdown lint that runs after an agent edits a file holds every skill under `.agents/skills/` to the lean layout, your own skills included. A skill of yours written before gets one violation for each rule it breaks, the next time an agent edits one of its files. The rules live in [.agents/hooks/markdown-lint-check/_check_markdown.py](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/markdown-lint-check/_check_markdown.py):
 
 1. The `description` in the front matter of `SKILL.md` is at most 220 characters.
 2. `SKILL.md` is at most 4,500 characters, front matter included.
@@ -501,7 +615,7 @@ The run ends with `Violations: 0.` once every skill follows the layout. It also 
 ### Initialising OpenSpec
 
 This repository ships no `openspec-*` skills of its own. OpenSpec is a consumer concern, and it matters here only
-because a careless init scatters per-tool directories across a layout that deliberately has one.
+for where its skills go.
 
 Install it globally, PowerShell:
 
@@ -515,27 +629,21 @@ Unix shell:
 npm install -g @fission-ai/openspec@latest
 ```
 
-Then initialise with the vendor-neutral target, and only that one. PowerShell:
+Then initialise it from the project root. OpenSpec 2.x keeps its skills once per machine. PowerShell:
 
 ```powershell
-openspec init --tools agents
+openspec init --tools 'claude,opencode' --scope global
 ```
 
 Unix shell:
 
 ```bash
-openspec init --tools agents
+openspec init --tools claude,opencode --scope global
 ```
 
-`--tools agents` writes its skills into `.agents/skills/` and creates no per-tool directories at all. That single
-target covers Codex, OpenCode, Kilo Code, and GitHub Copilot, which read `.agents/skills/` natively. Claude Code reads project skills from `.claude/skills` only, and the import no longer brings that link, so OpenSpec's skills reach Claude Code only in a project that links them there itself.
+The skills go to `~/.agents/skills/`, which Codex, OpenCode, Kilo Code and GitHub Copilot read natively, and `claude` links each of them into `~/.claude/skills/` for Claude Code. The run also creates the project's `openspec/` folder. Name `--scope` every time, because with no `--scope` and no terminal to ask in, OpenSpec 2.2.0 installs the skills globally anyway. The details are under [OpenSpec integration](AGENT_TOOLING.md#openspec-integration).
 
-Do not reach for a per-tool target. `--tools kilocode` is the clearest example of why: OpenSpec 1.10.0 still hardcodes
-the old `.kilocode` directory for its Kilo target, which Kilo Code itself has moved away from in favour of `.kilo`, so
-you would get a directory neither tool reads. The neutral target sidesteps that and every other per-tool split.
-
-Keeping OpenSpec's own files current is a separate command, and it takes no tools flag: `openspec update` regenerates
-the per-agent files for the tools already configured in the project. PowerShell:
+Keeping OpenSpec's own files current is a separate command, and it takes no tools flag: `openspec update` refreshes the skills, the global ones too when the project uses them, and on a project set up with OpenSpec 1.x it removes the `/opsx:` command files 1.x generated, keeping and listing one you edited. It replaces each OpenSpec skill folder whole, so an edit you made inside one is lost. PowerShell:
 
 ```powershell
 openspec update
@@ -547,8 +655,7 @@ Unix shell:
 openspec update
 ```
 
-Slash-command names still vary by agent, since command formats are genuinely per-tool. Use whichever form your agent
-shows in its autocomplete, `/opsx:propose` or `/opsx-propose.md`.
+OpenSpec 2.x has no `/opsx:` commands. Call a skill by its name, `/openspec-propose` and the like, or `$openspec-propose` on Codex. A project configured for 1.x also renames the `default_schema` key in `openspec/config.yaml` to `schema`, because OpenSpec 2.x ignores the old key with no warning and gives a change the `spec-driven` schema.
 
 ---
 

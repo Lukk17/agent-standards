@@ -10,24 +10,21 @@ MCP tools its runtime exposes, so it never needs this document.
 
 ### What ships
 
-Five real config files, committed and ready to use. They are not templates any more, so there is nothing to rename.
+Four real config files, committed and ready to use. They are not templates any more, so there is nothing to rename.
 
 | File | Schema key | Serves | Notes |
 | --- | --- | --- | --- |
-| [.mcp.json](../.mcp.json) | `mcpServers` | Claude Code and the GitHub Copilot CLI | holds `context7` alone, `"type": "http"` for remote, `"type": "stdio"` for local |
 | [opencode.json](../opencode.json) | `mcp` | OpenCode and Kilo Code | `"type": "remote"` or `"type": "local"`, sits at the project root |
 | [.codex/config.toml](../.codex/config.toml) | `[mcp_servers.*]` | Codex | TOML, also carries the preflight hook tables |
 | [.vscode/mcp.json](../.vscode/mcp.json) | `servers` | GitHub Copilot in VS Code | key is `servers`, not `mcpServers` |
-| [.github/mcp.json](../.github/mcp.json) | `mcpServers` | the GitHub Copilot CLI, only in a folder that has no `.mcp.json` | a fallback, `"type": "http"` for remote, `"type": "local"` for a stdio server |
+| [.github/mcp.json](../.github/mcp.json) | `mcpServers` | the GitHub Copilot CLI | `"type": "http"` for remote, `"type": "local"` for a stdio server, and the one file of the four that sends your `CONTEXT7_API_KEY` |
 
-The five files do not carry the same set. [.mcp.json](../.mcp.json) holds `context7` alone, and the other four hold the full set with the exceptions below.
+Claude Code takes none of its servers from these files. It takes every server, `context7` included, as its `mcp-<server>` plugin installed at project scope, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) shows, so a project starts only the servers it installed. A shared file would start every server it lists in every chat of every project that imports it: with the nine servers the root `.mcp.json` once held, one chat started 8 local processes and one image pull and loaded 303 tools, and five of those servers need a service most projects do not run.
 
-[.mcp.json](../.mcp.json) is short because Claude Code starts every server in it, in every chat of every project that imports it. With the nine servers the file held before, one chat started 8 local processes and one image pull and loaded 303 tools, and five of those servers need a service most projects do not run. So Claude Code starts one hosted server by default, and a project adds each other server it uses, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) shows. All nine stay available to Claude Code as plugins.
+No root `.mcp.json` ships. Claude Code still reads a project `.mcp.json`, ranks it above a plugin, and drops a plugin that points at the same address: "Claude Code matches duplicates across the three scopes by name. It matches plugins and connectors by endpoint, so one that points at the same URL or command as an enabled server above counts as a duplicate." ([MCP docs](https://code.claude.com/docs/en/mcp), "Scope hierarchy and precedence", read 2026-12-10). The GitHub Copilot CLI reads it in place of [.github/mcp.json](../.github/mcp.json), as [the next section](#the-copilot-cli-and-githubmcpjson) shows, so it would cut the CLI down to the servers that file holds. A project that still has one from an earlier import removes it, as [Moving Claude Code to the plugins](AGENTS-UPDATE.md#moving-claude-code-to-the-plugins) shows.
 
-The Copilot CLI reads the same file, so in a folder that has `.mcp.json` it gets `context7` alone as well. A project that runs the Copilot CLI and wants the full set either adds the servers to its `.mcp.json`, which both tools then read, or leaves `.mcp.json` out, and the CLI then reads [.github/mcp.json](../.github/mcp.json), as [the next section](#the-cli-mcpjson-and-why-a-fifth-file-exists) describes.
-
-The other four files carry one server set, with two exceptions. [opencode.json](../opencode.json) also carries `atlassian`. Only [.vscode/mcp.json](../.vscode/mcp.json) carries `home-assistant`. [.github/mcp.json](../.github/mcp.json) leaves it out, because its schema has no enable flag to ship it switched off, and a Copilot CLI project that uses the server adds it to its `.mcp.json`. [opencode.json](../opencode.json) and [.codex/config.toml](../.codex/config.toml) leave it out too, because their project files cannot hold a path that works on every machine, so a project that uses the server on OpenCode, Kilo Code or Codex declares it in its own copy of those two files. The reasons are under [Home Assistant server](#home-assistant-server). Only the file name, the schema key, the `type` value, and the
-environment-variable syntax change between them. The V1 shape in [opencode.json](../opencode.json), flat `mcp` plus `enabled`, loads on OpenCode 1.x and on 2.0.26, measured 2026-10-15: `opencode plugin list` from the repo shows the repo plugin, and `opencode debug config` shows the same file as `mcp.servers` plus `disabled`. V2 keeps the V1 file working by change in memory. There is no per-tool overlay beyond these five: one file per agent
+The four files carry one server set, with two exceptions. [opencode.json](../opencode.json) also carries `atlassian`. Only [.vscode/mcp.json](../.vscode/mcp.json) carries `home-assistant`. [.github/mcp.json](../.github/mcp.json) leaves it out, because its schema has no enable flag to ship it switched off, and a Copilot CLI project that uses the server adds it with the command under [Home Assistant server](#home-assistant-server). [opencode.json](../opencode.json) and [.codex/config.toml](../.codex/config.toml) leave it out too, because their project files cannot hold a path that works on every machine, so a project that uses the server on OpenCode, Kilo Code or Codex declares it in its own copy of those two files. The reasons are under [Home Assistant server](#home-assistant-server). Only the file name, the schema key, the `type` value, and the
+environment-variable syntax change between them. The V1 shape in [opencode.json](../opencode.json), flat `mcp` plus `enabled`, loads on OpenCode 1.x and on 2.0.26, measured 2026-10-15: `opencode plugin list` from the repo shows the repo plugin, and `opencode debug config` shows the same file as `mcp.servers` plus `disabled`. V2 keeps the V1 file working by change in memory. There is no per-tool overlay beyond these four: one file per agent
 surface, and that is the whole set.
 
 Two surfaces get no shipped file, because there is nothing a repository could ship that they would read:
@@ -40,21 +37,18 @@ Two surfaces get no shipped file, because there is nothing a repository could sh
   settings, not from a file in the tree. Manual block below.
 
 Of Copilot's four surfaces, VS Code reads [.vscode/mcp.json](../.vscode/mcp.json), the CLI reads
-[.mcp.json](../.mcp.json), and the other two are manual. The CLI reads [.github/mcp.json](../.github/mcp.json) only in
-a folder that has no `.mcp.json`.
+[.github/mcp.json](../.github/mcp.json), and the other two are manual.
 
-#### The CLI, `.mcp.json`, and why a fifth file exists
+#### The Copilot CLI and `.github/mcp.json`
 
-The GitHub Copilot CLI reads the project `.mcp.json`, the same file and the same `mcpServers` schema Claude Code uses. When it starts a server it expands `$VAR`, `${VAR}` and `${VAR:-default}` in `command`, `args`, `env`, `url` and `headers`, measured on 1.0.103 on 2026-10-25. So the `${VAR:-default}` entries in `.mcp.json` work for the CLI the same way they work for Claude Code. Two cases need care when a variable is not set:
+The GitHub Copilot CLI reads the project `.github/mcp.json`, in the same `mcpServers` schema Claude Code uses for its own MCP files. When it starts a server it expands `$VAR`, `${VAR}` and `${VAR:-default}` in `command`, `args`, `env`, `url` and `headers`, measured on 1.0.103 on 2026-10-25. The vendor page asks for exactly that in a committed file: "Do not commit credentials in a project-level MCP configuration. Set credentials as environment variables and reference them in the configuration, for example `${VAR}`." ([Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), "Adding per-repository MCP servers", read 2026-12-10). So the `context7` block of [.github/mcp.json](../.github/mcp.json) sends `"CONTEXT7_API_KEY": "${CONTEXT7_API_KEY:-}"`, the same header the `mcp-context7` plugin sends Claude Code. Two cases need care when a variable is not set:
 
 1. `${VAR}` with no default stays the literal text `${VAR}`.
-2. `${VAR:-}` gives an empty value. For `context7` with no `CONTEXT7_API_KEY`, the CLI sends an empty `CONTEXT7_API_KEY` header, not the literal text. How Context7 answers an empty header was not measured.
+2. `${VAR:-}` gives an empty value. For `context7` with no `CONTEXT7_API_KEY`, the CLI sends an empty `CONTEXT7_API_KEY` header, not the literal text, measured on 1.0.103 on 2026-10-25. Context7 answers an empty header on the free tier, the same as no header: on 2026-12-10 a `resolve-library-id` call to `https://mcp.context7.com/mcp` with an empty `CONTEXT7_API_KEY` header and one with no such header both returned HTTP 200 and the same library list.
 
-The CLI reference lists expansion only for a local server's `env`, "Supports `$VAR`, `${VAR}`, and `${VAR:-default}` expansion", and for a remote server's `headers`, "Supports variable expansion." ([CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), "Local server configuration fields" and "Remote server configuration fields", read 2026-10-25). The measurement shows that `command`, `args` and `url` expand too. Do not check a value with `copilot mcp get NAME --json`: it prints the text of the file as written, so it does not show what the server receives.
+The CLI reference lists expansion only for a local server's `env`, "Supports `$VAR`, `${VAR}`, and `${VAR:-default}` expansion", and for a remote server's `headers`, "Supports variable expansion." ([CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), "Local server configuration fields" and "Remote server configuration fields", read 2026-12-10). The measurement shows that `command`, `args` and `url` expand too. Do not check a value with `copilot mcp get NAME --json`: it prints the text of the file as written, so it does not show what the server receives.
 
-The CLI reads one project file per folder, not one entry per server name. The vendor page says "If both `.mcp.json` and `.github/mcp.json` exist in the same directory, `.mcp.json` takes precedence." ([Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), read 2026-10-25). Measured on 1.0.103 on 2026-10-25 with both files in one folder, the CLI did not read `.github/mcp.json` at all: a server defined only there was missing, and `copilot mcp get gh-local --json` printed `Error: Server "gh-local" not found.`. With `.mcp.json` removed, the servers of `.github/mcp.json` appeared, with `sourcePath` set to `.github/mcp.json`.
-
-So [.github/mcp.json](../.github/mcp.json) is kept only as a fallback. The CLI reads it only in a folder that has no `.mcp.json`, for example a project that pulled the Copilot files from this repository but not `.mcp.json`. In this repository, and in every project that has both files, the CLI never reads it, and gets only the servers `.mcp.json` holds.
+The CLI reads one project file per folder, not one entry per server name. The vendor page says "If both `.mcp.json` and `.github/mcp.json` exist in the same directory, `.mcp.json` takes precedence." ([Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), read 2026-12-10). Measured on 1.0.103 on 2026-10-25 with both files in one folder, the CLI did not read `.github/mcp.json` at all: a server defined only there was missing, and `copilot mcp get gh-local --json` printed `Error: Server "gh-local" not found.`. With `.mcp.json` removed, the servers of `.github/mcp.json` appeared, with `sourcePath` set to `.github/mcp.json`. That is why no root `.mcp.json` ships, and why a project adds a Copilot CLI server to `.github/mcp.json` rather than to a new `.mcp.json`.
 
 Every local server the CLI starts also receives the whole environment of the process that started the CLI, tokens for other servers included. [Step 4](#step-4-variables-you-can-override) says what that means.
 
@@ -80,7 +74,7 @@ and its `context7` block carries no `headers` at all. Nothing is lost for a loca
 both start it with the environment of the process that started the agent, and an `environment` block in the config is
 merged on top of that rather than replacing it. Exporting the variable is enough.
 
-The one value that cannot arrive that way is the Context7 API key, because it travels as an HTTP header on a remote server rather than in the server process environment. It cannot live in a project file: Kilo rejects any project file that holds an environment reference, and it would throw away the MCP block and the `plugin` array declaring the preflight gate along with it. A global config could expand it, but no server goes into a global config, as [Where a server is declared](#where-a-server-is-declared) explains. So OpenCode and Kilo Code talk to Context7 on the free tier, which is the shipped default, while Claude Code and the Copilot CLI send your key from [.mcp.json](../.mcp.json).
+The one value that cannot arrive that way is the Context7 API key, because it travels as an HTTP header on a remote server rather than in the server process environment. It cannot live in a project file: Kilo rejects any project file that holds an environment reference, and it would throw away the MCP block and the `plugin` array declaring the preflight gate along with it. A global config could expand it, but no server goes into a global config, as [Where a server is declared](#where-a-server-is-declared) explains. So OpenCode and Kilo Code talk to Context7 on the free tier, which is the shipped default. Claude Code sends your key from the `mcp-context7` plugin, and the Copilot CLI from the `context7` block of [.github/mcp.json](../.github/mcp.json).
 
 ---
 
@@ -98,14 +92,14 @@ The one value that cannot arrive that way is the Context7 API key, because it tr
 | `n8n` | n8n workflow node documentation, optional control | none for documentation only, instance plus key for control |
 | `home-assistant` | Home Assistant control and configuration | a Home Assistant instance plus a long-lived access token of an administrator user that may log in only from the local network, both keys in the credential env file, see [Home Assistant server](#home-assistant-server) |
 
-Every local server command in the five files names one exact release, as [Updating a pinned server](#updating-a-pinned-server) explains.
+Every local server command in the four files names one exact release, as [Updating a pinned server](#updating-a-pinned-server) explains.
 
-The `n8n` block sets `N8N_MCP_TELEMETRY_DISABLED` to `"true"` in every place that carries the server: the four files beside [.mcp.json](../.mcp.json), the `mcp-n8n` plugin and the `claude mcp add` command under [Adding a server to Claude Code](#adding-a-server-to-claude-code). The n8n-mcp package sends usage data by default and writes `"enabled": true` to `~/.n8n-mcp/telemetry.json` on its first run. In n8n-mcp 2.102.0, the release every file pins, read 2026-11-24, `isEnabled` in `dist/telemetry/config-manager.js` calls `isDisabledByEnvironment` before it reads that file, so the variable turns usage data off whatever the file says, and a first run with it set writes `"enabled": false`. It is a fixed value in every file, not a variable to override, so keep the line when you change your local copy.
+The `n8n` block sets `N8N_MCP_TELEMETRY_DISABLED` to `"true"` in every place that carries the server: the four files and the `mcp-n8n` plugin. The n8n-mcp package sends usage data by default and writes `"enabled": true` to `~/.n8n-mcp/telemetry.json` on its first run. In n8n-mcp 2.102.0, the release every file pins, read 2026-11-24, `isEnabled` in `dist/telemetry/config-manager.js` calls `isDisabledByEnvironment` before it reads that file, so the variable turns usage data off whatever the file says, and a first run with it set writes `"enabled": false`. It is a fixed value in every file, not a variable to override, so keep the line when you change your local copy.
 
 Turn off a server you do not use. In [opencode.json](../opencode.json) set `"enabled": false` on its block, and in
-[.codex/config.toml](../.codex/config.toml) set `enabled = false` in its table. In [.mcp.json](../.mcp.json),
-[.vscode/mcp.json](../.vscode/mcp.json), and [.github/mcp.json](../.github/mcp.json) delete the block, because those
-schemas have no enable flag. A server you never disable still spawns and still fills your log with authentication
+[.codex/config.toml](../.codex/config.toml) set `enabled = false` in its table. In
+[.vscode/mcp.json](../.vscode/mcp.json) and [.github/mcp.json](../.github/mcp.json) delete the block, because those
+schemas have no enable flag. On Claude Code, uninstall its plugin, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) shows. A server you never disable still spawns and still fills your log with authentication
 failures.
 
 Two commands do it from the project root, each naming the server at the end, here `mongodb`. The first sets the flag in the two files that have one and changes only that line, so the rest of each file stays as upstream wrote it. Unix shell:
@@ -120,22 +114,22 @@ PowerShell 7.4 or later:
 python -c 'import re,sys;n=re.escape(sys.argv[1]);p="opencode.json";t=open(p,encoding="utf-8").read();open(p,"w",encoding="utf-8").write(re.sub(r"(\x22"+n+r"\x22: \{.*?\x22enabled\x22: )(?:true|false)",r"\1false",t,count=1,flags=re.S));p=".codex/config.toml";t=open(p,encoding="utf-8").read();open(p,"w",encoding="utf-8").write(re.sub(r"(?m)^(\[mcp_servers\."+n+r"\])$(?!\nenabled = false)",r"\1\nenabled = false",t))' mongodb
 ```
 
-The second deletes the block from the three files without a flag. It writes each of them back with two-space indentation, which is fine because those three files are yours outright, as [AGENTS-UPDATE.md](AGENTS-UPDATE.md#what-this-skips-and-why) explains. Unix shell:
+The second deletes the block from each of the two files without a flag that the project has. It writes each of them back with two-space indentation, which is fine because those two files are yours outright, as [AGENTS-UPDATE.md](AGENTS-UPDATE.md#what-this-skips-and-why) explains. Unix shell:
 
 ```bash
-python3 -c 'import json,sys;n=sys.argv[1];[(lambda s:(s[k].pop(n,None),open(f,"w",encoding="utf-8").write(json.dumps(s,indent=2)+"\n")))(json.load(open(f,encoding="utf-8"))) for f,k in ((".mcp.json","mcpServers"),(".vscode/mcp.json","servers"),(".github/mcp.json","mcpServers"))]' mongodb
+python3 -c 'import json,os,sys;n=sys.argv[1];[(lambda s:(s[k].pop(n,None),open(f,"w",encoding="utf-8").write(json.dumps(s,indent=2)+"\n")))(json.load(open(f,encoding="utf-8"))) for f,k in ((".vscode/mcp.json","servers"),(".github/mcp.json","mcpServers")) if os.path.exists(f)]' mongodb
 ```
 
 PowerShell 7.4 or later:
 
 ```powershell
-python -c 'import json,sys;n=sys.argv[1];[(lambda s:(s[k].pop(n,None),open(f,"w",encoding="utf-8").write(json.dumps(s,indent=2)+"\n")))(json.load(open(f,encoding="utf-8"))) for f,k in ((".mcp.json","mcpServers"),(".vscode/mcp.json","servers"),(".github/mcp.json","mcpServers"))]' mongodb
+python -c 'import json,os,sys;n=sys.argv[1];[(lambda s:(s[k].pop(n,None),open(f,"w",encoding="utf-8").write(json.dumps(s,indent=2)+"\n")))(json.load(open(f,encoding="utf-8"))) for f,k in ((".vscode/mcp.json","servers"),(".github/mcp.json","mcpServers")) if os.path.exists(f)]' mongodb
 ```
 
 Check what changed, in either shell:
 
 ```bash
-git diff --stat -- opencode.json .codex/config.toml .mcp.json .vscode/mcp.json .github/mcp.json
+git diff --stat -- opencode.json .codex/config.toml .vscode/mcp.json .github/mcp.json
 ```
 
 The agent-standards live pipeline, which runs every agent against a real model, loads `context7` alone. It has the
@@ -151,8 +145,8 @@ Each project declares the MCP servers it uses in its own project files, and no s
 
 Where each agent reads the project's servers:
 
-1. Claude Code reads `.mcp.json` at the project root, and `claude mcp add --scope project` writes it: "When you add a project-scoped server, Claude Code automatically creates or updates this file" ([MCP docs](https://code.claude.com/docs/en/mcp), "Project scope", read 2026-11-20). It asks once before it uses each server from that file, "For security reasons, Claude Code prompts for approval in interactive sessions before using project-scoped servers from `.mcp.json` files" (same section), and keeps your yes in `enabledMcpjsonServers`: "Claude Code writes this key to `.claude/settings.local.json` when you approve a server in the approval dialog" ([settings reference](https://code.claude.com/docs/en/settings-reference), "`enabledMcpjsonServers`", read 2026-11-20). That file counts only after you accept the workspace trust dialog in the folder (MCP docs, "Project server approvals and workspace trust"). A server that comes from a plugin is declared in the project only when the plugin is installed at project scope, with `claude plugin install <name>@agent-standards --scope project`, because a plugin at user scope starts its server in every project, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) explains.
-2. The Copilot CLI reads the same `.mcp.json`, in a trusted folder only, as [Verifying the setup](#verifying-the-setup) describes.
+1. Claude Code takes each server from its `mcp-<server>` plugin. The server is declared in the project only when the plugin is installed at project scope, with `claude plugin install mcp-<server>@agent-standards --scope project`, because a plugin at user scope starts its server in every project, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) explains. Claude Code also reads a project `.mcp.json`, and none ships, as [What ships](#what-ships) describes.
+2. The Copilot CLI reads the project's `.github/mcp.json`, in a trusted folder only, as [Verifying the setup](#verifying-the-setup) describes. A `.mcp.json` in the same folder would replace it, as [The Copilot CLI and `.github/mcp.json`](#the-copilot-cli-and-githubmcpjson) shows.
 3. Copilot in VS Code reads `.vscode/mcp.json`.
 4. OpenCode and Kilo Code read the `mcp` block of `opencode.json` at the project root, which holds no `{env:VAR}` token, as [What ships](#what-ships) explains.
 5. Codex reads the `[mcp_servers.<name>]` tables of `.codex/config.toml` in the project, and only in a trusted project: "you can also scope MCP servers to a project with `.codex/config.toml` (trusted projects only)" ([MCP docs](https://learn.chatgpt.com/docs/extend/mcp), read 2026-11-20). `codex mcp add` has no project option and always writes the user file, so the commands in this guide write the project table themselves, above the first `[[hooks.` table, because an update replaces everything from that table to the end of the file, as [AGENTS-UPDATE.md](AGENTS-UPDATE.md) says under "Taking only the gate half".
@@ -178,86 +172,46 @@ Codex, which edits the user file in the folder `CODEX_HOME` names, in either she
 codex mcp remove home-assistant
 ```
 
-OpenCode, Kilo Code and the Copilot CLI keep their user servers in JSON files, the Copilot one at its path under the layout in [GLOBAL_SETUP.md](GLOBAL_SETUP.md). This command removes the servers you name at the end, here `home-assistant` and `arch`, from each of the three files that exists and keeps every other key. Unix shell:
+OpenCode, Kilo Code and the Copilot CLI keep their user servers in JSON files, the Copilot one at its path under the layout in [GLOBAL_SETUP.md](GLOBAL_SETUP.md). This command removes the servers you name at the end, here `home-assistant`, from each of the three files that exists and keeps every other key. Unix shell:
 
 ```bash
-python3 -c 'import json,sys,pathlib;h=pathlib.Path.home();[(lambda p,k,s:([s.get(k,{}).pop(n,None) for n in sys.argv[1:]],p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")))(h/f,k,json.loads((h/f).read_text(encoding="utf-8"))) for f,k in ((".config/opencode/opencode.json","mcp"),(".config/kilo/kilo.jsonc","mcp"),(".config/copilot/mcp-config.json","mcpServers")) if (h/f).exists()]' home-assistant arch
+python3 -c 'import json,sys,pathlib;h=pathlib.Path.home();[(lambda p,k,s:([s.get(k,{}).pop(n,None) for n in sys.argv[1:]],p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")))(h/f,k,json.loads((h/f).read_text(encoding="utf-8"))) for f,k in ((".config/opencode/opencode.json","mcp"),(".config/kilo/kilo.jsonc","mcp"),(".config/copilot/mcp-config.json","mcpServers")) if (h/f).exists()]' home-assistant
 ```
 
 PowerShell 7.4 or later:
 
 ```powershell
-python -c 'import json,sys,pathlib;h=pathlib.Path.home();[(lambda p,k,s:([s.get(k,{}).pop(n,None) for n in sys.argv[1:]],p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")))(h/f,k,json.loads((h/f).read_text(encoding="utf-8"))) for f,k in ((".config/opencode/opencode.json","mcp"),(".config/kilo/kilo.jsonc","mcp"),(".config/copilot/mcp-config.json","mcpServers")) if (h/f).exists()]' home-assistant arch
+python -c 'import json,sys,pathlib;h=pathlib.Path.home();[(lambda p,k,s:([s.get(k,{}).pop(n,None) for n in sys.argv[1:]],p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")))(h/f,k,json.loads((h/f).read_text(encoding="utf-8"))) for f,k in ((".config/opencode/opencode.json","mcp"),(".config/kilo/kilo.jsonc","mcp"),(".config/copilot/mcp-config.json","mcpServers")) if (h/f).exists()]' home-assistant
 ```
 
 ---
 
 ### Adding a server to Claude Code
 
-[.mcp.json](../.mcp.json) starts `context7` alone. Each of the other eight servers comes into a project in one of two ways. Both declare it in the project and never at user scope, as [Where a server is declared](#where-a-server-is-declared) requires.
-
-The first way is the server's own plugin from the marketplace, named `mcp-<server>`. Install it at project scope. User scope is the default of `claude plugin install`, and there "the plugin is enabled for you in every project on this machine" ([Install plugins](https://code.claude.com/docs/en/plugins/install), "Choose an install scope", read 2026-11-23), so its server would start in every chat of every project. The user scope is for plugins that carry no server, such as the `core` bundle in [GLOBAL_SETUP.md](GLOBAL_SETUP.md#claude-code), and never for an `mcp-<server>` plugin or `mcp-all`. Add the marketplace to the project once, from the project root, in either shell:
+Claude Code takes every server, `context7` included, from the server's own plugin in the marketplace, named `mcp-<server>`, and never from a project `.mcp.json`, as [What ships](#what-ships) explains. Install each plugin at project scope, so the server is declared in the project and never at user scope, as [Where a server is declared](#where-a-server-is-declared) requires. User scope is the default of `claude plugin install`, and there "the plugin is enabled for you in every project on this machine" ([Install plugins](https://code.claude.com/docs/en/plugins/install), "Choose an install scope", read 2026-11-23), so its server would start in every chat of every project. The user scope is for plugins that carry no server, such as the `core` bundle in [GLOBAL_SETUP.md](GLOBAL_SETUP.md#claude-code), and never for an `mcp-<server>` plugin or `mcp-all`. Add the marketplace to the project once, from the project root, in either shell:
 
 ```bash
 claude plugin marketplace add Lukk17/agent-standards --scope project
 ```
 
-Then install the server, here `mongodb`:
+Install `context7`, which every project setup in this repository's guides installs:
+
+```bash
+claude plugin install mcp-context7@agent-standards --scope project
+```
+
+Install each other server the project uses the same way, here `mongodb`:
 
 ```bash
 claude plugin install mcp-mongodb@agent-standards --scope project
 ```
 
-At project scope, "The entry goes in `.claude/settings.json`, which you commit" (same section), so everyone who works in the repository gets the same servers. Each of them runs the same install command once in their own clone, because committing the entry "doesn't download it to their machines". The plugins are `mcp-mongodb`, `mcp-grafana`, `mcp-playwright`, `mcp-chrome-devtools`, `mcp-redis`, `mcp-sonarqube`, `mcp-n8n` and `mcp-home-assistant`. `mcp-all` installs every server, so use it only in a project that uses all of them. In a project that has the shipped `.mcp.json`, `mcp-context7` adds nothing: Claude Code "matches plugins and connectors by endpoint, so one that points at the same URL or command as an enabled server above counts as a duplicate" ([MCP docs](https://code.claude.com/docs/en/mcp), "Scope hierarchy and precedence", read 2026-11-23).
+At project scope, "The entry goes in `.claude/settings.json`, which you commit" (same section), so everyone who works in the repository gets the same servers. Each of them runs the same install command once in their own clone, because committing the entry "doesn't download it to their machines". The plugins are `mcp-context7`, `mcp-mongodb`, `mcp-grafana`, `mcp-playwright`, `mcp-chrome-devtools`, `mcp-redis`, `mcp-sonarqube`, `mcp-n8n` and `mcp-home-assistant`. `mcp-all` installs every server, so use it only in a project that uses all of them. Home Assistant has its own section, [Home Assistant server](#home-assistant-server), because it needs a credential file first. A server the marketplace does not carry has no plugin, so add it in the project that needs it with `claude mcp add --scope local <name> -- <command>`, from the project root, as [Arch Linux operations server, not shipped](#arch-linux-operations-server-not-shipped) does.
 
-The second way is `claude mcp add --scope project`, which writes the block into the project's `.mcp.json`. Each command below writes the same block its plugin carries, measured with Claude Code 2.1.325 on 2026-11-23. The single quotes keep each `${VAR:-default}` as text, so the file holds it unchanged and Claude Code expands it when it starts the server. Run the ones you need from the project root, in either shell. MongoDB:
-
-```bash
-claude mcp add --scope project mongodb -- npx -y mongodb-mcp-server@3.3.0 --readOnly --connectionString '${MONGODB_URL:-mongodb://localhost:27017}'
-```
-
-Grafana:
+Check which servers loaded, from the project root. Claude Code names a plugin's server `plugin:<plugin>:<server>`, so `context7` shows as `plugin:mcp-context7:context7`:
 
 ```bash
-claude mcp add --scope project grafana -e 'GRAFANA_URL=${GRAFANA_URL:-http://localhost:3000}' -e 'GRAFANA_SERVICE_ACCOUNT_TOKEN=${GRAFANA_SERVICE_ACCOUNT_TOKEN:-}' -- uvx mcp-grafana==2.2.0
-```
-
-Playwright:
-
-```bash
-claude mcp add --scope project playwright -- npx @playwright/mcp@0.0.85
-```
-
-Chrome DevTools:
-
-```bash
-claude mcp add --scope project chrome-devtools -- npx -y chrome-devtools-mcp@1.13.0
-```
-
-Redis:
-
-```bash
-claude mcp add --scope project redis -- uvx --from redis-mcp-server==0.5.1 redis-mcp-server --url '${REDIS_URL:-redis://localhost:6379/0}'
-```
-
-SonarQube:
-
-```bash
-claude mcp add --scope project sonarqube -e 'SONARQUBE_TOKEN=${SONARQUBE_TOKEN:-}' -e 'SONARQUBE_URL=${SONARQUBE_URL:-http://localhost:9000}' -- docker run --init -i --rm -e SONARQUBE_TOKEN -e SONARQUBE_URL sonarsource/sonarqube-mcp:1.32.0.5118@sha256:ac7f24054fb45d57c1bcd2c6438cefb1d8ea225eb6e81e5710d0cba1aa1b0838
-```
-
-n8n:
-
-```bash
-claude mcp add --scope project n8n -e 'N8N_API_URL=${N8N_API_URL:-http://localhost:5678}' -e 'N8N_API_KEY=${N8N_API_KEY:-}' -e 'N8N_MCP_TELEMETRY_DISABLED=true' -- npx n8n-mcp@2.102.0
-```
-
-Home Assistant has its own section, [Home Assistant server](#home-assistant-server), because it needs a credential file first.
-
-Start `claude` in the folder once and approve each server you added, as [Where a server is declared](#where-a-server-is-declared) describes. Use one way per server. A server that is in `.mcp.json` and also comes from a plugin is the duplicate described above. Take one out of `.mcp.json` again, in either shell:
-
-```bash
-claude mcp remove --scope project mongodb
+claude mcp list
 ```
 
 Take a plugin out again, in either shell:
@@ -321,8 +275,8 @@ The `sonarqube` server checks its instance when it starts, and needs SonarQube S
 
 ### Step 2, acquire keys
 
-Only for the servers you actually use. Nothing is required for the config files to parse: [.mcp.json](../.mcp.json)
-has a fallback for every variable, and the other four hardcode their defaults.
+Only for the servers you actually use. Nothing is required for the config files to parse: the server plugins and the `context7` block of [.github/mcp.json](../.github/mcp.json)
+have a fallback for every variable they name, and the four files hardcode every other value.
 
 | Key | Where to get it | Needed when |
 | --- | --- | --- |
@@ -487,12 +441,12 @@ None of the macOS commands was run on a Mac for this guide. You can also scope a
 ### Step 4, variables you can override
 
 Every variable here is optional. The defaults are already in place, either as `${VAR:-default}` in
-[.mcp.json](../.mcp.json), in the server plugins and in the commands under [Adding a server to Claude Code](#adding-a-server-to-claude-code), or as hardcoded literals in the other four files. Set one only when you need a non-default host
+the server plugins, which Claude Code expands, and in the `context7` block of [.github/mcp.json](../.github/mcp.json), which the Copilot CLI expands, or as hardcoded literals in the four files. Set one only when you need a non-default host
 or a real token.
 
 | Variable | Used by | Effect when unset |
 | --- | --- | --- |
-| `CONTEXT7_API_KEY` | `context7`, from [.mcp.json](../.mcp.json) for Claude Code and the Copilot CLI, and never for OpenCode and Kilo Code, which use the free tier, as [What ships](#what-ships) explains | Context7 free tier. The Copilot CLI then sends the header with an empty value, measured on 1.0.103 on 2026-10-25, and how Context7 answers that was not measured |
+| `CONTEXT7_API_KEY` | `context7`, from the `mcp-context7` plugin for Claude Code and from [.github/mcp.json](../.github/mcp.json) for the Copilot CLI, and never for OpenCode or Kilo Code, which use the free tier, as [What ships](#what-ships) explains | Context7 free tier. Claude Code and the Copilot CLI then send the header with an empty value, measured on Claude Code 2.1.332 on 2026-12-10 (`claude mcp get plugin:mcp-context7:context7` printed `CONTEXT7_API_KEY:` with no value) and on Copilot CLI 1.0.103 on 2026-10-25, and Context7 answers that on the free tier, as [The Copilot CLI and `.github/mcp.json`](#the-copilot-cli-and-githubmcpjson) shows |
 | `MONGODB_URL` | `mongodb` | falls back to `mongodb://localhost:27017` |
 | `GRAFANA_URL` | `grafana` | falls back to `http://localhost:3000` |
 | `GRAFANA_SERVICE_ACCOUNT_TOKEN` | `grafana` | token sent empty, Grafana rejects the connection |
@@ -502,9 +456,9 @@ or a real token.
 | `N8N_API_URL` | `n8n` | falls back to `http://localhost:5678` |
 | `N8N_API_KEY` | `n8n` | the n8n server runs in documentation-only mode |
 
-The asymmetry between the files matters when you are debugging. [.mcp.json](../.mcp.json) is the only file that uses a default fallback, in its `context7` block and in every block the commands above add to it, so it resolves cleanly with nothing set, for Claude Code and for the Copilot CLI alike. [opencode.json](../opencode.json),
+The asymmetry between the files matters when you are debugging. [.github/mcp.json](../.github/mcp.json) is the only one of the four files that uses a default fallback, in its `context7` header, so it resolves cleanly with nothing set under the Copilot CLI, as every server plugin does under Claude Code. [opencode.json](../opencode.json),
 [.vscode/mcp.json](../.vscode/mcp.json) and [.codex/config.toml](../.codex/config.toml) hardcode their URLs, because `{env:VAR}` and `${env:VAR}` have no fallback
-syntax and TOML has no substitution at all. [.github/mcp.json](../.github/mcp.json) hardcodes them too. The Copilot CLI would expand `${VAR:-default}` there as well, measured on 1.0.103 on 2026-10-25, but it reads that file only in a folder that has no `.mcp.json`. To point one
+syntax and TOML has no substitution at all. [.github/mcp.json](../.github/mcp.json) hardcodes every other value too, though the Copilot CLI would expand `${VAR:-default}` in any of them, measured on 1.0.103 on 2026-10-25. To point one
 of those at a different host, change the literal string in your local copy. OpenCode also accepts
 `OPENCODE_CONFIG_CONTENT` for a session-scoped override.
 
@@ -530,9 +484,9 @@ git diff -- opencode.json .vscode/mcp.json .codex/config.toml .github/mcp.json
 single `{env:VAR}` makes Kilo Code reject the file. Every token it used to name is now read from the environment by
 the server process itself.
 
-The Copilot CLI passes on more than its vendor page says. The page says "The `PATH` variable is automatically inherited from your environment. All other environment variables must be configured here." ([Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), read 2026-10-25). Measured on 1.0.103 on 2026-10-25, a local server received the whole environment of the process that started the CLI, variables that no configuration named included, in prompt mode and in interactive mode, from `.mcp.json`, `.github/mcp.json` and `~/.copilot/mcp-config.json` alike. So an exported token does reach its server under the Copilot CLI. The risk is that every local server receives every exported variable, tokens meant for other servers included.
+The Copilot CLI passes on more than its vendor page says. The page says "The `PATH` variable is automatically inherited from your environment. All other environment variables must be configured here." ([Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), read 2026-10-25). Measured on 1.0.103 on 2026-10-25, a local server received the whole environment of the process that started the CLI, variables that no configuration named included, in prompt mode and in interactive mode, from a project `.mcp.json`, `.github/mcp.json` and `~/.copilot/mcp-config.json` alike. So an exported token does reach its server under the Copilot CLI. The risk is that every local server receives every exported variable, tokens meant for other servers included.
 
-To give a token to a Copilot CLI server, export the variable as [Step 3](#step-3-set-environment-variables-system-wide) says, and the `${VAR:-}` entry of that server in the project's `.mcp.json` passes it on.
+To give a token to a Copilot CLI server, export the variable as [Step 3](#step-3-set-environment-variables-system-wide) says. A local server receives it with the rest of the environment, and the `context7` block of [.github/mcp.json](../.github/mcp.json) sends `CONTEXT7_API_KEY` as its header.
 
 Codex does not pass an exported variable on. It starts a local server with an empty environment and adds back only a fixed list. In the Codex source at tag `rust-v0.162.1`, read 2026-10-25, `Command::new` in [codex-rs/utils/pty/src/child_command.rs](https://github.com/openai/codex/blob/rust-v0.162.1/codex-rs/utils/pty/src/child_command.rs) calls `.env_clear()`, and `create_env_for_mcp_server` in [codex-rs/rmcp-client/src/utils.rs](https://github.com/openai/codex/blob/rust-v0.162.1/codex-rs/rmcp-client/src/utils.rs) then sets `DEFAULT_ENV_VARS`, which on Unix is `"HOME"`, `"LOGNAME"`, `"PATH"`, `"SHELL"`, `"USER"`, `"__CF_USER_TEXT_ENCODING"`, `"LANG"`, `"LC_ALL"`, `"TERM"`, `"TMPDIR"` and `"TZ"`, plus the certificate variables in `CUSTOM_CA_ENV_KEYS`, plus every name in the server's `env_vars`, and lays the `env` table over all of them last. The Codex MCP page says `env_vars` is "(optional): Environment variables to allow and forward" ([MCP docs](https://learn.chatgpt.com/docs/extend/mcp), read 2026-10-25). To pass an exported token to a Codex server, name it in `env_vars` and remove it from `env`, because the empty string the shipped `env` table holds for it would replace the value.
 
@@ -624,7 +578,7 @@ literal values and no substitution. Secrets go into the repository or organisati
 
 #### Claude Code user-global
 
-Path: `~/.claude.json`, same `mcpServers` schema and same `${VAR}` substitution as the project file. Claude Code keeps its other settings and state in the same file, so never copy a file over it. Keep no MCP server there, as [Where a server is declared](#where-a-server-is-declared) says: a server in this file starts in every chat of every project. Declare it in the project instead, with `claude mcp add --scope project`, which writes the project's [.mcp.json](../.mcp.json). Remove a server an older setup added at user scope with the command under [Where a server is declared](#where-a-server-is-declared).
+Path: `~/.claude.json`, the same `mcpServers` schema and `${VAR}` substitution as a project `.mcp.json`. Claude Code keeps its other settings and state in the same file, so never copy a file over it. Keep no MCP server there, as [Where a server is declared](#where-a-server-is-declared) says: a server in this file starts in every chat of every project. Declare it in the project instead, as its `mcp-<server>` plugin at project scope, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) shows. Remove a server an older setup added at user scope with the command under [Where a server is declared](#where-a-server-is-declared).
 
 Check it from a folder that has no `.mcp.json`, in either shell. A server that is gone from every scope prints `No MCP server named "home-assistant".`, measured with Claude Code 2.1.325 on 2026-11-20:
 
@@ -689,74 +643,15 @@ codex mcp list
 
 Codex has no built-in substitution. To keep a secret out of the file, wrap the command in a small script that reads it from your secrets manager.
 
-The Copilot CLI reads the project [.mcp.json](../.mcp.json), the same file Claude Code reads. It reads [.github/mcp.json](../.github/mcp.json) only in a folder that has no `.mcp.json`, because it picks one file per folder, not one entry per server name, as [The CLI, `.mcp.json`, and why a fifth file exists](#the-cli-mcpjson-and-why-a-fifth-file-exists) shows. Project files load only in a trusted folder, as [Verifying the setup](#verifying-the-setup) describes. The CLI also reads a user file, `~/.copilot/mcp-config.json` (relocatable with `COPILOT_HOME`, so `~/.config/copilot/mcp-config.json` under the layout in [GLOBAL_SETUP.md](GLOBAL_SETUP.md)), keyed `mcpServers`, with a `tools` allowlist per server. That file needs no folder trust, the CLI expands `$VAR`, `${VAR}` and `${VAR:-default}` in it the same way as in the project files, and a project server hides a user server of the same name, all measured on 1.0.103 on 2026-10-25. Keep no server in that file, for the reason under [Where a server is declared](#where-a-server-is-declared), and keep it out of version control.
+The Copilot CLI reads the project [.github/mcp.json](../.github/mcp.json), and a `.mcp.json` in the same folder would replace it, because it picks one file per folder, not one entry per server name, as [The Copilot CLI and `.github/mcp.json`](#the-copilot-cli-and-githubmcpjson) shows. Project files load only in a trusted folder, as [Verifying the setup](#verifying-the-setup) describes. The CLI also reads a user file, `~/.copilot/mcp-config.json` (relocatable with `COPILOT_HOME`, so `~/.config/copilot/mcp-config.json` under the layout in [GLOBAL_SETUP.md](GLOBAL_SETUP.md)), keyed `mcpServers`, with a `tools` allowlist per server. That file needs no folder trust, the CLI expands `$VAR`, `${VAR}` and `${VAR:-default}` in it the same way as in the project files, and a project server hides a user server of the same name, all measured on 1.0.103 on 2026-10-25. Keep no server in that file, for the reason under [Where a server is declared](#where-a-server-is-declared), and keep it out of version control.
 
 #### Arch Linux operations server, not shipped
 
-`arch-ops-server` (the Arch Wiki, AUR and pacman tools from [nihalxkumar/arch-mcp](https://github.com/nihalxkumar/arch-mcp)) is not one of the shipped servers, because it only helps on an Arch machine. Declare it in the project that uses it, as [Where a server is declared](#where-a-server-is-declared) says, and start it with both pins:
+`arch-ops-server` (the Arch Wiki, AUR and pacman tools from [nihalxkumar/arch-mcp](https://github.com/nihalxkumar/arch-mcp)) is not shipped, because it only helps on an Arch machine and is rarely needed. Add it to Claude Code in the project that needs it, from the project root, in either shell. Local scope keeps it private to you in that one project, and `--with 'mcp<2'` is needed because release 3.4.0 fails to start against `mcp` 2.0, measured on 2026-10-13:
 
 ```bash
-uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
+claude mcp add --scope local arch -- uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
 ```
-
-The `--with 'mcp<2'` is not optional. Release 3.4.0 declares `mcp>=1.0.0` with no upper bound, so `uvx` resolves the newest `mcp`, and `mcp` 2.0, released on 2026-07-28, removed the decorator API the server registers its handlers with: the SDK's migration guide lists "Lowlevel decorators replaced with `on_*` constructor params" with the symptom "`AttributeError: 'Server' object has no attribute 'list_tools'`", and the server fails at start with the same `AttributeError` on `list_resources`. With `mcp<2` it starts and answers `tools/list`, measured on 2026-10-13. The last commit upstream is from 2026-03-10 and carries no fix.
-
-Declare it with one command per agent, run from the project root. Claude Code writes it into the project's `.mcp.json`, in either shell:
-
-```bash
-claude mcp add --scope project arch -- uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
-```
-
-Start `claude` in the folder once and approve the server, then check it:
-
-```bash
-claude mcp get arch
-```
-
-Codex gets the table in the project's `.codex/config.toml`. The command creates the file when there is none, puts the table above the first `[[hooks.` table, and leaves a table of the same name as it is. Unix shell:
-
-```bash
-python3 -c 'import json,sys,pathlib;p=pathlib.Path(".codex/config.toml");t=p.read_text(encoding="utf-8") if p.exists() else "";h="[mcp_servers."+sys.argv[1]+"]";b=h+"\ncommand = "+json.dumps(sys.argv[2])+"\nargs = ["+", ".join(json.dumps(a) for a in sys.argv[3:])+"]\n\n";i=t.find("[[hooks.");t=t if h in t else (t[:i]+b+t[i:] if i>=0 else t+("\n" if t and not t.endswith("\n") else "")+b);p.parent.mkdir(exist_ok=True);p.write_text(t,encoding="utf-8")' arch uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
-```
-
-PowerShell 7.4 or later:
-
-```powershell
-python -c 'import json,sys,pathlib;p=pathlib.Path(".codex/config.toml");t=p.read_text(encoding="utf-8") if p.exists() else "";h="[mcp_servers."+sys.argv[1]+"]";b=h+"\ncommand = "+json.dumps(sys.argv[2])+"\nargs = ["+", ".join(json.dumps(a) for a in sys.argv[3:])+"]\n\n";i=t.find("[[hooks.");t=t if h in t else (t[:i]+b+t[i:] if i>=0 else t+("\n" if t and not t.endswith("\n") else "")+b);p.parent.mkdir(exist_ok=True);p.write_text(t,encoding="utf-8")' arch uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
-```
-
-Check it from the project root, which Codex must trust:
-
-```bash
-codex mcp list
-```
-
-OpenCode and Kilo Code get the block in the project's `opencode.json`. The command adds or replaces only that entry and keeps the rest of the file. Unix shell:
-
-```bash
-python3 -c 'import json,sys,pathlib;p=pathlib.Path("opencode.json");s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};s.setdefault("mcp",{})[sys.argv[1]]={"type":"local","command":sys.argv[2:],"enabled":True};p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")' arch uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
-```
-
-PowerShell 7.4 or later:
-
-```powershell
-python -c 'import json,sys,pathlib;p=pathlib.Path("opencode.json");s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};s.setdefault("mcp",{})[sys.argv[1]]={"type":"local","command":sys.argv[2:],"enabled":True};p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")' arch uvx --from arch-ops-server==3.4.0 --with 'mcp<2' arch-ops-server
-```
-
-In a `.mcp.json` style file the same command is:
-
-```json
-{
-  "mcpServers": {
-    "arch": {
-      "command": "uvx",
-      "args": ["--from", "arch-ops-server==3.4.0", "--with", "mcp<2", "arch-ops-server"]
-    }
-  }
-}
-```
-
-Remove the `mcp<2` pin, and move the version pin forward, once a release of `arch-ops-server` declares `mcp>=2` or an upper bound below 2 itself. Check its dependencies on [PyPI](https://pypi.org/project/arch-ops-server/) before you do.
 
 #### Home Assistant server
 
@@ -816,17 +711,17 @@ uv does not expand `~` or `$HOME` inside that path, so each project file writes 
 
 | File | Path to the env file | State |
 | --- | --- | --- |
-| [.mcp.json](../.mcp.json) | none in the shipped file, which holds `context7` alone. The `mcp-home-assistant` plugin and the `claude mcp add` command below both write `${HOME}/.local/state/agents/workspace/homelab.env`, which Claude Code expands, because "Environment variables can be expanded in" `command`, `args` and `env` ([MCP docs](https://code.claude.com/docs/en/mcp), "Expansion locations", read 2026-10-25). The Copilot CLI expands it too in a `.mcp.json`, measured on 1.0.103 on 2026-10-25 | not present, added per project |
+| the `mcp-home-assistant` plugin, Claude Code | `${HOME}/.local/state/agents/workspace/homelab.env`, which Claude Code expands, because "Environment variables can be expanded in" `command`, `args` and `env` ([MCP docs](https://code.claude.com/docs/en/mcp), "Expansion locations", read 2026-10-25) | installed per project |
 | [.vscode/mcp.json](../.vscode/mcp.json) | `${userHome}/.local/state/agents/workspace/homelab.env`. The VS Code reference says "You can use predefined variables in the server configuration" ([MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), read 2026-10-25), and `${userHome}` is the "Path of the user's home folder" ([variables reference](https://code.visualstudio.com/docs/reference/variables-reference)) | on |
 | [opencode.json](../opencode.json) | none, the server is left out. A project that uses it adds the block with an absolute path, as below | not present |
 | [.codex/config.toml](../.codex/config.toml) | none, the server is left out. A project that uses it adds the table with an absolute path, as below | not present |
-| [.github/mcp.json](../.github/mcp.json) | none, the server is left out | not present |
+| [.github/mcp.json](../.github/mcp.json), the Copilot CLI | none in the shipped file, the server is left out. The command below writes the same `${HOME}` path the plugin carries, which the Copilot CLI expands, measured on 1.0.103 on 2026-10-25 | not present, added per project |
 
-The Claude Code block uses `${HOME}` with no `:-default`, unlike the other blocks, because no default path would be right. When `HOME` is unset, Claude Code names the variable in a warning: "If a referenced environment variable isn't set and has no default value, the config still loads: Claude Code reports a missing-variable warning for that server in `claude mcp list` output and uses the unexpanded `${VAR}` text as-is" (same page, "Unset variables without a default").
+The plugin's block uses `${HOME}` with no `:-default`, unlike the other blocks, because no default path would be right. When `HOME` is unset, Claude Code names the variable in a warning: "If a referenced environment variable isn't set and has no default value, the config still loads: Claude Code reports a missing-variable warning for that server in `claude mcp list` output and uses the unexpanded `${VAR}` text as-is" (same page, "Unset variables without a default").
 
 [opencode.json](../opencode.json) and [.codex/config.toml](../.codex/config.toml) leave the server out, because a shipped file cannot hold a path that works on every machine: Kilo Code throws the whole project file away on an `{env:HOME}` token, as [What ships](#what-ships) explains, and Codex has no substitution at all. A project that uses the server on OpenCode, Kilo Code or Codex declares it in its own copy of both files, with the commands below, which write the absolute path.
 
-[.github/mcp.json](../.github/mcp.json) leaves the server out, because its schema has no enable flag. The Copilot CLI reads `home-assistant` from the project's `.mcp.json` once the `claude mcp add` command below has put it there, because that is the file it reads in place of `.github/mcp.json`, as [What ships](#what-ships) describes, and it expands `${HOME}` in `args`. Measured on 1.0.103 on 2026-10-25 with `HOME=/home/node`, a stand-in `uvx` received `--env-file /home/node/.local/state/agents/workspace/homelab.env ha-mcp==8.7.0`, the pin of that day. So a `home-assistant` entry in `.mcp.json` starts under the Copilot CLI too. The CLI reference lists expansion only for `env` and `headers`, so this rests on the measurement.
+[.github/mcp.json](../.github/mcp.json) leaves the server out, because its schema has no enable flag. The Copilot CLI reads `home-assistant` from the project's `.github/mcp.json` once the command below has put it there, and it expands `${HOME}` in `args`. Measured on 1.0.103 on 2026-10-25 with `HOME=/home/node`, a stand-in `uvx` received `--env-file /home/node/.local/state/agents/workspace/homelab.env ha-mcp==8.7.0`, the pin of that day, from a project MCP file, and the CLI expands the same fields in both of its project files, as the [Substitution support matrix](#substitution-support-matrix) shows. The CLI reference lists expansion only for `env` and `headers`, so this rests on the measurement.
 
 Switch the server off for the Copilot CLI in one of three ways. For one run, the reference documents `--disable-mcp-server SERVER-NAME` "to disable a specific one" ([CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), read 2026-10-25). It lasts for that one run and saves nothing, measured on 1.0.103 on 2026-10-25:
 
@@ -854,23 +749,35 @@ copilot mcp enable home-assistant
 
 Keep one entry per agent. The ha-mcp README warns "Configure exactly one install method per client", and says that two entries for the same server in one client are "a known cause of connection hangs". Declare the server in the project only, and remove any user entry an older setup left, with the commands under [Where a server is declared](#where-a-server-is-declared). Where one is still left, the name `home-assistant` decides which entry loads, because one wins by name:
 
-1. Claude Code: "Claude Code matches duplicates across the three scopes by name", and project scope ranks above user scope ([MCP docs](https://code.claude.com/docs/en/mcp), "Scope hierarchy and precedence", read 2026-10-25). In a project whose `.mcp.json` holds the server, the project entry runs.
+1. Claude Code ranks a user entry above a plugin's server and matches a plugin by its command, not by name: "It matches plugins and connectors by endpoint, so one that points at the same URL or command as an enabled server above counts as a duplicate" ([MCP docs](https://code.claude.com/docs/en/mcp), "Scope hierarchy and precedence", read 2026-12-10). A user entry with the plugin's command hides the plugin's server, and one with another command runs beside it, so remove it.
 2. Copilot CLI: "Project-level definitions also take precedence over those in `~/.copilot/mcp-config.json`" ([Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), read 2026-10-25). Measured on 1.0.103 on 2026-10-25, a project server hides a user server of the same name.
 3. Codex, OpenCode and Kilo Code: a project entry wins by name over the user entry, even when the project entry is switched off. Measured on 2026-10-25 with a working user entry in a temporary configuration, while this repository's [opencode.json](../opencode.json) and [.codex/config.toml](../.codex/config.toml) still carried a switched-off `home-assistant` entry: in this repository, `codex mcp list` (Codex 0.162.1) showed `home-assistant` as `disabled`, and in an empty folder as `enabled`. `opencode mcp list` (OpenCode 2.0.26) showed it as `disabled`, and `kilocode debug config` (Kilo Code 7.8.15) showed the project block with `"enabled": false`. That is why neither file ships a switched-off `home-assistant` entry: it hid the working entry beside it.
 
-Declare it in the project with one command per agent, run from the project root. On Claude Code, either install the `mcp-home-assistant` plugin at project scope, as [Adding a server to Claude Code](#adding-a-server-to-claude-code) shows, which reads the credential env file at the path in the table above, or run the command below, in either shell, with the path of the credential env file in place of `<env file>`. Write a path under your home folder as `${HOME}/` followed by the rest of the path, the way the plugin does. The single quotes keep `${HOME}` as text, so `.mcp.json` holds it unchanged and Claude Code expands it when it starts the server, measured with Claude Code 2.1.325 on 2026-11-20:
+Declare it in the project with one command per agent, run from the project root. On Claude Code, install the `mcp-home-assistant` plugin at project scope, which reads the credential env file at the path in the table above, in either shell:
 
 ```bash
-claude mcp add --scope project home-assistant -- uvx --env-file '<env file>' ha-mcp==9.2.0
+claude plugin install mcp-home-assistant@agent-standards --scope project
 ```
 
-Start `claude` in the folder once and approve the server, as [Where a server is declared](#where-a-server-is-declared) describes. Then check it, in either shell. This starts the server once to test the connection:
+Then check it, in either shell. This starts the server once to test the connection:
 
 ```bash
-claude mcp get home-assistant
+claude mcp get plugin:mcp-home-assistant:home-assistant
 ```
 
-Codex, OpenCode and Kilo Code read no variable in a project file, so the next commands write an absolute path. Put the absolute path of the credential env file in place of `<env file>`, and the file then holds the home folder of that one machine. Declare the server this way only in a folder that is yours on one machine, or keep that change out of version control. Codex, with the command from [Arch Linux operations server, not shipped](#arch-linux-operations-server-not-shipped). Unix shell:
+On the Copilot CLI, the next command adds or replaces only the `home-assistant` entry of the project's `.github/mcp.json` and keeps the rest of the file, written back with two-space indentation. The single quotes keep `${HOME}` as text, so the file holds it unchanged and the CLI expands it when it starts the server. Unix shell:
+
+```bash
+python3 -c 'import json,sys,pathlib;p=pathlib.Path(".github/mcp.json");s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};s.setdefault("mcpServers",{})[sys.argv[1]]={"type":"local","command":sys.argv[2],"args":sys.argv[3:]};p.parent.mkdir(exist_ok=True);p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")' home-assistant uvx --env-file '${HOME}/.local/state/agents/workspace/homelab.env' ha-mcp==9.2.0
+```
+
+PowerShell 7.4 or later:
+
+```powershell
+python -c 'import json,sys,pathlib;p=pathlib.Path(".github/mcp.json");s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};s.setdefault("mcpServers",{})[sys.argv[1]]={"type":"local","command":sys.argv[2],"args":sys.argv[3:]};p.parent.mkdir(exist_ok=True);p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")' home-assistant uvx --env-file '${HOME}/.local/state/agents/workspace/homelab.env' ha-mcp==9.2.0
+```
+
+Codex, OpenCode and Kilo Code read no variable in a project file, so the next commands write an absolute path. Put the absolute path of the credential env file in place of `<env file>`, and the file then holds the home folder of that one machine. Declare the server this way only in a folder that is yours on one machine, or keep that change out of version control. Codex gets the table in the project's `.codex/config.toml`. The command creates the file when there is none, puts the table above the first `[[hooks.` table, and leaves a table of the same name as it is. Unix shell:
 
 ```bash
 python3 -c 'import json,sys,pathlib;p=pathlib.Path(".codex/config.toml");t=p.read_text(encoding="utf-8") if p.exists() else "";h="[mcp_servers."+sys.argv[1]+"]";b=h+"\ncommand = "+json.dumps(sys.argv[2])+"\nargs = ["+", ".join(json.dumps(a) for a in sys.argv[3:])+"]\n\n";i=t.find("[[hooks.");t=t if h in t else (t[:i]+b+t[i:] if i>=0 else t+("\n" if t and not t.endswith("\n") else "")+b);p.parent.mkdir(exist_ok=True);p.write_text(t,encoding="utf-8")' home-assistant uvx --env-file "<env file>" ha-mcp==9.2.0
@@ -912,7 +819,7 @@ Check OpenCode, in either shell:
 opencode mcp list
 ```
 
-On OpenCode 2.0.26, `opencode mcp list` lists MCP servers only inside a git repository (measured 2026-10-25: in a folder without git it printed `No MCP servers configured`, after `git init` in the same folder it listed `arch` and `home-assistant` as connected, and `opencode debug config` showed both global servers in both cases).
+On OpenCode 2.0.26, `opencode mcp list` lists MCP servers only inside a git repository (measured 2026-10-25: in a folder without git it printed `No MCP servers configured`, after `git init` in the same folder it listed both global servers as connected, and `opencode debug config` showed both global servers in both cases).
 
 `opencode mcp list` and `opencode debug config` go through the OpenCode background service when it runs (for example the one the desktop app starts), and that service starts and keeps a full set of MCP servers for each folder it is asked about. `opencode service --help` calls it the background server ("Manage the background server"), and `restart` is "Restart the background server". Clean up with this command, which on 2026-10-25, with the desktop app's `opencode-cli` 2.0.29, stopped every server the old service had started:
 
@@ -932,9 +839,8 @@ Useful when a variable is stubbornly not being picked up.
 
 | File | Substitution syntax | Applies to |
 | --- | --- | --- |
-| `.mcp.json` and `~/.claude.json`, Claude Code | `${VAR}`, `${VAR:-default}` | `command`, `args`, `env`, `url`, `headers` |
-| `.mcp.json`, GitHub Copilot CLI | `$VAR`, `${VAR}`, `${VAR:-default}`, measured on 1.0.103 on 2026-10-25 | `command`, `args`, `env`, `url`, `headers` |
-| `.github/mcp.json`, GitHub Copilot CLI, read only in a folder that has no `.mcp.json` | the same, measured on 1.0.103 on 2026-10-25 | the same fields |
+| an `mcp-<server>` plugin, `.mcp.json` and `~/.claude.json`, Claude Code | `${VAR}`, `${VAR:-default}`, and in a plugin `${VAR:-}` measured on 2.1.332 on 2026-12-10 | `command`, `args`, `env`, `url`, `headers` |
+| `.github/mcp.json` and a project `.mcp.json`, GitHub Copilot CLI | `$VAR`, `${VAR}`, `${VAR:-default}`, measured on 1.0.103 on 2026-10-25 | `command`, `args`, `env`, `url`, `headers` |
 | `~/.copilot/mcp-config.json`, GitHub Copilot CLI user file | the same, measured on 1.0.103 on 2026-10-25 | the same fields |
 | `opencode.json`, OpenCode | `{env:VAR}` | any string value in an MCP block, though the shipped file uses none |
 | `opencode.json`, Kilo Code | none at project level, and one token invalidates the whole file | inline literals only |
@@ -952,7 +858,7 @@ Useful when a variable is stubbornly not being picked up.
 
 Restart the agent after editing configs or exporting variables, then check.
 
-- Claude Code: run `claude mcp list` and read which servers loaded. A project that imported the shipped `.mcp.json` and added nothing lists `context7` alone.
+- Claude Code: run `claude mcp list` and read which servers loaded. A project set up as [AGENT_TOOLING.md](AGENT_TOOLING.md) says, with no other server plugin, lists `plugin:mcp-context7:context7` and no other server of this setup. Measured with Claude Code 2.1.332 on 2026-12-10 in this repository, whose own settings switch the plugin on and which holds no `.mcp.json`: `plugin:mcp-context7:context7: https://mcp.context7.com/mcp (HTTP) - ✔ Connected`.
 - OpenCode: start it and run `/mcp`, or read the connection lines in the startup log.
 - Kilo Code: run `kilocode config check` first, which prints nothing but `No config warnings.` when the project
   config is accepted, then open the MCP Servers panel in settings, under agent behaviour, where each server shows
@@ -1021,13 +927,13 @@ Every local server command names one exact release: an npm package as `name@1.2.
 3. Write the new version into every file of yours that names the old one. The last two words are the pin the files hold now and the one you chose, so put your own in place of `3.4.0`. Unix shell:
 
    ```bash
-   python3 -c 'import sys,pathlib;[p.write_text(p.read_text(encoding="utf-8").replace(sys.argv[1],sys.argv[2]),encoding="utf-8") for p in map(pathlib.Path,(".mcp.json","opencode.json",".vscode/mcp.json",".codex/config.toml",".github/mcp.json")) if p.exists()]' mongodb-mcp-server@3.3.0 mongodb-mcp-server@3.4.0
+   python3 -c 'import sys,pathlib;[p.write_text(p.read_text(encoding="utf-8").replace(sys.argv[1],sys.argv[2]),encoding="utf-8") for p in map(pathlib.Path,("opencode.json",".vscode/mcp.json",".codex/config.toml",".github/mcp.json")) if p.exists()]' mongodb-mcp-server@3.3.0 mongodb-mcp-server@3.4.0
    ```
 
    PowerShell 7.4 or later:
 
    ```powershell
-   python -c 'import sys,pathlib;[p.write_text(p.read_text(encoding="utf-8").replace(sys.argv[1],sys.argv[2]),encoding="utf-8") for p in map(pathlib.Path,(".mcp.json","opencode.json",".vscode/mcp.json",".codex/config.toml",".github/mcp.json")) if p.exists()]' mongodb-mcp-server@3.3.0 mongodb-mcp-server@3.4.0
+   python -c 'import sys,pathlib;[p.write_text(p.read_text(encoding="utf-8").replace(sys.argv[1],sys.argv[2]),encoding="utf-8") for p in map(pathlib.Path,("opencode.json",".vscode/mcp.json",".codex/config.toml",".github/mcp.json")) if p.exists()]' mongodb-mcp-server@3.3.0 mongodb-mcp-server@3.4.0
    ```
 
 4. Start the server once and check that it connects, here on Claude Code, in either shell:
@@ -1058,16 +964,16 @@ A tag of four numbers, such as `1.32.0.5118`, is one release of the server. Amon
 
 Upstream keeps one list of servers, with one pinned command each, and renders the `mcp-<server>` plugins from it. A new server goes into that list and into the four project files that carry the full set: [opencode.json](../opencode.json), the
 `[mcp_servers]` tables in [.codex/config.toml](../.codex/config.toml), [.vscode/mcp.json](../.vscode/mcp.json), and
-[.github/mcp.json](../.github/mcp.json). [.mcp.json](../.mcp.json) keeps `context7` alone, for the reason under [What ships](#what-ships). Then update the two manual blocks in this document, the JetBrains one and the
+[.github/mcp.json](../.github/mcp.json). Claude Code takes the new server as its `mcp-<server>` plugin, for the reasons under [What ships](#what-ships). Then update the two manual blocks in this document, the JetBrains one and the
 cloud-agent one, which ship no file.
 
 Keep the server set identical across those four, apart from the exceptions listed under [What ships](#what-ships), each with its reason in this document. Only the per-schema syntax is allowed to differ, and every file names the same version of a server.
 
 To customise a single project without touching upstream, change its local copies, with the commands in this document
-where one fits. These five files are
+where one fits. These files are
 consumer-owned, so the routine update flow leaves every one of them alone. Picking up an upstream server change is a
 deliberate, separate step, with its own diff-and-checkout command at the end of each shell section of
-[AGENTS-UPDATE.md](AGENTS-UPDATE.md). That command covers the five MCP
-files together, [.mcp.json](../.mcp.json), [opencode.json](../opencode.json), [.vscode/mcp.json](../.vscode/mcp.json),
+[AGENTS-UPDATE.md](AGENTS-UPDATE.md). That command covers the four MCP
+files the imports bring together, [opencode.json](../opencode.json), [.vscode/mcp.json](../.vscode/mcp.json),
 [.github/mcp.json](../.github/mcp.json), and [.codex/config.toml](../.codex/config.toml). Diff before you run it, because it replaces every one of those
 files wholesale.

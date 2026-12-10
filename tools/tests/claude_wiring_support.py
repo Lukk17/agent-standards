@@ -1,11 +1,12 @@
 """The Claude Code hook wiring of this repository, as the suites read it.
 
 .claude/settings.json wires no hook itself. It names the repository's own
-marketplace and switches on its hook plugins, so the wiring Claude Code runs
-here is what those plugins carry in the committed
-.claude-plugin/marketplace.json. Claude Code loads a relative-path plugin of a
-marketplace added from a local folder in place, so CLAUDE_PLUGIN_ROOT is the
-plugin's own folder in the repository.
+marketplace on GitHub and switches on its hook plugins, so the wiring Claude
+Code runs here is what those plugins carry in the committed
+.claude-plugin/marketplace.json. Claude Code copies each installed plugin into
+its cache, and a --plugin-dir copy is a folder of its own, so CLAUDE_PLUGIN_ROOT
+holds the files of the hook's folder in the repository, and the suites stand in
+for it with that folder.
 """
 
 import json
@@ -52,6 +53,13 @@ def hook_plugins() -> dict[str, dict]:
     return {f"{entry['name']}@{document['name']}": entry for entry in document["plugins"] if entry.get("category") == HOOK_CATEGORY}
 
 
+def marketplace_plugin_ids() -> list[str]:
+    """Every plugin of the committed marketplace, by the id settings.json enables it under."""
+    document = marketplace()
+
+    return [f"{entry['name']}@{document['name']}" for entry in document["plugins"]]
+
+
 def enabled_plugins() -> set[str]:
     """Every plugin id .claude/settings.json switches on."""
     return {plugin for plugin, enabled in settings().get("enabledPlugins", {}).items() if enabled is True}
@@ -81,5 +89,5 @@ def commands(event: str) -> list[str]:
 
 
 def hook_environment(handler: Handler, project: Path, base: dict[str, str]) -> dict[str, str]:
-    """The environment Claude Code gives a handler of a plugin loaded in place, for a session in project."""
+    """The environment Claude Code gives a handler of a plugin whose root holds the hook's folder, for a session in project."""
     return {**base, PLUGIN_ROOT_VARIABLE: str(handler.folder), PROJECT_DIR_VARIABLE: str(project)}

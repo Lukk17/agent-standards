@@ -4,7 +4,6 @@
 Source of truth:  tools/plugins.yaml               hooks with their wiring, servers and bundles, each with its version
                   .agents/skills/<name>/SKILL.md    one skill plugin each, version in metadata.version
                   subagents/<name>.md               one agent-<name> plugin each, version in version
-                  .mcp.json                         the servers Claude Code starts in a project, checked against the map
 Generated:        .claude-plugin/marketplace.json   committed, checked by --check in CI
 
 Every plugin points at files that already sit in the repository, so no plugin
@@ -57,7 +56,7 @@ from plugin_model import (  # noqa: F401, the names tools/check_versions.py and 
     AGENT_CATEGORY, AGENT_PREFIX, ALL, AUTHOR_KEYS, Agent, BUNDLE, BUNDLE_CATEGORIES, BUNDLE_KEYS, Bundle, CLAUDE_AGENTS_DIR,
     CORE, DEVELOPMENT, DOMAIN_CATEGORIES, ENTRY_ONLY_SOURCE, GITHUB_REPOSITORY, HOOKS_ALL,
     HOOKS_DIR, HOOK_CATEGORY, HOOK_FOLDER, HOOK_KEYS, HOOK_PREFIX, HOST, Hook, KEBAB, MAP_FILE,
-    MARKETPLACE_FILE, MARKETPLACE_KEYS, MCP_ALL, MCP_CATEGORY, MCP_FILE, MCP_PREFIX, PLUGIN_SCRIPT, PROJECT_SCRIPT,
+    MARKETPLACE_FILE, MARKETPLACE_KEYS, MCP_ALL, MCP_CATEGORY, MCP_PREFIX, PLUGIN_SCRIPT, PROJECT_SCRIPT,
     PROJECT_START, PluginMap, PluginMapError, SEMVER, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
     Skill, Sources,
     load_map, parse_map, _version,
@@ -110,14 +109,6 @@ def load_agents(root: pathlib.Path, skills: set[str]) -> dict[str, Agent]:
     return agents
 
 
-def load_root_servers(root: pathlib.Path) -> dict[str, dict[str, object]]:
-    """The servers the root .mcp.json starts in a project, by name."""
-    try:
-        return json.loads((root / MCP_FILE).read_text(encoding="utf-8"))["mcpServers"]
-    except (OSError, json.JSONDecodeError, KeyError) as exc:
-        raise PluginMapError(f"cannot read mcpServers from {root / MCP_FILE}: {exc}") from exc
-
-
 def load_sources(root: pathlib.Path = ROOT, map_path: pathlib.Path | None = None) -> Sources:
     """Read every input of the marketplace from one repository root."""
     plugin_map = load_map(map_path or root / MAP_FILE)
@@ -127,7 +118,6 @@ def load_sources(root: pathlib.Path = ROOT, map_path: pathlib.Path | None = None
         plugin_map=plugin_map,
         skills=skills,
         agents=load_agents(root, set(skills)),
-        root_servers=load_root_servers(root),
     )
 
 

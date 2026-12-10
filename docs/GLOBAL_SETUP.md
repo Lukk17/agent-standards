@@ -27,7 +27,7 @@ An install made before this layout lives in `~/.agents` instead. [Migrating from
 | Subagents | plugins, one `agent-<name>` each | own TOML format in `~/.config/codex/agents` | `~/.config/opencode/agents`, a link to `~/.config/agents/agents` | `~/.config/kilo/agents`, a link to `~/.config/agents/agents` | own `*.agent.md` format in `~/.config/copilot/agents` |
 | Hook scripts | inside each `hook-<name>` plugin | shared, `~/.config/agents/hooks` | shared | shared | shared |
 | Hook wiring | inside each `hook-<name>` plugin, switched on by `enabledPlugins` in `~/.claude/settings.json` | `~/.config/codex/hooks.json` | the shared plugin, declared by its directory in `opencode.json` | the same plugin, declared by its directory in `kilo.jsonc` | `~/.config/copilot/hooks/preflight.json` |
-| MCP servers | none at user scope and no `mcp-<server>` plugin with the user scope, each project's `.mcp.json` or a plugin at project scope | none at user scope, each project's `.codex/config.toml`, in a trusted project | none at user scope, each project's `opencode.json` | none at user scope, the same project `opencode.json` | none at user scope for the CLI and VS Code, each project's `.mcp.json` and `.vscode/mcp.json`, and JetBrains `mcp.json`, which has no project file |
+| MCP servers | none at user scope and no `mcp-<server>` plugin with the user scope, each project's `mcp-<server>` plugins at project scope | none at user scope, each project's `.codex/config.toml`, in a trusted project | none at user scope, each project's `opencode.json` | none at user scope, the same project `opencode.json` | none at user scope for the CLI and VS Code, each project's `.github/mcp.json` and `.vscode/mcp.json`, and JetBrains `mcp.json`, which has no project file |
 
 Claude Code keeps its own directory because `CLAUDE_CONFIG_DIR`, the variable that would move it, still leaks state back into `~/.claude` or loses it: issues [#80580](https://github.com/anthropics/claude-code/issues/80580), [#30538](https://github.com/anthropics/claude-code/issues/30538), [#98789](https://github.com/anthropics/claude-code/issues/98789), [#97680](https://github.com/anthropics/claude-code/issues/97680), [#90868](https://github.com/anthropics/claude-code/issues/90868), [#88603](https://github.com/anthropics/claude-code/issues/88603), [#100138](https://github.com/anthropics/claude-code/issues/100138) and [#80791](https://github.com/anthropics/claude-code/issues/80791) were all open when this layout was chosen. Re-check them before you move it.
 
@@ -603,7 +603,7 @@ Get-ChildItem $HOME\.claude\skills -Force -ErrorAction SilentlyContinue | Where-
 Select-String -Path $HOME\.claude\settings.json -Pattern 'config/agents/hooks/' -List
 ```
 
-Keep no MCP server at user scope. MCP at user scope is stored in `~/.claude.json`, and a plugin installed with the user scope is on in every project, so install no `mcp-<server>` plugin and no `mcp-all` with the user scope either. None of the bundles above carries a server. Declare each server in the project that uses it, in its `.mcp.json`, with `claude mcp add --scope project`, or as its plugin with `--scope project`, and approve it on the first start of `claude` in that folder, as [Where a server is declared](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md#where-a-server-is-declared) describes with the commands.
+Keep no MCP server at user scope. MCP at user scope is stored in `~/.claude.json`, and a plugin installed with the user scope is on in every project, so install no `mcp-<server>` plugin and no `mcp-all` with the user scope either. None of the bundles above carries a server. Declare each server, `context7` included, in the project that uses it, as its `mcp-<server>` plugin installed with `--scope project`, as [Adding a server to Claude Code](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md#adding-a-server-to-claude-code) describes with the commands.
 
 Give Claude Code the reply rules through an output style of your own. No plugin and no hook loads them. An output style is a markdown file in `~/.claude/output-styles`, whose instructions Claude Code sends "with every request", and it reaches the main conversation only: "Other subagents run their own system prompt, so styles don't change how they respond" ([output styles](https://code.claude.com/docs/en/output-styles), "How output styles work", read 2026-11-24). That is where the rules belong, because only the main thread's reply reaches you. The text to copy is `.agents/instructions/reply-rules.md` of this repository, which the shared folder holds as `~/.config/agents/instructions/reply-rules.md`. Write the style file with its front matter above that text. `keep-coding-instructions: true` keeps Claude Code's own software engineering instructions beside the style. Unix shell:
 
@@ -896,7 +896,7 @@ Get-Content $HOME\.config\opencode\opencode.json
 Leave `~/.config/opencode/plugins/` without a copy of the plugin. Files in that directory load automatically at
 startup ([plugins docs](https://opencode.ai/docs/plugins/)), so a copy there would load the runner a second time.
 
-The plugin prefers the project's own `.agents/hooks/` and falls back to `~/.config/agents/hooks/`, so it gates every project,
+The plugin prefers the project's own `.opencode/hooks/`, then `.agents/hooks/`, and falls back to `~/.config/agents/hooks/`, so it gates every project,
 including one that never ran the per-project import.
 [How the OpenCode and Kilo Code plugin finds its hooks](#how-the-opencode-and-kilo-code-plugin-finds-its-hooks) has
 the order and the per-project opt-out.
@@ -1142,7 +1142,7 @@ Do not turn on `chat.useClaudeHooks` in VS Code on top of this. With it on, the 
 `~/.claude/settings.json`, next to the ones in `~/.copilot/hooks/`, and the documentation adds that "Local ignores
 matcher values". This install writes no hook into that file any more, but a `hooks` block an older install left there would run the gate a second time on every tool call in a VS Code chat, until [Moving Claude Code to the plugins](#moving-claude-code-to-the-plugins) has removed it.
 
-MCP for the CLI could go in `~/.config/copilot/mcp-config.json`, and for VS Code in the `mcp.json` in your user profile folder, which the `MCP: Open User Configuration` command opens and which applies across every workspace. Keep no server in either. The CLI reads the project's `.mcp.json` and VS Code the project's `.vscode/mcp.json`, as [Where a server is declared](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md#where-a-server-is-declared) describes. The JetBrains plugin reads one global file and no project file: `C:\Users\<you>\AppData\Local\github-copilot\intellij\mcp.json` on Windows and `~/.config/github-copilot/intellij/mcp.json` elsewhere, so its servers can only go there. GitHub documents only the in-IDE interface, not the path, so treat that path as observed rather than documented. The manual block for JetBrains is in [MCP_SETUP.md](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md).
+MCP for the CLI could go in `~/.config/copilot/mcp-config.json`, and for VS Code in the `mcp.json` in your user profile folder, which the `MCP: Open User Configuration` command opens and which applies across every workspace. Keep no server in either. The CLI reads the project's `.github/mcp.json`, and VS Code the project's `.vscode/mcp.json`, as [Where a server is declared](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md#where-a-server-is-declared) describes. The JetBrains plugin reads one global file and no project file: `C:\Users\<you>\AppData\Local\github-copilot\intellij\mcp.json` on Windows and `~/.config/github-copilot/intellij/mcp.json` elsewhere, so its servers can only go there. GitHub documents only the in-IDE interface, not the path, so treat that path as observed rather than documented. The manual block for JetBrains is in [MCP_SETUP.md](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md).
 
 ---
 
@@ -1349,11 +1349,12 @@ runs every script in it.
 
 It looks in this order and stops at the first match:
 
-1. The project's own `.agents/hooks/`. If that directory exists, the plugin uses it and nothing else, even when it is
-   empty. A project that ran the per-project import therefore keeps its own copy of the gate, pinned to the version it
-   imported.
-2. The opt-out file `.agents/no-global-hooks` in the project. If it exists, the plugin runs no hooks at all for that
-   project. Only its presence counts, so an empty file is enough.
+1. The project's own `.opencode/hooks/`, else its own `.agents/hooks/`. If either directory exists, the plugin uses
+   the first one it finds and nothing else, even when it is empty. A project that ran the per-project import therefore
+   keeps its own copy of the gate, pinned to the version it imported. `.opencode/hooks/` is where a project that keeps
+   every OpenCode file in `.opencode` holds its hooks.
+2. The opt-out file `no-global-hooks` in the project's `.opencode/` or `.agents/`. If it exists in either, the plugin
+   runs no hooks at all for that project. Only its presence counts, so an empty file is enough.
 3. The global `.config/agents/hooks/` in your home directory, the one step 2 filled. On Windows that is
    `C:\Users\<you>\.config\agents\hooks`, elsewhere `~/.config/agents/hooks`. The old `~/.agents/hooks` is no longer read.
 
@@ -1515,11 +1516,11 @@ writes into your repository, and they are unaffected by anything here.
 
 | Agent | Skills | Subagents | Hooks or plugin | MCP config | Global instructions | Config-dir env var |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | skill plugins in `~/.claude/plugins/cache/agent-standards/`, switched on by `enabledPlugins` in `~/.claude/settings.json`. `~/.claude/skills/` holds only skills of your own | `agent-<name>` plugins in the same cache. `~/.claude/agents/` holds only subagents of your own | `hook-<name>` plugins in the same cache, and no `hooks` block of this install in `~/.claude/settings.json` | none, `~/.claude.json` holds no server and no `mcp-<server>` plugin has the user scope, each project's `.mcp.json` does | `~/.claude/CLAUDE.md`, importing `~/.config/agents/AGENTS.md`, plus `~/.claude/rules/`, and the reply rules as your own style in `~/.claude/output-styles/` | `CLAUDE_CONFIG_DIR`, left unset |
+| Claude Code | skill plugins in `~/.claude/plugins/cache/agent-standards/`, switched on by `enabledPlugins` in `~/.claude/settings.json`. `~/.claude/skills/` holds only skills of your own | `agent-<name>` plugins in the same cache. `~/.claude/agents/` holds only subagents of your own | `hook-<name>` plugins in the same cache, and no `hooks` block of this install in `~/.claude/settings.json` | none, `~/.claude.json` holds no server and no `mcp-<server>` plugin has the user scope, each project's `mcp-<server>` plugins at project scope do | `~/.claude/CLAUDE.md`, importing `~/.config/agents/AGENTS.md`, plus `~/.claude/rules/`, and the reply rules as your own style in `~/.claude/output-styles/` | `CLAUDE_CONFIG_DIR`, left unset |
 | Codex | `~/.config/codex/skills/`, per-skill links, also `$HOME/.agents/skills` and `/etc/codex/skills` | `~/.config/codex/agents/` as TOML | `~/.config/codex/hooks.json`, or inline `[[hooks.*]]` in `~/.config/codex/config.toml` | none, each project's `.codex/config.toml`, trusted through `projects.<path>.trust_level` in `~/.config/codex/config.toml` | `~/.config/codex/AGENTS.md`, a link | `CODEX_HOME` |
 | OpenCode | `skills.paths`, plus `~/.agents/skills/`, `~/.claude/skills/` and `~/.config/opencode/skills/` natively | `~/.config/opencode/agents/`, a link to `~/.config/agents/agents` | `plugin` in `~/.config/opencode/opencode.json`, naming `~/.config/agents/plugin` | none, each project's `opencode.json` | `~/.config/opencode/AGENTS.md`, a link | `OPENCODE_CONFIG_DIR`, and `OPENCODE_CONFIG` for a file |
 | Kilo Code | `skills.paths`, plus `~/.agents/skills/` and `~/.kilo/skills/` natively, `~/.claude/skills/` behind a compatibility setting | `~/.config/kilo/agents/`, a link to `~/.config/agents/agents` | `plugin` in `~/.config/kilo/kilo.jsonc`, naming `~/.config/agents/plugin` | none, each project's `opencode.json` | `~/.config/kilo/AGENTS.md`, a link | `KILO_CONFIG` for a file |
-| GitHub Copilot | `COPILOT_SKILLS_DIRS`, plus `~/.config/copilot/skills/` | `~/.config/copilot/agents/` for the CLI, `~/.copilot/agents/` for VS Code | `~/.config/copilot/hooks/` for the CLI, `~/.copilot/hooks/` for VS Code | none for the CLI and VS Code, each project's `.mcp.json` and `.vscode/mcp.json`, and `C:\Users\<you>\AppData\Local\github-copilot\intellij\mcp.json` for JetBrains on Windows, which has no project file | `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` naming `~/.config/agents` | `COPILOT_HOME` |
+| GitHub Copilot | `COPILOT_SKILLS_DIRS`, plus `~/.config/copilot/skills/` | `~/.config/copilot/agents/` for the CLI, `~/.copilot/agents/` for VS Code | `~/.config/copilot/hooks/` for the CLI, `~/.copilot/hooks/` for VS Code | none for the CLI and VS Code, each project's `.github/mcp.json` and `.vscode/mcp.json`, and `C:\Users\<you>\AppData\Local\github-copilot\intellij\mcp.json` for JetBrains on Windows, which has no project file | `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` naming `~/.config/agents` | `COPILOT_HOME` |
 
 ---
 
@@ -1696,7 +1697,7 @@ claude plugin list --json | ConvertFrom-Json | Where-Object { $_.scope -eq 'user
 
 An updated plugin loads in the next session. The Unix shell loop was run with Claude Code 2.1.325 against a home holding `core`, `agent-tooling` and `hooks-all`, and the PowerShell loop was not run.
 
-A session opened inside a clone of the agent-standards repository itself changes which copy the whole machine uses. That repository's own `.claude/settings.json` declares the marketplace `agent-standards` as its local folder, and a session there replaces a registration of the same marketplace from GitHub for the whole machine, measured in the container sandbox with Claude Code 2.1.314. This reaches only a machine that works on agent-standards itself. See which source is registered. It prints `Source: GitHub (Lukk17/agent-standards)` for the upstream one and a directory for a clone, in either shell:
+An older clone of the agent-standards repository itself declared the marketplace `agent-standards` as its local folder in its own `.claude/settings.json`, and a session there replaced a registration of the same marketplace from GitHub for the whole machine, measured in the container sandbox with Claude Code 2.1.314. The repository now names GitHub as well, so this reaches only a machine that opened a session in such an older clone. See which source is registered. It prints `Source: GitHub (Lukk17/agent-standards)` for the upstream one and a directory for a clone, in either shell:
 
 ```bash
 claude plugin marketplace list

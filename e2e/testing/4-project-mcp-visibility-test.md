@@ -7,14 +7,15 @@ own home directory so Codex will look at the project at all, and five agent comm
 
 ### What this verifies
 
-- Every one of the five agents, asked in its own terms, names every MCP server the file it reads ships. The
-  expected set for each agent is read at run time from that agent's own file in the mounted repository:
-  `.mcp.json` for Claude Code and the Copilot command-line tool, `.codex/config.toml` for Codex, and
+- Every one of the five agents, asked in its own terms, names every MCP server it should load. Claude Code takes
+  every server as an `mcp-<server>` plugin, and the project setup installs `mcp-context7`, so it names
+  `plugin:mcp-context7:context7`. For the others the expected set is read at run time from that agent's own file in
+  the mounted repository: `.github/mcp.json` for the Copilot command-line tool, `.codex/config.toml` for Codex, and
   `opencode.json` for OpenCode and Kilo Code. Adding a server upstream never makes this spec stale, and a server
   that one file leaves out is not expected from the agents that read it.
-- The MCP block is present in each of the five project files, which is what makes the listings possible:
-  `.mcp.json`, `.codex/config.toml`, `opencode.json`, `.vscode/mcp.json`, and `.github/mcp.json`, the GitHub Copilot
-  CLI fallback, which the CLI reads only in a folder that has no `.mcp.json`.
+- The MCP block is present in each of the four project files the import brings, which is what makes the listings
+  possible: `.codex/config.toml`, `opencode.json`, `.vscode/mcp.json`, and `.github/mcp.json`, which the Copilot CLI
+  reads because no `.mcp.json` sits beside it.
 - Codex only sees any of its `.codex/` layer once the project is trusted. This spec writes that trust record itself,
   so the assertion measures the configuration rather than the trust prompt.
 - Out of scope, because the container is given no provider credentials and carries neither `uvx` nor `docker`: the
@@ -22,7 +23,7 @@ own home directory so Codex will look at the project at all, and five agent comm
   the container and not of the configuration. A listing that names a server proves the agent read the configuration
   and registered it.
 - Also out of scope: `.vscode/mcp.json` is asserted as a file only. Copilot in VS Code is not installed here, and the
-  Copilot command-line tool reads `.mcp.json` instead, so no listing command can speak for that file.
+  Copilot command-line tool reads `.github/mcp.json` instead, so no listing command can speak for that file.
 
 ---
 
@@ -161,10 +162,10 @@ copilot mcp list > /tmp/copilot-mcp.txt 2>&1
 
 ### Expected
 
-The file Claude Code and the Copilot command-line tool read declares at least one server.
+The import brings no `.mcp.json`, because upstream ships none, so Claude Code takes its servers from plugins and the Copilot CLI reads `.github/mcp.json`.
 
 ```bash
-jq -e '(.mcpServers | length) > 0' /work/project/.mcp.json
+test ! -e /work/project/.mcp.json
 ```
 
 Expect exit 0.
@@ -194,7 +195,7 @@ jq -e '(.servers | length) > 0' /work/project/.vscode/mcp.json
 
 Expect exit 0.
 
-The GitHub Copilot CLI fallback file declares at least one server.
+The file the GitHub Copilot command-line tool reads declares at least one server.
 
 ```bash
 jq -e '(.mcpServers | length) > 0' /work/project/.github/mcp.json
@@ -210,10 +211,10 @@ echo $?
 
 Expect `0`, read straight after run step 1.
 
-Claude Code names every server in `.mcp.json`, the file it reads. A failure prints the ones that were missing.
+Claude Code names the server of the `mcp-context7` plugin the project setup installed.
 
 ```bash
-python3 -c "import json,sys;n=sorted(json.load(open('/repo/.mcp.json'))['mcpServers']);t=open('/tmp/claude-mcp.txt').read();m=[x for x in n if x not in t];print(m);sys.exit(1 if m else 0)"
+grep -F 'plugin:mcp-context7:context7' /tmp/claude-mcp.txt
 ```
 
 Expect exit 0.
@@ -276,10 +277,10 @@ echo $?
 
 Expect `0`, read straight after run step 5.
 
-Copilot names every server, read from the same `.mcp.json` Claude Code uses.
+Copilot names every server of `.github/mcp.json`, the file it reads. A failure prints the ones that were missing.
 
 ```bash
-python3 -c "import json,sys;n=sorted(json.load(open('/repo/.mcp.json'))['mcpServers']);t=open('/tmp/copilot-mcp.txt').read();m=[x for x in n if x not in t];print(m);sys.exit(1 if m else 0)"
+python3 -c "import json,sys;n=sorted(json.load(open('/repo/.github/mcp.json'))['mcpServers']);t=open('/tmp/copilot-mcp.txt').read();m=[x for x in n if x not in t];print(m);sys.exit(1 if m else 0)"
 ```
 
 Expect exit 0.

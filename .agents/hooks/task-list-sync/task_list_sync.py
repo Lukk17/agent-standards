@@ -40,13 +40,20 @@ the block cannot loop. Every format that has a stop event takes the same flat
 --format plain is the runner contract, which this hook never applies to, so it
 returns 0 before reading anything.
 
+A target that is a link, is no regular file, or sits in a folder that resolves
+outside the project is refused rather than written, and the refusal is named in
+one stderr line, which no surface hands to the model at exit 0.
+
 Every failure path allows: a broken hook must never break a session.
 """
 
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -61,6 +68,20 @@ WIDGET_NAME = "tasks.widget.json"
 # Where the user-level install in docs/GLOBAL_SETUP.md keeps the hooks
 # directory, relative to the home directory.
 GLOBAL_INSTALL_DIRECTORY = (".config", "agents")
+
+# The project folders that can hold the hooks directory, in the order the widget
+# prefers them: .agents, the folder every agent shares, then .opencode for a
+# project that keeps every OpenCode file there and has no .agents/hooks.
+PROJECT_INSTALL_DIRECTORIES = (".agents", ".opencode")
+
+READ_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+
+# A write goes through ".<name>.<random>.tmp" beside the file, which the
+# shipped .gitignore lines cover as ".tasks.*.tmp".
+TEMPORARY_PREFIX = "."
+TEMPORARY_SUFFIX = ".tmp"
+
+NEW_FILE_MODE = 0o666
 
 DEFAULT_STATE_DIRECTORY = (".local", "state")
 
@@ -105,6 +126,13 @@ GUARD_TAIL = (
     ". Update each one to done or blocked, or say which of them is still running, "
     "before finishing the turn."
 )
+
+# The one stderr line a refused write prints. Every wiring exits 0 here, and no
+# surface hands the stderr of a hook that exits 0 to the model: the plugin
+# runner reads stderr only on exit 2, the Codex and Copilot wirings send it to
+# the null device, and Claude Code keeps it for its debug log.
+REFUSED_HEAD = "task-list-sync: refused to write "
+REFUSED_TAIL = ", not a regular file in place inside the project"
 
 
 def _stdin_text() -> str:
@@ -152,8 +180,9 @@ def _project_directory() -> Path:
 def _install_kind() -> Tuple[str, Path]:
     """Where this copy is installed: a project, the user-level install, or anywhere else.
 
-    A project keeps the hook at <project>/.agents/hooks/task-list-sync/ and the
-    user-level install at ~/.config/agents/hooks/task-list-sync/. Anywhere
+    A project keeps the hook at <project>/.opencode/hooks/task-list-sync/ or
+    <project>/.agents/hooks/task-list-sync/ and the user-level install at
+    ~/.config/agents/hooks/task-list-sync/. Anywhere
     else, such as a Claude Code plugin cache, is "other", and the copy then
     serves the session's project the way the user-level copy does, so it never
     writes into its own folder.
@@ -170,20 +199,24 @@ def _install_kind() -> Tuple[str, Path]:
     except (OSError, RuntimeError):
         pass
 
-    return ("project", installed) if installed.name == ".agents" else ("other", installed)
+    return ("project", installed) if installed.name in PROJECT_INSTALL_DIRECTORIES else ("other", installed)
 
 
+@lru_cache(maxsize=1)
 def _install_directory() -> Tuple[Path, Path]:
     """The root that holds the list and the directory that holds the widget.
 
     Every wiring moves to the project root before invoking a hook, so the
     session's project is the contract once it holds the hooks directory that
-    proves it is a project root. Home is never a project, even when a linked
+    proves it is a project root, and the widget sits in the project folder
+    holding that directory, the first of PROJECT_INSTALL_DIRECTORIES that has
+    one. Home is never a project, even when a linked
     ~/.agents gives it one. The user-level copy in ~/.config/agents/hooks, and
     a copy installed anywhere else, such as a Claude Code plugin cache, keep a
     non-project session's list and widget together in the start directory, or
     in the state directory when that is home. A project copy falls back to its
-    own project, three folders up, and never to home.
+    own project, three folders up, and never to home. It is placed once per
+    run, so every read and write of one event checks against the same root.
     """
     cwd = _project_directory()
     kind, installed = _install_kind()
@@ -193,8 +226,10 @@ def _install_directory() -> Tuple[Path, Path]:
     except (OSError, RuntimeError):
         home = None
 
-    if cwd != home and (cwd / ".agents" / "hooks").is_dir():
-        return cwd, cwd / ".agents"
+    if cwd != home:
+        for name in PROJECT_INSTALL_DIRECTORIES:
+            if (cwd / name / "hooks").is_dir():
+                return cwd, cwd / name
 
     if kind == "project":
         root, widget_directory = installed.parent, installed
@@ -209,16 +244,93 @@ def _install_directory() -> Tuple[Path, Path]:
     return root, widget_directory
 
 
+def _project_root() -> Path:
+    return _install_directory()[0]
+
+
 def _task_list() -> Path:
     """The list's path at the project root."""
-    return _install_directory()[0] / TASK_LIST_NAME
+    return _project_root() / TASK_LIST_NAME
+
+
+def _is_safe_target(path: Path, root: Path) -> bool:
+    """True when path is absent or a regular file, and its folder resolves to where it sits under the resolved root.
+
+    os.lstat never follows a link, so a link is refused here on its own,
+    including on Windows, where os.O_NOFOLLOW does not exist.
+    """
+    try:
+        if path.parent.resolve() != root.resolve() / path.parent.relative_to(root):
+            return False
+
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+    return stat.S_ISREG(mode)
 
 
 def _read_lines(path: Path) -> List[str]:
-    if not path.is_file():
+    if not _is_safe_target(path, _project_root()):
         return []
 
-    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+    try:
+        descriptor = os.open(path, READ_FLAGS)
+    except FileNotFoundError:
+        return []
+
+    with os.fdopen(descriptor, "rb") as handle:
+        return handle.read().decode("utf-8", errors="replace").splitlines()
+
+
+def _current_umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+
+    return current
+
+
+def _target_mode(path: Path) -> int:
+    """The mode path keeps, or the one a plain write would give a new file."""
+    try:
+        return stat.S_IMODE(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        return NEW_FILE_MODE & ~_current_umask()
+
+
+def _report_refused(path: Path) -> None:
+    """Name a refused target in one stderr line, never failing the run over it."""
+    shown = "".join(character if character.isprintable() else "?" for character in str(path))
+
+    try:
+        sys.stderr.buffer.write((REFUSED_HEAD + shown + REFUSED_TAIL + "\n").encode("utf-8", errors="replace"))
+        sys.stderr.buffer.flush()
+    except (OSError, ValueError, AttributeError):
+        return
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Replace path through a temporary file in its folder, so a link put there meanwhile is replaced, not followed."""
+    if not _is_safe_target(path, _project_root()):
+        _report_refused(path)
+        return
+
+    mode = _target_mode(path)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=TEMPORARY_PREFIX + path.name + ".", suffix=TEMPORARY_SUFFIX, dir=path.parent
+    )
+
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _parse(line: str) -> Optional[Tuple[str, str, str]]:
@@ -268,10 +380,7 @@ def _sync_widget(lines: List[str]) -> None:
         items.append({"id": task_id, "status": status, "subject": subject})
 
     try:
-        _widget_path().write_text(
-            json.dumps({"total": total, "done": done, "items": items}, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _write_text(_widget_path(), json.dumps({"total": total, "done": done, "items": items}, indent=2) + "\n")
     except Exception:
         return
 
@@ -308,7 +417,7 @@ def _record(event: str, payload: Dict[str, Any]) -> int:
     else:
         lines.append(_entry(status, task_id, subject))
 
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_text(path, "\n".join(lines) + "\n")
     _sync_widget(lines)
 
     return 0
@@ -341,7 +450,7 @@ def _record_updated(payload: Dict[str, Any]) -> int:
     else:
         lines.append(_entry(status, task_id, subject))
 
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_text(path, "\n".join(lines) + "\n")
     _sync_widget(lines)
 
     return 0
@@ -368,7 +477,7 @@ def _inject(event: str, fmt: str) -> int:
     """Put the stored list back into context, or stay silent when it is empty."""
     lines = _read_lines(_task_list())
     _sync_widget(lines)
-    body = "\n".join(line for line in lines if line.strip())
+    body = "\n".join(line for line in lines if _parse(line) is not None)
 
     if not body:
         return 0
@@ -472,7 +581,7 @@ def _sync_from_tool_todos(todos: Any) -> int:
             lines[at] = line
 
     try:
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _write_text(path, "\n".join(lines) + "\n")
     except Exception:
         return 0
 

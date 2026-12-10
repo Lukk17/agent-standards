@@ -29,9 +29,11 @@ readonly CLAUDE_MARKET_REPOSITORY="marketplace.git"
 readonly CLAUDE_MARKET_URL="http://127.0.0.1:${CLAUDE_MARKET_PORT}/${CLAUDE_MARKET_REPOSITORY}"
 readonly CLAUDE_MARKET_BRANCHES=(master main)
 readonly CLAUDE_PLUGIN_TIMEOUT="${SANDBOX_CLI_TIMEOUT:-300}"
-# The bundles docs/AGENT_TOOLING.md step 1 installs, with all in place of
-# core and one domain so the suite covers every domain, and every hook.
-readonly CLAUDE_PROJECT_PLUGINS=(all hooks-all)
+# The plugins docs/AGENT_TOOLING.md step 1 installs, with all in place of
+# core and one domain so the suite covers every domain, every hook, and the
+# context7 server, which Claude Code takes from its plugin and never from a
+# .mcp.json.
+readonly CLAUDE_PROJECT_PLUGINS=(all hooks-all mcp-context7)
 # The bundles the Claude Code section of docs/GLOBAL_SETUP.md installs for
 # every project of one user: core, one domain, and every hook. None carries an
 # MCP server.
@@ -120,6 +122,29 @@ claude_plugins_install() {
 
   for plugin in "${CLAUDE_PROJECT_PLUGINS[@]}"; do
     claude_plugin "$project" install "${plugin}@${market}" --scope project || return 1
+  done
+}
+
+# Installs every plugin a project's own .claude/settings.json switches on, at
+# project scope, as a contributor does once in a clone of this repository. The
+# settings name the marketplace on GitHub, which the sandbox does not reach and
+# which serves the pushed copy rather than the branch under test, so the entry
+# is pointed at the served marketplace first. The plugin list is read before
+# any command runs, because each command rewrites the settings file.
+claude_plugins_install_enabled() {
+  local project="$1" settings="${1}/.claude/settings.json" market="" plugin=""
+  local plugins=()
+
+  market="$(jq -r '.extraKnownMarketplaces | keys[0]' "$settings")" || return 1
+  mapfile -t plugins < <(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$settings")
+  [[ "${#plugins[@]}" -gt 0 ]] || return 1
+  jq --arg market "$market" --arg url "$CLAUDE_MARKET_URL" \
+    '.extraKnownMarketplaces[$market].source = {source: "git", url: $url}' "$settings" >"${settings}.served" || return 1
+  mv "${settings}.served" "$settings" || return 1
+  claude_plugin "$project" marketplace add "$CLAUDE_MARKET_URL" --scope project || return 1
+
+  for plugin in "${plugins[@]}"; do
+    claude_plugin "$project" install "$plugin" --scope project || return 1
   done
 }
 

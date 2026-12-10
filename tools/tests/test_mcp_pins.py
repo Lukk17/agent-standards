@@ -1,11 +1,13 @@
 """Tests for tools/mcp_pins.py and for the pin of every MCP server command this repository ships.
 
 The first group feeds the helper one command at a time, so each floating form
-is seen to fail and each exact form to pass. The second group reads the five
+is seen to fail and each exact form to pass. The second group reads the four
 MCP files and the plugin map and holds every local server in them to an exact
 version, the same one in every file. The third does the same for every
-command a document shows that adds a server: a `claude mcp add` line, and a
-`python -c` line that ends with the server name and its start command.
+command a document shows that adds a server: a `claude mcp add` line at project
+or local scope, and a `python -c` line that ends with the server name and its
+start command. Claude Code takes every shipped server from its plugin, so a
+`claude mcp add` line remains only for a server the marketplace does not carry.
 """
 
 import json
@@ -100,7 +102,6 @@ def shipped_commands() -> dict[str, dict[str, list[str]]]:
     """Every local server command this repository ships, by file, then by server."""
     return {
         str(MAP_FILE): _map_commands(),
-        ".mcp.json": _json_commands(".mcp.json", "mcpServers"),
         ".github/mcp.json": _json_commands(".github/mcp.json", "mcpServers"),
         ".vscode/mcp.json": _json_commands(".vscode/mcp.json", "servers"),
         "opencode.json": _opencode_commands(),
@@ -130,17 +131,16 @@ def test_every_file_names_the_package_the_plugin_map_names():
                 assert mcp_pins.package(command) == mapped[server], f"{file}: {server}"
 
 
-def test_every_file_but_the_root_one_declares_local_servers():
+def test_every_file_declares_local_servers():
     commands = shipped_commands()
 
-    assert commands[".mcp.json"] == {}
-    assert all(len(servers) >= 7 for file, servers in commands.items() if file != ".mcp.json"), {f: len(s) for f, s in commands.items()}
+    assert all(len(servers) >= 7 for servers in commands.values()), {f: len(s) for f, s in commands.items()}
 
 
 # The commands the documents show
 
 
-MCP_ADD = re.compile(r"^claude mcp add --scope project (?P<name>[a-z0-9-]+) (?:.*? )?-- (?P<command>.+)$")
+MCP_ADD = re.compile(r"^claude mcp add --scope (?:project|local) (?P<name>[a-z0-9-]+) (?:.*? )?-- (?P<command>.+)$")
 SCRIPTED_ADD = re.compile(r"^python3? -c '.+' (?P<name>[a-z0-9-]+) (?P<command>(?:docker|npx|uvx) .+)$")
 
 
@@ -169,6 +169,11 @@ def documented_commands() -> list[tuple[str, str, list[str]]]:
             "claude mcp add --scope project docs -e 'TOKEN=${TOKEN:-}' -- uvx docs-mcp==1.2.3",
             ("docs", ["uvx", "docs-mcp==1.2.3"]),
             id="claude-mcp-add",
+        ),
+        pytest.param(
+            "claude mcp add --scope local docs -- uvx --from docs-mcp==1.2.3 docs-mcp",
+            ("docs", ["uvx", "--from", "docs-mcp==1.2.3", "docs-mcp"]),
+            id="claude-mcp-add-at-local-scope",
         ),
         pytest.param(
             "python3 -c 'import sys;print(sys.argv)' docs uvx --env-file \"<env file>\" docs-mcp==1.2.3",
@@ -208,7 +213,7 @@ def test_the_documents_show_scripted_add_commands_for_a_shipped_server():
 def test_every_documented_add_command_names_an_exact_version():
     documented = documented_commands()
 
-    assert {server for _document, server, _command in documented} >= set(_map_commands())
+    assert {server for _document, server, _command in documented} & set(_map_commands())
     for document, server, command in documented:
         assert mcp_pins.floating(command) is None, f"{document}: {server}"
 
@@ -219,3 +224,4 @@ def test_every_documented_add_command_names_the_package_the_plugin_map_names():
     for document, server, command in documented_commands():
         if server in mapped:
             assert mcp_pins.package(command) == mapped[server], f"{document}: {server}"
+

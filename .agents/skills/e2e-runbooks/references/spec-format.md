@@ -39,7 +39,7 @@ e2e/testing/runs/*.md
 
 The four README files carry the conventions: what the suite covers, the canary content per fixture, the spec and
 template format, and the runner contract. The OpenSpec schema ships canonical text for each, and the [scaffold templates
-in the schema repo](https://github.com/Lukk17/openspec-schemas/tree/master/e2e-runbooks/templates/scaffold) are the
+in the schema repo](https://github.com/Lukk17/openspec-schemas/tree/master/openspec/schemas/e2e-runbooks/templates/scaffold) are the
 source to copy from when scaffolding by hand.
 
 ---

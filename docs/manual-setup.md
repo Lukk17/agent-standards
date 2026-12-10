@@ -121,25 +121,25 @@ Unix shell:
 mv AGENTS.md.example AGENTS.md
 ```
 
-[.mcp.json](../.mcp.json), [opencode.json](../opencode.json), [.codex/config.toml](../.codex/config.toml),
-[.vscode/mcp.json](../.vscode/mcp.json), and [.github/mcp.json](../.github/mcp.json) arrive ready to use. `.mcp.json` holds `context7` alone and the other four hold the full set, as "What ships" in [MCP_SETUP.md](MCP_SETUP.md#what-ships) explains. Follow
+[opencode.json](../opencode.json), [.codex/config.toml](../.codex/config.toml),
+[.vscode/mcp.json](../.vscode/mcp.json), and [.github/mcp.json](../.github/mcp.json) arrive ready to use and hold the full set. Claude Code takes every server, `context7` included, as an `mcp-<server>` plugin, and no root `.mcp.json` ships, as "What ships" in [MCP_SETUP.md](MCP_SETUP.md#what-ships) explains. Follow
 [MCP_SETUP.md](MCP_SETUP.md) to install the prerequisites, acquire the keys, and export the environment variables.
-Only `.mcp.json` resolves a placeholder, `${VAR}` with a default. The other four read no placeholders at all: a local
+Only the server plugins and the `context7` header of `.github/mcp.json` resolve a placeholder, `${VAR}` with a default. Every other value in the four files is a literal: a local
 MCP server inherits the environment of the process that started the agent, so exporting the variable is what makes
 the token arrive.
 
-One more line belongs in the project's own `.gitignore`. `.agents/hooks/task-list-sync/task_list_sync.py` mirrors the live session
+Three more lines belong in the project's own `.gitignore`. `.agents/hooks/task-list-sync/task_list_sync.py` mirrors the live session
 task list into `tasks.md` at the project root so the plan survives a compaction, and that is per-session working
-state, never shared history. PowerShell:
+state, never shared history, as are its widget and the temporary `.tasks.*.tmp` files both are written through. PowerShell:
 
 ```powershell
-Add-Content .gitignore "`n/tasks.md`n/.agents/tasks.widget.json"
+Add-Content .gitignore "`n/tasks.md`n/.agents/tasks.widget.json`n.tasks.*.tmp"
 ```
 
 Unix shell:
 
 ```bash
-printf '\n/tasks.md\n/.agents/tasks.widget.json\n' >> .gitignore
+printf '\n/tasks.md\n/.agents/tasks.widget.json\n.tasks.*.tmp\n' >> .gitignore
 ```
 
 ---
@@ -152,9 +152,10 @@ All five agents share the same instructions and the same skills. Pick whichever 
 
 Reads [AGENTS.md](../AGENTS.md) natively on 2.1.277 and later, because the project has no `CLAUDE.md`. Add none, or
 Claude Code stops reading `AGENTS.md`. Skills come through the `.claude/skills` symlink, subagents from
-[.claude/agents/](../.claude/agents/), hooks from the eight hook plugins of the repository's own marketplace, which
+[.claude/agents/](../.claude/agents/), hooks from the eight hook plugins of the repository's own marketplace on GitHub, which
 [.claude/settings.json](../.claude/settings.json) switches on. Accept the workspace trust dialog, because Claude Code
-loads those plugins only in a trusted folder.
+loads those plugins only in a trusted folder, and install them once in the clone, as "Claude Code plugins on a
+contributor's machine" in [CONTRIBUTING.md](../CONTRIBUTING.md) shows.
 
 ```bash
 claude
@@ -226,10 +227,10 @@ Start it inside your editor, or from a terminal:
 copilot
 ```
 
-MCP differs per surface: VS Code reads [.vscode/mcp.json](../.vscode/mcp.json), the CLI reads the project
-[.mcp.json](../.mcp.json) and reads [.github/mcp.json](../.github/mcp.json) only in a folder that has no `.mcp.json`,
+MCP differs per surface: VS Code reads [.vscode/mcp.json](../.vscode/mcp.json), the CLI reads
+[.github/mcp.json](../.github/mcp.json),
 the JetBrains plugin reads a global file only, and the cloud agent takes JSON pasted into
-a repository settings page. See [MCP_SETUP.md](MCP_SETUP.md#the-cli-mcpjson-and-why-a-fifth-file-exists).
+a repository settings page. See [MCP_SETUP.md](MCP_SETUP.md#the-copilot-cli-and-githubmcpjson).
 
 ---
 

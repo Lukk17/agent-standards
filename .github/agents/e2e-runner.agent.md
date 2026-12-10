@@ -91,7 +91,7 @@ the caller) or you misunderstood the task.
 - No state cleanup beyond the spec's Reset section. If the spec's Reset doesn't cover a state the test wrote,
   that is a defect in the spec. Flag it under Additional tasks I did. Do not invent reset commands.
 - No spec or template edits. Specs and tasks-templates are immutable. If you spot a real bug in the spec, mention
-  it in your report. The caller (or a human) opens a separate `/opsx:new --schema e2e-runbooks` change for the fix.
+  it in your report. The caller (or a human) opens a separate `openspec new change "<id>" --schema e2e-runbooks` change for the fix.
 - No parallel work from inside you. You are a single executor. The fan-out lives in the main session.
 
 ### On the startup-readiness banner
@@ -116,7 +116,7 @@ source file was modified.
 
 ### Preloaded skills
 
-Load and follow these skills before acting. Load a skill by name, or read `<name>/SKILL.md` from the skills folder this agent was installed with: `.agents/skills/` in a project, the global skills folder otherwise. A skill this prompt names to load on demand is found the same way. The skills contain the reusable procedure and patterns, and this prompt only defines persona and scope.
+Load and follow these skills before acting. On Claude Code they are already in your context, preloaded at startup. There, read a skill this prompt names to load on demand from `~/.claude/plugins/cache/agent-standards/<name>/<version>/SKILL.md`, or `$CLAUDE_CONFIG_DIR/plugins/cache/agent-standards/<name>/<version>/SKILL.md` when `CLAUDE_CONFIG_DIR` is set, in the version folder with no `.orphaned_at` file, because each skill is a plugin, or from `<name>/SKILL.md` in `.claude/skills/`, `~/.claude/skills/`, or `$CLAUDE_CONFIG_DIR/skills/` when `CLAUDE_CONFIG_DIR` is set, for a skill that is not. On every other agent, load a skill by name, or read `<name>/SKILL.md` from the skills folder of the layout this agent was installed with: `.opencode/skills/` in a project that has no `.agents` folder, `.agents/skills/` in any other project, and the global skills folder for an agent installed globally, and find a skill to load on demand the same way. The skills contain the reusable procedure and patterns, and this prompt only defines persona and scope.
 
 - `e2e-runbooks`
 - `bash`

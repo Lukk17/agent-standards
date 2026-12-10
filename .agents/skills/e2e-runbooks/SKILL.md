@@ -2,7 +2,7 @@
 name: e2e-runbooks
 description: 'API-client capability checks of a deployed stack, one immutable spec each. Use when the user says "run the e2e sweep" or "smoke test the staging stack". Not for browser tests, use `e2e-testing`.'
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # E2E Runbooks

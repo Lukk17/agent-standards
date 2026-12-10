@@ -1684,6 +1684,28 @@ def test_a_project_install_still_denies_a_write_inside_its_own_project(project_i
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def test_a_gate_kept_in_the_opencode_folder_still_denies_a_write_inside_its_own_project(tmp_path):
+    # Given the gate in <project>/.opencode/hooks/preflight-gate, where a project that runs only
+    # OpenCode 2.x keeps it, and a session whose working directory is somewhere else entirely
+    project = tmp_path / "work" / "project"
+    hooks = project / ".opencode" / "hooks" / PREFLIGHT_GATE.parent.name
+    hooks.mkdir(parents=True)
+    gate = copy_gate(hooks)
+    home = tmp_path / "home"
+    home.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    payload = edit(str(project / "src" / "app.py"))
+
+    # When
+    code, out, err = run_process(payload, "claude", cwd=elsewhere, env=fake_home(home), script=gate)
+
+    # Then the gate's own location places the target in its project
+    assert code == 0
+    assert err == ""
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 def test_a_project_install_still_allows_a_write_outside_its_own_project(project_install):
     # Given the same install, and a target under the home directory
     payload = edit(str(project_install.home / "notes.md"))

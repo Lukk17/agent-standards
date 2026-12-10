@@ -5,7 +5,7 @@
 OpenSpec assumes every artifact lives under `openspec/changes/<change-id>/` during the proposal cycle and that
 `archive` promotes finished content to `openspec/specs/`. This schema's artifacts have a different final home
 (specs under `e2e/testing/`, their run-record templates under `e2e/testing/templates/`, and execution records under
-`e2e/testing/runs/`), so the schema instructs a **dual write** rather than relying on archive.
+`e2e/testing/runs/`), so the schema instructs a dual write rather than relying on archive.
 
 ```text
 change-dir artifact                         copy kind          working-tree destination
@@ -31,13 +31,13 @@ e2e/
 
 Why two copies:
 
-- The **change-dir copy** is the proposal's audit trail. It pins the artifact to the change that introduced (or
+- The change-dir copy is the proposal's audit trail. It pins the artifact to the change that introduced (or
   modified) it, and travels with the change through review and archive.
-- The **`e2e/testing/` copy** is the working asset that runs consume. It is what `e2e/testing/runs/` records point
+- The `e2e/testing/` copy is the working asset that runs consume. It is what `e2e/testing/runs/` records point
   back to. Sweeps walk `e2e/testing/*-test.md`, not the change directories.
 
 Drift between the two copies is the most likely defect class. When you modify a spec, do the same edit in the
-change-dir copy in the same commit. Never let them diverge silently.
+change-dir copy in the same commit, and never let them diverge silently.
 
 Proposal stays in the change directory only. There is no `e2e/proposals/` mirror.
 
@@ -46,10 +46,12 @@ Proposal stays in the change directory only. There is no `e2e/proposals/` mirror
 The methodology lives in three places that ship together via
 [Lukk17/agent-standards](https://github.com/Lukk17/agent-standards):
 
-- `.agents/skills/e2e-runbooks/SKILL.md` is the methodology source of truth.
-- `.claude/agents/e2e-runner/e2e-runner.md` and `.opencode/agents/e2e-runner.md` are the runner subagent, the recommended
-  delegate when driving a sweep. It enforces the runner contract (Start/End UTC, Duration, tokens, Verdict) and the
-  dual-write into `e2e/testing/runs/`.
+- The `e2e-runbooks` skill is the methodology source of truth. Claude Code gets it as the `e2e-runbooks` plugin, and
+  every other agent as `e2e-runbooks/SKILL.md` in the skills folder the agent-standards import writes.
+- The `e2e-runner` subagent is the recommended delegate when driving a sweep. Claude Code gets it as the
+  `agent-e2e-runner` plugin, and every other agent as an `e2e-runner` file in the agents folder the import writes.
+  It enforces the runner contract (Start/End UTC, Duration, tokens, Verdict) and the dual-write into
+  `e2e/testing/runs/`.
 - This schema is the operational shape for OpenSpec users.
 
 When you edit one, audit the others in the same change. Drift between methodology, subagent behaviour, and schema
@@ -62,7 +64,7 @@ agent-standards. Together they reinforce each other.
 
 The main agent owns the sweep, not a runner. It reads `e2e/testing/*-test.md` in numeric order, picks one UTC
 timestamp that all runners share, and spawns one `e2e-runner` subagent per test. Before spawning, the main agent asks
-the user how many runners to spawn in parallel. There is no preset ceiling. The right number depends on the test
+the user how many runners to spawn in parallel, and there is no preset ceiling. The right number depends on the test
 environment (a dedicated stack tolerates more parallelism than a shared dev stack, and external dependencies like
 license servers or paid APIs may dictate a low number).
 
@@ -138,7 +140,7 @@ jobs:
             N="${spec##*/}"
             # Open the matching run record from the template, drive through the
             # API client, tick the boxes from CI output, commit the record
-            # under runs/.
+            # under e2e/testing/runs/.
           done
 ```
 
@@ -146,5 +148,6 @@ The runner contract is the same whether human or AI is executing. CI just automa
 
 ## Recording runs in git
 
-Defaults assume `e2e/testing/runs/` is gitignored. Runs are ephemeral, useful as audit when reviewed, noise when
-committed. For an audit trail, commit under `runs/<YYYY-MM>/` subfolders so a sweep's records cluster together.
+Defaults assume `e2e/testing/runs/` is gitignored: runs are ephemeral, useful as audit when reviewed, noise when
+committed. For an audit trail, commit under `e2e/testing/runs/<YYYY-MM>/` subfolders so a sweep's records cluster
+together.

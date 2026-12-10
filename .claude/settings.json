@@ -7,13 +7,14 @@
     "hook-standards-advisory-check@agent-standards": true,
     "hook-preflight-reminder@agent-standards": true,
     "hook-background-subagent-reminder@agent-standards": true,
-    "hook-subagent-reminder@agent-standards": true
+    "hook-subagent-reminder@agent-standards": true,
+    "mcp-context7@agent-standards": true
   },
   "extraKnownMarketplaces": {
     "agent-standards": {
       "source": {
-        "source": "directory",
-        "path": "."
+        "source": "github",
+        "repo": "Lukk17/agent-standards"
       }
     }
   }

@@ -2,7 +2,8 @@
 
 The sandbox gives Claude Code the plugin route docs/AGENT_TOOLING.md step 1
 tells a consumer to take: no .claude tree by checkout but the workflows, the
-marketplace added and the bundles installed at project scope, with `all` in
+marketplace added and the bundles and the context7 server plugin installed at
+project scope, with `all` in
 place of `core` and the domains so the suite covers every domain. For the whole
 machine it takes the route docs/GLOBAL_SETUP.md gives: the same marketplace and
 a few bundles with the user scope, and never a server. The library is
@@ -151,7 +152,7 @@ def test_the_library_serves_the_import_branch_and_installs_every_bundle_at_proje
              "HOME": str(tmp_path), "SANDBOX_CLAUDE_MARKET_PORT": str(port), "CLAUDE_RECORD": str(record), "TMPDIR": str(tmp_path)},
     )
 
-    # Then the branch was readable over HTTP, the three commands ran in order at project scope, and the port is closed again
+    # Then the branch was readable over HTTP, the four commands ran in order at project scope, and the port is closed again
     assert result.returncode == 0, result.stderr
     url = f"http://127.0.0.1:{port}/marketplace.git"
     assert "refs/heads/master" in result.stdout and result.stdout.splitlines()[-1] == "stopped"
@@ -159,8 +160,47 @@ def test_the_library_serves_the_import_branch_and_installs_every_bundle_at_proje
         f"plugin marketplace add {url} --scope project",
         "plugin install all@lab --scope project",
         "plugin install hooks-all@lab --scope project",
+        "plugin install mcp-context7@lab --scope project",
     ]
     assert json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lab"]["source"]["url"] == url
+
+
+FAKE_CLAUDE_READING_SETTINGS = """#!/usr/bin/env bash
+printf '%s | %s\\n' "$*" "$(jq -c '.extraKnownMarketplaces' .claude/settings.json)" >> "$CLAUDE_RECORD"
+"""
+
+
+@pytest.mark.skipif(BASH is None or JQ is None, reason="bash and jq are not installed")
+def test_the_library_installs_each_plugin_a_clone_s_own_settings_switch_on_from_the_served_marketplace(tmp_path):
+    # Given a clone whose settings name the marketplace on GitHub and switch two plugins on and one off
+    project, tools, record = tmp_path / "project", tmp_path / "bin", tmp_path / "record"
+    (project / ".claude").mkdir(parents=True)
+    (project / ".claude" / "settings.json").write_text(json.dumps({
+        "enabledPlugins": {"hook-gate@lab": True, "hook-off@lab": False, "mcp-docs@lab": True},
+        "extraKnownMarketplaces": {"lab": {"source": {"source": "github", "repo": "owner/lab"}}},
+    }), encoding="utf-8")
+    tools.mkdir()
+    (tools / "claude").write_text(FAKE_CLAUDE_READING_SETTINGS, encoding="utf-8")
+    (tools / "claude").chmod(0o755)
+    port = free_port()
+
+    # When the library installs what the settings switch on
+    result = subprocess.run(
+        [BASH, "-c", f"source '{LIBRARY.as_posix()}'; claude_plugins_install_enabled '{project.as_posix()}'"],
+        capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS,
+        env={"PATH": f"{tools}:{Path(BASH).parent}:{Path(JQ).parent}:/usr/bin:/bin", "HOME": str(tmp_path),
+             "SANDBOX_CLAUDE_MARKET_PORT": str(port), "CLAUDE_RECORD": str(record)},
+    )
+
+    # Then the entry points at the served marketplace before the first command, and each switched-on plugin is installed at project scope
+    assert result.returncode == 0, result.stderr
+    url = f"http://127.0.0.1:{port}/marketplace.git"
+    served = json.dumps({"lab": {"source": {"source": "git", "url": url}}}, separators=(",", ":"))
+    assert record.read_text(encoding="utf-8").splitlines() == [
+        f"plugin marketplace add {url} --scope project | {served}",
+        f"plugin install hook-gate@lab --scope project | {served}",
+        f"plugin install mcp-docs@lab --scope project | {served}",
+    ]
 
 
 @needs_bash

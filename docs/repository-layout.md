@@ -14,7 +14,7 @@ Three categories, and mixing them up is the one mistake that breaks a rebuild.
 | Category | Paths | How to change it |
 | --- | --- | --- |
 | Canonical | `subagents/*.md`, `.agents/skills/*/SKILL.md` and their `references/*.md`, `.agents/hooks/<hook>/*.py`, one folder per hook, `.agents/hooks/claude/<hook>/*.py`, `.agents/hooks/copilot/<hook>/*.py`, `.agents/plugin/hooks.js`, `.agents/plugin/index.js`, `docs/*.md` | edit directly |
-| Canonical config | `.mcp.json`, `opencode.json`, `.opencode/opencode.json`, `.opencode/opencode.json.v1`, `.codex/config.toml`, `.vscode/mcp.json`, `.github/mcp.json`, `.claude/settings.json`, `.github/hooks/preflight.json` | edit directly, keep the server set of the four full files, the pinned versions and the gate wording in sync, and `.mcp.json` on `context7` alone |
+| Canonical config | `opencode.json`, `.opencode/opencode.json`, `.opencode/opencode.json.v1`, `.codex/config.toml`, `.vscode/mcp.json`, `.github/mcp.json`, `.claude/settings.json`, `.github/hooks/preflight.json` | edit directly, keep the server set of the four files, the pinned versions and the gate wording in sync, never add a root `.mcp.json`, and keep `.claude/settings.json` on the GitHub marketplace with the hook plugins and `mcp-context7` switched on |
 | Generated | `.claude/agents/<name>/<name>.md`, `.agents/agents/*.md`, `.codex/agents/*.toml`, `.github/agents/*.agent.md` | never hand-edit, run `python tools/gen_subagents.py` |
 | Canonical, this repo only | `tools/plugins.yaml`, the plugin map: the hook, server and bundle versions, the Claude Code wiring of every hook, every server block on its pinned version, and the one bundle each skill and subagent sits in | edit directly, then run `python tools/gen_plugins.py`, never shipped |
 | Generated, this repo only | `.claude-plugin/marketplace.json`, one plugin per skill, subagent, Claude Code hook and MCP server, plus the bundles, each pointing at files already in the repository | never hand-edit, run `python tools/gen_plugins.py`. CI fails a stale copy, and the `Plugins` workflow validates it, test-installs from it and tags each new plugin version on `master`. Never shipped by an import, users add it as a marketplace |
@@ -94,7 +94,7 @@ agent-standards/
   sandbox-agent/                 # Containerised sandbox that runs those specs, this repo only
   openspec/schemas/e2e-runbooks/ # Vendored companion schema, reference copy, this repo runs no OpenSpec workflow
   .claude/
-    settings.json                # names the repository's own marketplace and switches on its eight hook plugins, wires no hook itself
+    settings.json                # names the repository's own marketplace on GitHub, switches on its eight hook plugins and mcp-context7, wires no hook itself
     skills -> ../.agents/skills  # SYMLINK, the only way Claude Code sees the canonical skills
     agents/                      # GENERATED, Claude-format subagents, <name>/<name>.md, one folder each
     workflows/skill-audit.js     # CANONICAL, read-only skill audit, a saved Claude Code workflow
@@ -112,14 +112,13 @@ agent-standards/
   .github/
     agents/                      # GENERATED, GitHub Copilot subagents (*.agent.md)
     hooks/preflight.json         # Copilot hook config, camelCase events
-    mcp.json                     # the GitHub Copilot CLI fallback, key "mcpServers", read only where no .mcp.json exists
+    mcp.json                     # the GitHub Copilot CLI, key "mcpServers", context7 sends CONTEXT7_API_KEY
     workflows/                   # CI, release, live agent tests, plugins.yml, which validates, test-installs and tags the marketplace, and plugin-tags.yml, which checks the tags
   .vscode/
     mcp.json                     # GitHub Copilot in VS Code, key "servers"
   AGENTS.md                      # This repo's own instructions, never shipped downstream
   AGENTS.md.example              # The template consumers rename to AGENTS.md
   opencode.json                  # OpenCode and Kilo Code, MCP plus the plugin declaration, no substitution tokens
-  .mcp.json                      # Claude Code and the GitHub Copilot CLI, key "mcpServers", context7 alone
   README.md                      # Project front door, this repo only
   CONTRIBUTING.md                # Contribution rules and local checks, this repo only
   CHANGELOG.md                   # Release history, this repo only
@@ -155,7 +154,7 @@ your-project/
   .agents/hooks/                 # the shared hook scripts and the markdown rules the lint hook runs
   .agents/plugin/hooks.js        # the OpenCode and Kilo Code hook runner
   .agents/plugin/index.js        # the directory entry every loader resolves, re-exports hooks.js
-  .claude/settings.json          # written by the project-scope plugin install: the marketplace and the enabled plugins
+  .claude/settings.json          # written by the project-scope plugin install: the marketplace and the enabled plugins, MCP servers included
   .claude/workflows/skill-audit.js # read-only skill audit, a saved Claude Code workflow
   .opencode/agents               # symlink to ../.agents/agents
   .opencode/opencode.json        # native edit backstop for OpenCode 2.x
@@ -165,9 +164,8 @@ your-project/
   .codex/config.toml             # Codex MCP servers plus the inline gate hooks
   .github/agents/                # generated Copilot subagents (*.agent.md)
   .github/hooks/preflight.json   # Copilot hook config
-  .github/mcp.json               # Copilot CLI fallback MCP servers, read only where no .mcp.json exists
+  .github/mcp.json               # Copilot CLI MCP servers
   .vscode/mcp.json               # Copilot in VS Code MCP servers
-  .mcp.json                      # Claude Code and Copilot CLI MCP servers, context7 alone until the project adds more
   opencode.json                  # OpenCode and Kilo Code MCP servers plus the plugin declaration
   AGENTS.md                      # renamed from AGENTS.md.example, then filled in
   tasks.md                       # written by the task-list hook, add /tasks.md to your own .gitignore
@@ -184,7 +182,7 @@ The short version. The full per-surface matrix, including hook enforcement and t
 
 | Agent | Instructions | Skills | Subagents | MCP |
 | --- | --- | --- | --- | --- |
-| Claude Code | `AGENTS.md` natively, while no `CLAUDE.md` exists | the skill plugins of the marketplace, and the `.claude/skills` symlink in this repository | the `agent-<name>` plugins, and `.claude/agents/` in this repository | `.mcp.json` with `context7`, each other server as an `mcp-<server>` plugin |
+| Claude Code | `AGENTS.md` natively, while no `CLAUDE.md` exists | the skill plugins of the marketplace, and the `.claude/skills` symlink in this repository | the `agent-<name>` plugins, and `.claude/agents/` in this repository | every server, `context7` included, as an `mcp-<server>` plugin |
 | OpenCode | `AGENTS.md` natively | `.agents/skills/` natively | `.opencode/agents` symlink | `opencode.json` |
 | Kilo Code | `AGENTS.md` natively | `.agents/skills/` natively | `.kilo/agents` symlink | `opencode.json` |
 | Codex | `AGENTS.md` natively | `.agents/skills/` natively | `.codex/agents/` | `.codex/config.toml` |

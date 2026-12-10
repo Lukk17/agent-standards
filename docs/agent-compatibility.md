@@ -159,6 +159,7 @@ Reading the tables row by row:
   `additionalContext` out of a pre-compact event today.
 - Codex carries its hooks inline in `.codex/config.toml`, the same file that holds its MCP servers. There is no
   separate `.codex/hooks.json` any more. Codex also loads that whole layer only after the project is trusted.
+- OpenCode and Kilo Code ask for no such trust. Measured on 2026-12-10 on OpenCode 1.18.25, OpenCode 2.0.28 and Kilo Code 7.5.5 in the sandbox: none of the three asks the user to trust a folder before it loads that folder's project plugins. The vendors write the same. OpenCode 2.x says "Plugins under `.opencode/plugins/` load automatically" (`https://opencode.ai/docs/build/plugins.md`, "Load", read 2026-12-10), OpenCode 1.x says "Files in these directories are automatically loaded at startup." (`https://opencode.ai/v1/docs/plugins.md`, "From local files", read 2026-12-10), and Kilo Code says "Plugins from all sources run on every session." (`https://kilo.ai/docs/automate/extending/plugins`, "Load order", read 2026-12-10). On OpenCode 2.x a project's own configuration can also switch the plugin off: "Plugin entries are processed in order. Prefix an ID or wildcard with `-` to disable it" (`https://opencode.ai/docs/plugins.md`, "Control", read 2026-12-10), and the same section protects only two built-in plugins, `opencode.config.policy` and `opencode.provider.opencode`, "so that a repository cannot switch off policy enforcement". So the gate guards against an agent's mistakes, not against a hostile repository.
 - OpenCode and Kilo Code run one plugin file between them. Neither has an event that can block a reply, so on those two
   the enforcement is the pre-tool block plus per-agent tool permissions, and the only thing after the fact is the
   stored fix of a finished text part. OpenCode 2.x has not even that: no hook runs after a finished reply, so the
@@ -175,11 +176,12 @@ Reading the tables row by row:
   ([CHANGELOG.md](https://github.com/anomalyco/opencode/blob/v2.4.2/CHANGELOG.md), fetched 2026-11-26). So the same
   hook takes the rules out of a subagent's request, from the part's text and from its per-source copy in
   `metadata.experimental.instructions`. In a main-thread request it takes out every copy that is not the file the
-  plugin picks, the project's own copy when it ships one and else the global install's, and then adds the picked copy
+  plugin picks, the project's own copy when it ships one, `.opencode/instructions/reply-rules.md` before
+  `.agents/instructions/reply-rules.md`, and else the global install's, and then adds the picked copy
   only when no system part carries it yet, so the request ends with exactly one copy, the right one.
   A copy of the rules is a line `Instructions from: <path>` whose path ends in a file named `reply-rules.md`, read
   with backslashes as forward slashes and compared without case on Windows only, followed at once by the whole content
-  of the project's copy or of the global install's copy, which ends at the end of the text or right before a blank
+  of a project copy or of the global install's copy, which ends at the end of the text or right before a blank
   line, the `"\n\n"` that `packages/core/src/instruction-discovery.ts` joins files with and that `Instructions.join`
   and the Claude Agent provider join sources with. An empty `reply-rules.md` is never a copy. A copy whose content matches neither, such as one edited after 2.x
   loaded it or one with lines added after a known copy, stays in the request, because a looser match could take out
@@ -824,23 +826,33 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
   twice, which only repeats a deny, or the load failure warning when both copies cannot load their rules. Each command starts with `cd "${CLAUDE_PROJECT_DIR}"` and runs its script
   from `"${CLAUDE_PLUGIN_ROOT}"/`, which the map rules and
   [tools/tests/test_claude_wiring.py](../tools/tests/test_claude_wiring.py) hold it to.
-- This repository's own [.claude/settings.json](../.claude/settings.json) names its own folder as the marketplace,
-  `{"source": "directory", "path": "."}`, and switches on the eight hook plugins. "If you use a local `directory` or
-  `file` source with a relative path, the path resolves against your repository's main checkout", and "When you run
-  Claude Code from a git worktree, the path still points at the main checkout"
-  (`https://code.claude.com/docs/en/plugins/org`, "Require plugins per repository"), so a session in a worktree runs
-  the hook scripts of the main checkout. A relative-path plugin of such a marketplace "loads in place from its path
-  inside the marketplace folder" (`https://code.claude.com/docs/en/plugins/loading`), so an edit to a hook takes
-  effect at the next session start with no install. Measured on 2.1.314 in the sandbox on 2026-11-23: the entry
-  registers the clone's own folder and the plugins load from `.agents/hooks/` in place.
+- This repository's own [.claude/settings.json](../.claude/settings.json) names the marketplace by its GitHub
+  repository, `{"source": "github", "repo": "Lukk17/agent-standards"}`, the source every consumer install records, and
+  switches on the eight hook plugins and `mcp-context7`. Claude Code keeps one record per marketplace name for the whole
+  machine: "There is one `known_marketplaces.json` per user, so a marketplace you add in one project is available in
+  every project" (`https://code.claude.com/docs/en/plugins/loading`, "Check which stage a plugin reached"), so a folder
+  source here replaced the GitHub one in every project, measured on 2.1.314. The settings do not install anything:
+  "Setting `enabledPlugins` in the repository doesn't install the plugin. Once the marketplace is registered, ask each
+  contributor to run `claude plugin install <name>@<marketplace> --scope project`."
+  (`https://code.claude.com/docs/en/plugins/org`, "Require plugins per repository"). Measured on 2.1.332 on 2026-12-10:
+  a fresh, untrusted clone with nothing installed loaded no plugin of the marketplace, after the nine installs `claude plugin list`
+  showed each one enabled at project scope from the plugin cache, and a session in a linked worktree of the same
+  checkout loaded the same nine.
+- A session runs the copies on GitHub `master`, never the working tree. To try a hook change before it is pushed, a
+  contributor copies each hook folder with its marketplace entry as a `plugin.json` and starts Claude Code with
+  `--plugin-dir` on that folder of plugins, as "Claude Code plugins on a contributor's machine" in
+  [CONTRIBUTING.md](../CONTRIBUTING.md) shows. `claude --help` on 2.1.332 says `--plugin-dir <path>` will "Load a plugin
+  from a directory or .zip for this session only; a folder of plugins loads each child", and a copy wins by name: "An
+  enabled `--plugin-dir`, `--plugin-url`, or `CLAUDE_CODE_PLUGIN_DIRS` plugin. It replaces a same-named installed
+  marketplace plugin or skills-directory plugin" (`https://code.claude.com/docs/en/plugins/loading`, "Name conflicts",
+  read 2026-12-10). A hook folder passed as it is loads nothing, because the wiring lives only in the marketplace entry:
+  measured on 2.1.332, `--plugin-dir .agents/hooks/preflight-gate` added no plugin to the `init` event, and the folder of
+  copies listed `hook-preflight-gate@inline` at the working tree's version in place of `hook-preflight-gate@agent-standards`.
 - That wiring needs a trusted folder, which hooks in a settings file did not. Claude Code honours
   `extraKnownMarketplaces` in a project "only after you accept the workspace trust dialog for that folder"
   (`https://code.claude.com/docs/en/settings-reference`), and in an untrusted folder the sandbox measured no hook at
   all. In a headless run "marketplaces and plugins install in the background, so a plugin can be missing from the
-  first turn" unless `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1` is set (`https://code.claude.com/docs/en/plugins/org`):
-  measured on 2.1.314, a machine's first `claude -p` in a fresh clone ran with no gate, and its second run had it.
-- The marketplace name is the same here and on GitHub, `agent-standards`. Measured on 2.1.314, a session in this
-  repository replaces a registration of that name made from a git address with this folder, for the whole machine.
+  first turn" unless `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1` is set (`https://code.claude.com/docs/en/plugins/org`).
 - Claude Code's `SessionStart` also injects the subagent supervision text, which only the `hook-background-subagent-reminder` plugin carries.
   The user-wide install in [GLOBAL_SETUP.md](GLOBAL_SETUP.md) and [sandbox-agent/setup-global.sh](../sandbox-agent/setup-global.sh) install that plugin with the user scope
   and hold no copy of the text.
@@ -893,6 +905,14 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
 - OpenCode and Kilo Code run every hook directly in [.agents/hooks/](../.agents/hooks/) on every
   `tool.execute.before`, through the plugin runner. Adding a hook file is the whole registration step. The contract is
   in [hooks-contract.md](hooks-contract.md).
+- A project that runs only OpenCode 2.x can keep every OpenCode file in `.opencode` and have no `.agents` folder at all. `AGENTS.md` stays at the root. `.opencode/opencode.json` holds the instructions, the MCP servers and the edit backstop in one file, with no `plugin` or `plugins` key. The skills sit in `.opencode/skills/<skill>/SKILL.md` and the agents in `.opencode/agents/<name>.md` as real files, the plugin is the folder `.opencode/plugins/agent-standards/` holding `index.js` and `hooks.js`, the hooks sit in `.opencode/hooks/<hook>/`, `copilot/prompt-reminder/` included because the plugin reads the main-thread reminder from it, and the reply rules in `.opencode/instructions/reply-rules.md`. OpenCode 1.x and Kilo Code are not supported in this layout, and the `.agents` layout is unchanged.
+  - [../.agents/plugin/hooks.js](../.agents/plugin/hooks.js) tries one list of project folders, `PROJECT_FOLDERS`, `.opencode` before `.agents`, for the hooks directory, the reply rules, the `no-global-hooks` opt-out and its own project copy, and falls back to `~/.config/agents` after both. A global copy on OpenCode 2.x stands down when either project copy exists. On OpenCode 1.x and Kilo Code it stands down only for an `.agents/plugin` project copy, never for an `.opencode` copy, which those agents never load, so a project with only the `.opencode` copy keeps the gate there. A project copy never stands down. A project that ships both copies still runs the gate once on every runtime: OpenCode 2.x keeps only the `.opencode` copy, because it runs only the first plugin with a given id, as the next point says, and OpenCode 1.x and Kilo Code load only the `.agents/plugin` copy. Measured on 2026-12-10 on OpenCode 2.0.28, 2.4.2 and 2.5.1 with two probe plugins of one id that log each `setup` call: only the `.opencode` one logged `setup`. The gate counts `.opencode/hooks/preflight-gate/` as a project install, as it counts `.agents/hooks/preflight-gate/`. The task list hook keeps `tasks.widget.json` in the project folder that holds the hooks directory, `.agents` first when `.agents/hooks` exists, so a stray `.opencode/hooks` folder never moves the widget of the `.agents` layout, and this layout, which has no `.agents` folder, ignores `/.opencode/tasks.widget.json` in place of `/.agents/tasks.widget.json`.
+  - Known limit of the stand-down, accepted rather than open until OpenCode or the plugin changes it: on OpenCode 2.x, every release from 2.0.28 to 2.5.1, a project in the `.agents` layout has no gate when the global copy is installed. Every copy of the plugin carries the same id, `agent-standards.preflight`, and 2.x logs `loading plugin` for each copy but runs `setup` only for the first one it loads. It loads the global copy before a project copy declared in `opencode.json`, so the global copy runs and stands down because `.agents/plugin/hooks.js` exists, and the project copy never runs. Measured on 2026-12-10 in the sandbox on OpenCode 2.0.28, 2.4.2 and 2.5.1, the newest release that day: with a global copy installed, a main-thread `write` in such a project completed, and with no global copy the gate refused it. Two probe plugins that log each `setup` call showed the same on all three: with one id only the first logged `setup`, and with two ids both did. A project copy in `.opencode/plugins/agent-standards/` loads before the global copy, so the `.opencode` layout keeps the gate, and OpenCode 1.x and Kilo Code run every copy, so they keep it too. The rule is in the source, not in the documentation. `packages/core/src/plugin/supervisor.ts` says "Keep the first occurrence in boot order and report later ones like any other plugin setup failure." and fails a later copy with `Duplicate plugin ID: <id>`, the same at the tags `v2.0.28`, `v2.4.2` and `v2.5.1` (`https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/plugin/supervisor.ts`, read 2026-12-10). Neither the plugins page (`https://opencode.ai/docs/plugins.md`) nor the build page (`https://opencode.ai/docs/build/plugins.md`), both read 2026-12-10, says what happens to two plugins with the same id. Until the rule or the plugin changes, a user of an `.agents`-layout project on OpenCode 2.x does not install the global OpenCode plugin copy, or moves that project to the `.opencode` layout. The re-check is under Maintenance follow-ups in `AGENTS.md`.
+  - The plugin loads from its folder with no `plugins` entry. The plugins page says "OpenCode also loads direct `.ts` and `.js` files and immediate plugin package directories from every discovered `.opencode/plugins/` directory" and "Relative paths resolve from the config file containing the entry" (`https://opencode.ai/v2/docs/plugins/`, read 2026-12-10), and a local plugin folder with no `package.json` "uses file names at its root: `server` (else `index`)" (`https://opencode.ai/v2/docs/build/plugins/`, read 2026-12-10). Measured: with no `plugins` key, 2.x logs `loading plugin` with `entrypoint=file://<project>/.opencode/plugins/agent-standards/index.js`. Adding `"plugins": ["./plugins/agent-standards"]` to `.opencode/opencode.json` logs `loading plugin` for that same `index.js` a second time, but the second load carries the same id, so `setup` ran once and the gate once, measured with a probe plugin on 2.0.28, 2.4.2 and 2.5.1, and `./.opencode/plugins/agent-standards` logs `failed to load plugin` for `<project>/.opencode/.opencode/plugins/agent-standards`.
+  - An `instructions` entry in `.opencode/opencode.json` resolves from the project root, not from `.opencode`: "Relative path or glob: Searched in each directory from the workspace up to the project root" (`https://opencode.ai/v2/docs/instructions/`, read 2026-12-10). Measured with the plugin removed, so only 2.x loaded the rules: `.opencode/instructions/reply-rules.md` reached the model and `instructions/reply-rules.md` did not.
+  - One file holding the root file's V1 `permission` map and the backstop's `permissions` list is read as the map lowered to rules first and the list after it, whichever key comes first in the file, which `opencode debug config` shows, so the last match still denies the main session a project edit. With the plugin removed, a main-session `write` failed with `Permission denied: edit` and a `python-pro` subagent wrote its file. With the plugin in place, the gate in `.opencode/hooks/preflight-gate/` refused the main-session `write` first with `PREFLIGHT: the main thread may not write files directly`, the subagent still wrote its file, the main session got one copy of the reply rules and the reminder, and the subagent got the subagent text and no rules.
+  - `opencode debug agents` listed the 36 agents of `.opencode/agents` plus 7 built in, and every model request listed the 72 skills of `.opencode/skills` plus 2 built in. With a global copy of the plugin loaded from the user configuration as well, both copies logged `loading plugin` and a recorder hook ran once per tool call. A probe plugin of one id in both places showed that the hook that runs is the project copy's, because 2.x loads `.opencode/plugins/` first, measured on 2.0.28, 2.4.2 and 2.5.1.
+  - Measured on 2026-12-10 on OpenCode 2.4.2 and 2.5.1, in a throwaway git repository built by the import commands, with the scripted model in [../sandbox-agent/e2e-mock/server.mjs](../sandbox-agent/e2e-mock/server.mjs) and an empty home directory. Not measured on Windows.
 - Every wiring that can reach a subagent injects the subagent text and never the reminder. The per-agent evidence is
   in [hooks-contract.md](hooks-contract.md).
 - Copilot gets the reminder on every prompt from `userPromptTransformed` through
@@ -911,29 +931,28 @@ rather than by agent.
 
 | File | Schema key | Serves | Environment-variable syntax |
 | --- | --- | --- | --- |
-| [.mcp.json](../.mcp.json) | `mcpServers` | Claude Code and the GitHub Copilot CLI | `${VAR}`, `${VAR:-default}`, and for the Copilot CLI also `$VAR`, measured on Copilot CLI 1.0.103 on 2026-10-25 |
 | [opencode.json](../opencode.json) at the project root | `mcp` | OpenCode and Kilo Code | none, a token here voids the file for Kilo. Same flat `mcp` plus `enabled` shape loads on OpenCode 1.x and on 2.0.26, measured 2026-10-15, where `debug config` shows it as `mcp.servers` plus `disabled` |
 | [.codex/config.toml](../.codex/config.toml) | `[mcp_servers.*]` tables | Codex | none, values are literal |
 | [.vscode/mcp.json](../.vscode/mcp.json) | `servers` | GitHub Copilot in VS Code | `${env:VAR}`, `${input:NAME}` |
-| [.github/mcp.json](../.github/mcp.json) | `mcpServers` | the GitHub Copilot CLI, only in a folder that has no `.mcp.json` | `$VAR`, `${VAR}`, `${VAR:-default}`, measured on 1.0.103 on 2026-10-25, though the shipped file uses none |
+| [.github/mcp.json](../.github/mcp.json) | `mcpServers` | the GitHub Copilot CLI | `$VAR`, `${VAR}`, `${VAR:-default}`, measured on 1.0.103 on 2026-10-25, used only by the `CONTEXT7_API_KEY` header of `context7` |
 | `~/.config/github-copilot/intellij/mcp.json` | `servers` | GitHub Copilot in JetBrains, global only | none documented |
 | repository settings page | pasted JSON | GitHub Copilot cloud agent | none, values are literal |
 
-Four of the project files mirror one server set, with the exceptions listed under "What ships" in [MCP_SETUP.md](MCP_SETUP.md#what-ships): [opencode.json](../opencode.json) also carries `atlassian`, and only [.vscode/mcp.json](../.vscode/mcp.json) carries `home-assistant`. [.mcp.json](../.mcp.json) holds `context7` alone, so Claude Code starts one server by default and takes each other one as a plugin at project scope or by `claude mcp add --scope project`. Only the file name, the schema key, the `type`
+Four of the project files mirror one server set, with the exceptions listed under "What ships" in [MCP_SETUP.md](MCP_SETUP.md#what-ships): [opencode.json](../opencode.json) also carries `atlassian`, and only [.vscode/mcp.json](../.vscode/mcp.json) carries `home-assistant`. No root `.mcp.json` ships. Claude Code takes every server, `context7` included, as a plugin at project scope, as "Adding a server to Claude Code" in [MCP_SETUP.md](MCP_SETUP.md#adding-a-server-to-claude-code) shows. Only the file name, the schema key, the `type`
 value, and the environment-variable syntax differ. The last two rows are not project files at all, which is why they
 carry no template.
 
 Two rows ship no template and cannot. The JetBrains Copilot plugin reads MCP only from the global path above, with no
 per-project file, so a shipped file would never be read. The cloud agent takes JSON pasted into a page in the
 repository settings, so there is nothing to commit. Of the four Copilot surfaces, VS Code reads
-[.vscode/mcp.json](../.vscode/mcp.json) and the CLI reads [.mcp.json](../.mcp.json). Both manual blocks
+[.vscode/mcp.json](../.vscode/mcp.json) and the CLI reads [.github/mcp.json](../.github/mcp.json). Both manual blocks
 are written out in [MCP_SETUP.md](MCP_SETUP.md).
 
-The Copilot CLI reads the project `.mcp.json`, the same file and schema Claude Code uses, and expands its
-`${VAR:-default}` entries. When `.mcp.json` and `.github/mcp.json` are in the same folder, it reads `.mcp.json` and
-not `.github/mcp.json` at all, per file and not per server name, measured on 1.0.103 on 2026-10-25. So
-`.github/mcp.json` is kept only as a fallback for a folder that has no `.mcp.json`. See
-[MCP_SETUP.md](MCP_SETUP.md#the-cli-mcpjson-and-why-a-fifth-file-exists) for the measurement and the vendor text.
+The Copilot CLI reads the project `.github/mcp.json`, in the `mcpServers` schema Claude Code uses, and expands its
+`${VAR:-default}` entries. When a `.mcp.json` and `.github/mcp.json` are in the same folder, it reads `.mcp.json` and
+not `.github/mcp.json` at all, per file and not per server name, measured on 1.0.103 on 2026-10-25. That is why no
+root `.mcp.json` ships. See
+[MCP_SETUP.md](MCP_SETUP.md#the-copilot-cli-and-githubmcpjson) for the measurement and the vendor text.
 
 Kilo Code accepts `opencode.json` as a valid project config filename, which is why one file serves both it and
 OpenCode. What it does with an environment reference is where sharing the file costs something, and it is harsher than

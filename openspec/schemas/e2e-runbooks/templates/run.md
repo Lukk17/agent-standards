@@ -1,11 +1,12 @@
 # {capability}: run record
 
-Spec: [`../{N}-{capability}-test.md`](../{N}-{capability}-test.md)
+Spec: [../{N}-{capability}-test.md](../{N}-{capability}-test.md)
 
 <!--
 This file is created by copying `../templates/{N}-{capability}-tasks.template.md`
 to this location and filling it in. Filename uses ISO-8601 UTC with colons
-replaced by hyphens: `runs/2026-05-12T17-23-36_{N}-{capability}-tasks.md`.
+replaced by hyphens:
+`e2e/testing/runs/2026-05-12T17-23-36_{N}-{capability}-tasks.md`.
 
 The Spec back-link above (`../{N}-{capability}-test.md`) is written for the
 canonical home under `e2e/testing/runs/`, where the spec sits one directory
@@ -30,8 +31,10 @@ Runner contract:
 7. Log anything done outside the spec under "Additional tasks I did".
 
 This template structurally mirrors tasks-template.md (same sections and
-fields); the two drift together, so edit the matching tasks-template in the
-same change. The spec back-link depth is the only intentional difference.
+fields), so edit the matching tasks-template in the same change. Both land
+one directory below `e2e/testing/`, this one in `runs/` and the template in
+`templates/`, so both carry the same `../` spec back-link. The
+change-directory copy described above is the only flat one.
 -->
 
 ## Tasks

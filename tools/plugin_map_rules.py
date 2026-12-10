@@ -21,7 +21,6 @@ from plugin_model import (
     HOOKS_DIR,
     KEBAB,
     MCP_ALL,
-    MCP_FILE,
     PLUGIN_SCRIPT,
     PROJECT_SCRIPT,
     PROJECT_START,
@@ -158,13 +157,6 @@ def _wiring_problems(sources: Sources) -> list[str]:
     problems += [problem for hook in plugin_map.hooks for problem in _command_problems(sources, hook)]
     served = [server.name for server in plugin_map.servers]
     problems += [f"server {s!r} has {served.count(s)} server entries" for s in sorted(set(served)) if served.count(s) > 1]
-    blocks = {server.name: server.block for server in plugin_map.servers}
-    problems += [f"server {s!r} in the root {MCP_FILE} has no server entry" for s in sorted(set(sources.root_servers) - set(served))]
-    problems += [
-        f"server {s!r} in the root {MCP_FILE} differs from the block of its server entry"
-        for s, block in sorted(sources.root_servers.items())
-        if s in blocks and block != blocks[s]
-    ]
     for server in plugin_map.servers:
         if "command" in server.block and (reason := floating([str(server.block["command"]), *map(str, server.block.get("args") or [])])):
             problems.append(f"server {server.name!r} floats: {reason}")

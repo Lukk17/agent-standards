@@ -11,6 +11,7 @@ fixture rather than through the filesystem.
 """
 
 import importlib.util
+import json
 import re
 import tomllib
 
@@ -884,9 +885,57 @@ def test_the_shipped_reviewers_are_read_only_with_bash(agent):
 def test_the_skills_block_names_no_project_only_path():
     block = gen.skills_block(["markdown-writer"])
 
-    assert "Load a skill by name" in block
-    assert "`.agents/skills/` in a project, the global skills folder otherwise" in block
+    assert "load a skill by name" in block
+    assert "the global skills folder for an agent installed globally" in block
     assert "from `.agents/skills/` before acting" not in block
+
+
+def test_the_skills_block_names_the_skills_folder_of_each_project_layout():
+    # Given the Preloaded skills section every generated agent carries
+    block = gen.skills_block(["markdown-writer"])
+
+    # When & Then it sends an agent to .opencode/skills only in a project with no .agents folder, to .agents/skills in any other
+    assert "`.opencode/skills/` in a project that has no `.agents` folder" in block
+    assert "`.agents/skills/` in any other project" in block
+    assert "for an agent in `.opencode/agents/`" not in block
+    assert "`.agents/skills/` in a project, the global skills folder otherwise" not in block
+
+
+def test_the_skills_block_sends_a_claude_code_agent_to_the_plugin_cache_not_the_skill_tool():
+    # Given a generated Claude Code agent, whose tools list grants no Skill tool
+    rendered = gen.emit_claude({"name": "x", "description": "d", "level": 1, "tools": ["read"], "skills": ["markdown-writer"]}, "Body.")
+
+    # When & Then it says the listed skills are preloaded and reads an on-demand skill from its plugin's cached copy
+    assert "Skill" not in front_matter(rendered)["tools"]
+    assert "On Claude Code they are already in your context, preloaded at startup." in rendered
+    assert "`~/.claude/plugins/cache/agent-standards/<name>/<version>/SKILL.md`, or " in rendered
+    assert "`CLAUDE_CONFIG_DIR` is set, in the version folder with no `.orphaned_at` file" in rendered
+    assert "through the Skill tool" not in rendered
+
+
+def test_the_skills_block_names_the_skill_cache_under_claude_config_dir_when_it_is_set():
+    # Given the Preloaded skills section every generated agent carries
+    block = gen.skills_block(["markdown-writer"])
+
+    # When & Then it names the cache under CLAUDE_CONFIG_DIR, where Claude Code keeps its plugins when that variable is set
+    assert "`$CLAUDE_CONFIG_DIR/plugins/cache/agent-standards/<name>/<version>/SKILL.md` when `CLAUDE_CONFIG_DIR` is set" in block
+
+
+def test_the_skills_block_names_the_skills_folder_under_claude_config_dir_for_a_skill_that_is_no_plugin():
+    # Given the Preloaded skills section every generated agent carries
+    block = gen.skills_block(["markdown-writer"])
+
+    # When & Then it names the user skills folder under CLAUDE_CONFIG_DIR beside the default one, where Claude Code reads skills when that variable is set
+    assert "`.claude/skills/`, `~/.claude/skills/`, or `$CLAUDE_CONFIG_DIR/skills/` when `CLAUDE_CONFIG_DIR` is set, for a skill that is not" in block
+
+
+def test_the_claude_code_skill_cache_path_names_the_marketplace_the_plugins_install_from():
+    # Given the marketplace every skill plugin is installed from
+    marketplace = json.loads((gen.ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["name"]
+
+    # When & Then the cache folders the skills block names are that marketplace's folder under each plugins root
+    assert gen.CLAUDE_SKILL_CACHE == f"~/.claude/plugins/cache/{marketplace}"
+    assert gen.CLAUDE_CONFIG_SKILL_CACHE == f"$CLAUDE_CONFIG_DIR/plugins/cache/{marketplace}"
 
 
 def test_no_canonical_body_hard_codes_a_skill_path():
