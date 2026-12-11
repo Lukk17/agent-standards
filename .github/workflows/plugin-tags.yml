@@ -7,16 +7,15 @@ name: Plugin tags
 # no token is used beyond read access, and nothing is pushed or deleted. The
 # job checks master out and runs master's copy of tools/check_tags.py with the
 # runner's Python, but on a tag push GitHub runs this workflow file as it is at
-# the tagged commit, so only the deletion and the daily runs are sure to use
-# master's own workflow. The daily run is the one to rely on.
+# the tagged commit, so only a deletion run is sure to use master's own
+# workflow. To check with master's own copy, start a manual run with
+# workflow_dispatch on master.
 
 on:
   push:
     tags:
       - "*--v*"
   delete:
-  schedule:
-    - cron: "23 4 * * *"
   workflow_dispatch:
 
 permissions:

@@ -78,11 +78,11 @@ def test_every_push_has_its_own_uncancelled_concurrency_group():
 TAG_GUARD = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "plugin-tags.yml").read_text(encoding="utf-8"))
 
 
-def test_the_tag_guard_runs_on_tag_pushes_deletions_and_a_schedule():
+def test_the_tag_guard_runs_on_tag_pushes_deletions_and_manual_runs_only():
     triggers = TAG_GUARD[True]  # YAML 1.1 reads the key `on` as True
 
     assert triggers["push"] == {"tags": ["*--v*"]}
-    assert "delete" in triggers and triggers["schedule"]
+    assert set(triggers) == {"push", "delete", "workflow_dispatch"}
 
 
 def test_the_tag_guard_only_reads_and_runs_master_s_own_check():

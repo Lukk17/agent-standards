@@ -19,7 +19,7 @@ make it install something master never shipped, so this check fails on:
 
 A GitHub tag ruleset on `*--v*` that lets only GitHub Actions create a tag and
 nobody update or delete one is the prevention. The Plugin tags workflow runs
-this check on every tag push, every tag deletion and once a day, as the
+this check on every tag push, every tag deletion and every manual run, as the
 detection.
 
 Usage:
