@@ -3,10 +3,10 @@
 Every wiring runs the starter, and the starter loads the rules from
 gate_rules.py beside it by that file's path, so the interpreter loads the
 compiled copy it keeps in __pycache__ instead of compiling the rules on every
-tool call, and no other file in the folder or the working directory can stand
-in for them. The cases start the gate the way the wirings do, with -S -E and a
-path relative to the project root, and hold each answer to the one the rules
-give in-process.
+tool call, on every interpreter that keeps compiled copies at all, and no other
+file in the folder or the working directory can stand in for them. The cases
+start the gate the way the wirings do, with -S -E and a path relative to the
+project root, and hold each answer to the one the rules give in-process.
 """
 
 import importlib.util
@@ -138,14 +138,15 @@ def installed_gate(tmp_path):
 
 
 CACHE_FOLDER_CODE = "import importlib.util, os, sys; print(os.path.dirname(importlib.util.cache_from_source(sys.argv[1])))"
+PROBE_MODULE = "probe"
+IMPORT_PROBE_CODE = f"import sys; sys.path.insert(0, sys.argv[1]); import {PROBE_MODULE}"
 
 
-def compiled_rules(folder):
-    """Every compiled copy of the rules file in folder, wherever the hook Python started with the wiring flags keeps it:
-    in __pycache__ beside it, or under the pycache prefix the interpreter carries, as the Python behind macOS's
-    /usr/bin/python3 does."""
+def compiled_copies(source):
+    """Every compiled copy of source, wherever the hook Python started with the wiring flags keeps it: in __pycache__
+    beside it, or under the pycache prefix that interpreter carries."""
     found = run_bounded(
-        [HOOK_PYTHON, *WIRING_FLAGS, "-c", CACHE_FOLDER_CODE, str(folder / GATE_RULES.name)],
+        [HOOK_PYTHON, *WIRING_FLAGS, "-c", CACHE_FOLDER_CODE, str(source)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -153,7 +154,26 @@ def compiled_rules(folder):
         timeout=SUBPROCESS_TIMEOUT_SECONDS,
     )
 
-    return sorted(pathlib.Path(found.stdout.rstrip("\n")).glob(f"{GATE_RULES.stem}.*.pyc"))
+    return sorted(pathlib.Path(found.stdout.rstrip("\n")).glob(f"{source.stem}.*.pyc"))
+
+
+def compiled_rules(folder):
+    """Every compiled copy of the rules file in folder."""
+    return compiled_copies(folder / GATE_RULES.name)
+
+
+def copies_kept_per_source(folder):
+    """How many compiled copies the hook Python started with the wiring flags keeps of a module it imports from
+    source, 1 or 0, measured by importing a module of its own from folder.
+
+    The Python 3.9.6 behind macOS's /usr/bin/python3 keeps none when started with -E, as the macos-15 CI job
+    measures (docs/hooks-contract.md)."""
+    folder.mkdir()
+    source = folder / f"{PROBE_MODULE}.py"
+    source.write_text("ANSWER = 42\n", encoding="utf-8")
+    run_bounded([HOOK_PYTHON, *WIRING_FLAGS, "-c", IMPORT_PROBE_CODE, str(folder)], check=True, timeout=SUBPROCESS_TIMEOUT_SECONDS)
+
+    return len(compiled_copies(source))
 
 
 @pytest.mark.parametrize(
@@ -527,9 +547,11 @@ def test_rules_loaded_by_path_still_protect_the_project_the_gate_is_installed_in
 
 
 def test_the_first_start_keeps_a_compiled_copy_of_the_rules_and_the_next_start_answers_the_same(tmp_path):
-    # Given a freshly installed gate with no compiled copy yet
+    # Given a freshly installed gate with no compiled copy yet, on a hook Python that keeps a compiled copy of a
+    # module it imports from source, or keeps none
     starter = installed_gate(tmp_path)
     root = project(tmp_path)
+    per_source = copies_kept_per_source(tmp_path / PROBE_MODULE)
 
     assert compiled_rules(starter.parent) == []
 
@@ -538,8 +560,8 @@ def test_the_first_start_keeps_a_compiled_copy_of_the_rules_and_the_next_start_a
     kept = compiled_rules(starter.parent)
     second = start(WRITE, "claude", script=starter, cwd=root)
 
-    # Then the first run left the compiled rules and the second, which loads them, denies the same way
-    assert len(kept) == 1
+    # Then the first run left the compiled rules as that Python keeps any module, and the second denies the same way
+    assert len(kept) == per_source
     assert is_denial(first, "claude")
     assert second == first
 
@@ -559,21 +581,27 @@ def test_a_replaced_rules_file_takes_effect_on_the_next_start(tmp_path):
 
 
 def test_the_second_start_loads_the_compiled_copy_without_writing_it_again(tmp_path):
-    # Given an installed gate that has already compiled its rules
+    # Given an installed gate that has already started once, on a hook Python that keeps a compiled copy of a module
+    # it imports from source, or keeps none
     starter = installed_gate(tmp_path)
     root = project(tmp_path)
+    rules = starter.parent / GATE_RULES.name
+    per_source = copies_kept_per_source(tmp_path / PROBE_MODULE)
 
     assert is_denial(start(WRITE, "claude", script=starter, cwd=root), "claude")
-    (compiled,) = compiled_rules(starter.parent)
-    kept = compiled.stat().st_mtime_ns
+    compiled = compiled_rules(starter.parent)
+    kept = [path.stat().st_mtime_ns for path in compiled]
 
     # When it starts again, with the interpreter reporting every module it loads
     code, out, err = start(WRITE, "claude", script=starter, cwd=root, flags=(*WIRING_FLAGS, "-v"))
 
-    # Then it denies as before, the compiled copy was read as valid, and it was never written again
+    # Then it denies as before, it read the compiled copy as valid where that Python keeps one and compiled the rules
+    # from source where it keeps none, and no compiled copy was written again or appeared
     assert is_denial((code, out, ""), "claude")
-    assert f"{compiled} matches {starter.parent / GATE_RULES.name}" in err
-    assert compiled.stat().st_mtime_ns == kept
+    assert len(compiled) == per_source
+    assert (f"{compiled[0]} matches {rules}" if compiled else f"code object from {rules}") in err
+    assert compiled_rules(starter.parent) == compiled
+    assert [path.stat().st_mtime_ns for path in compiled] == kept
 
 
 def test_a_rules_file_replaced_by_one_of_the_same_size_takes_effect_on_the_next_start(tmp_path):
@@ -639,9 +667,9 @@ def test_a_project_that_imported_the_hooks_never_sees_the_compiled_copy_as_an_un
     for arguments in (["init", "--quiet"], ["add", "--all"]):
         run_bounded([GIT, *arguments], cwd=str(root), check=True, timeout=SUBPROCESS_TIMEOUT_SECONDS)
 
-    # When the gate has run and kept its compiled rules
+    # When the gate has run, keeping its compiled rules as the hook Python keeps a module it imports from source
     assert is_denial(start(WRITE, "claude", script=starter.relative_to(root), cwd=root), "claude")
-    assert len(compiled_rules(starter.parent)) == 1
+    assert len(compiled_rules(starter.parent)) == copies_kept_per_source(tmp_path / PROBE_MODULE)
 
     # Then git lists no untracked file
     untracked = run_bounded(
