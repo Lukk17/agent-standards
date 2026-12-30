@@ -6,12 +6,19 @@
     The install lives in ~/.config/agents. The hook scripts, the plugin, the reply rules and this updater are refreshed in full. Only
     the skills and subagents already installed are refreshed, and none is ever added. A file is removed only when the
     previously installed commit shipped it and the new one no longer does. Afterwards the skill links in
-    ~/.config/codex/skills of that home are brought in step. Nothing under ~/.claude is written: Claude Code takes its
-    skills, subagents and hooks as plugins, and an install made before them is only named, with a pointer to its
-    migration. Exits 1 when no install is found, the install predates ~/.config/agents, or a git step fails, 2
-    when a required command is missing.
+    ~/.config/codex/skills of that home are brought in step. From the one source of the reply rules it generates the
+    reply rules block in ~/.config/agents/AGENTS.md, the claude.ai profile text beside the rules, and, only with
+    -OutputStyle, on a yes, or when the file is there already, the Claude Code output style. The first time it adds
+    the block it saves AGENTS.md as AGENTS.md.bak-<time>, and it takes out the old writing sections only after a yes.
+    When AGENTS_BACKUP_DIR is set, or a folder is given at the prompt, it first copies the two things it writes outside
+    the upstream copies, ~/.config/agents/AGENTS.md and ~/.claude/output-styles, there. Nothing else under ~/.claude is written: Claude Code takes its skills, subagents and hooks as
+    plugins, and an install made before them is only named, with a pointer to its migration. Exits 1 when no install
+    is found, the install predates ~/.config/agents, a git step fails, or the backup could not be written, 2 when a
+    required command is missing.
 .PARAMETER DryRun
     List what would change and write nothing.
+.PARAMETER OutputStyle
+    Write ~/.claude/output-styles/reply-rules.md without asking.
 .PARAMETER Source
     A local clone, read at its HEAD commit, or a URL to clone.
 .PARAMETER HomeDir
@@ -22,6 +29,7 @@
 [CmdletBinding()]
 param(
     [switch]$DryRun,
+    [switch]$OutputStyle,
     [ValidateNotNullOrEmpty()][string]$Source = 'https://github.com/Lukk17/agent-standards.git',
     [ValidateNotNullOrEmpty()][string]$HomeDir = $HOME
 )
@@ -52,6 +60,20 @@ $SkillLinkHook = 'hooks/claude/sync-skill-links/sync_skill_links.py'
 $WiringAdvice = 'Take it in with the one-line command that writes the hook file of Codex or Copilot, under "Per-agent setup" in docs/GLOBAL_SETUP.md, run against a new temporary copy.'
 $ClaudeHomeDir = '.claude'
 $ClaudeHookMarker = '.config/agents/hooks/'
+$ReplyRulesSource = '.agents/instructions/reply-rules.md'
+$AgentsFile = "$InstallDir/AGENTS.md"
+$ProfileFile = "$InstallDir/instructions/claude-ai-profile.md"
+$OutputStyleFile = "$ClaudeHomeDir/output-styles/reply-rules.md"
+$RulesBegin = '<!-- BEGIN agent-standards reply rules, generated from .agents/instructions/reply-rules.md, edit that file and run the updater -->'
+$RulesEnd = '<!-- END agent-standards reply rules -->'
+# The sections of the reply rules the claude.ai profile leaves out.
+$ProfileLeftOut = @('When to write', 'Status block')
+# The sections of ~/.config/agents/AGENTS.md the reply rules block replaces.
+$OldWritingSections = @('No AI tells', 'Plain, common words')
+$BackupVariable = 'AGENTS_BACKUP_DIR'
+# The files and folders under the home directory the backup copies: what this updater writes that is not an upstream copy.
+$BackupItems = @($AgentsFile, "$ClaudeHomeDir/output-styles")
+$BackupEnvFile = '.config/environment.d/61-agents-backup.conf'
 
 $Counts = @{ update = 0; add = 0; remove = 0; unchanged = 0; keep = 0; skip = 0 }
 
@@ -270,6 +292,326 @@ function Sync-InstalledSubagent {
     }
 }
 
+function Read-YesAnswer([string]$Question) {
+    [Console]::Out.Write("$Question [y/N] ")
+    $answer = [Console]::In.ReadLine()
+    return @('y', 'Y', 'yes', 'Yes', 'YES') -ccontains "$answer"
+}
+
+function Test-Interactive {
+    return (-not $DryRun) -and (-not [Console]::IsInputRedirected)
+}
+
+# The folder a typed answer names, with a leading ~ read as the home directory.
+function Expand-Folder([string]$Answer) {
+    if ($Answer -eq '~') {
+        return $HomeDir
+    }
+    if ($Answer.StartsWith('~/', [StringComparison]::Ordinal)) {
+        return "$HomeDir/$($Answer.Substring(2))"
+    }
+    return $Answer
+}
+
+# The folder a value names as an absolute path: a leading ~ read as the home directory, and a relative path read
+# against the current directory.
+function Get-AbsoluteFolder([string]$Value) {
+    return [IO.Path]::GetFullPath((Expand-Folder $Value), $PWD.ProviderPath)
+}
+
+# Offers to keep the backup folder for the next runs: as a user environment variable on Windows, in environment.d on
+# Linux, and on macOS, which reads neither file, the user is told what to export.
+function Save-BackupFolder([string]$Folder) {
+    if ($IsWindows) {
+        if (Read-YesAnswer "Save $Folder as $BackupVariable in your user environment for the next runs?") {
+            [Environment]::SetEnvironmentVariable($BackupVariable, $Folder, 'User')
+            "Backup: saved $BackupVariable in your user environment."
+        }
+        return
+    }
+    if ($IsMacOS) {
+        "Backup: to use $Folder on the next runs, add export $BackupVariable=`"$Folder`" to your shell profile."
+        return
+    }
+    if (-not (Read-YesAnswer "Save $Folder as $BackupVariable in ~/$BackupEnvFile for the next runs?")) {
+        return
+    }
+    $value = $Folder
+    if ($value.StartsWith("$HomeDir/", [StringComparison]::Ordinal)) {
+        $value = '${HOME}' + $value.Substring($HomeDir.Length)
+    }
+    $file = Join-Relative $HomeDir $BackupEnvFile
+    New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($file)) | Out-Null
+    [IO.File]::WriteAllText($file, "$BackupVariable=$value`n")
+    "Backup: saved $BackupVariable in ~/$BackupEnvFile."
+}
+
+function Copy-WrittenFileBackup {
+    $folder = [Environment]::GetEnvironmentVariable($BackupVariable)
+    $asked = $false
+    if (-not $folder) {
+        if (-not (Test-Interactive)) {
+            return
+        }
+        [Console]::Out.Write("Backup: copy ~/$AgentsFile and ~/$ClaudeHomeDir/output-styles first? Folder for the copy (Enter skips): ")
+        $folder = [Console]::In.ReadLine()
+        if (-not $folder) {
+            return
+        }
+        $asked = $true
+    }
+    $folder = Get-AbsoluteFolder $folder
+
+    $found = @($BackupItems | Where-Object { Test-Path -LiteralPath (Join-Relative $HomeDir $_) })
+    $target = "$folder/agents-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    if ($found.Count -eq 0) {
+        "Backup: neither ~/$AgentsFile nor ~/$ClaudeHomeDir/output-styles exists, so nothing was copied."
+    }
+    elseif ($DryRun) {
+        "Backup: would copy $($found -join ' ') from ~ to $target."
+    }
+    else {
+        foreach ($item in $found) {
+            $parent = "$target/$([IO.Path]::GetDirectoryName($item).Replace('\', '/'))"
+            try {
+                New-Item -ItemType Directory -Force -Path $parent | Out-Null
+                Copy-Item -LiteralPath (Join-Relative $HomeDir $item) -Destination $parent -Recurse -Force
+            }
+            catch {
+                Exit-WithError "could not back up ~/$item to $parent"
+            }
+        }
+        "Backup: copied $($found -join ' ') from ~ to $target."
+    }
+
+    if ($asked) {
+        Save-BackupFolder $folder
+    }
+}
+
+# The lines of a text, without the empty one after a closing line break.
+function Split-Line([string]$Text) {
+    $lines = [Collections.Generic.List[string]]::new([string[]]$Text.Split("`n"))
+    if ($Text.EndsWith("`n", [StringComparison]::Ordinal)) {
+        $lines.RemoveAt($lines.Count - 1)
+    }
+    return , $lines
+}
+
+# A line without the carriage return a CRLF file leaves at its end.
+function Get-PlainLine([string]$Line) {
+    if ($Line.EndsWith("`r", [StringComparison]::Ordinal)) {
+        return $Line.Substring(0, $Line.Length - 1)
+    }
+    return $Line
+}
+
+function Test-SectionHeading([string]$Line) {
+    return $Line -cmatch '^(#|##|###) '
+}
+
+# The claude.ai profile text: the reply rules without their title and without
+# the sections ProfileLeftOut names, with no blank line at either end.
+function Get-ProfileText([string]$Rules) {
+    $leftOut = @($ProfileLeftOut | ForEach-Object { "### $_" })
+    $kept = [Collections.Generic.List[string]]::new()
+    $skipping = $false
+    $lines = Split-Line $Rules
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        $line = $lines[$index]
+        if ($index -eq 0 -and $line.StartsWith('# ', [StringComparison]::Ordinal)) {
+            continue
+        }
+        if (Test-SectionHeading $line) {
+            $skipping = $leftOut -ccontains $line
+        }
+        if (-not $skipping) {
+            $kept.Add($line)
+        }
+    }
+    $first = 0
+    while ($first -lt $kept.Count -and $kept[$first] -eq '') {
+        $first++
+    }
+    $last = $kept.Count - 1
+    while ($last -ge $first -and $kept[$last] -eq '') {
+        $last--
+    }
+    if ($last -lt $first) {
+        return ''
+    }
+    return ($kept.GetRange($first, $last - $first + 1) -join "`n") + "`n"
+}
+
+function Get-OutputStyleText([string]$Rules) {
+    return "---`nname: Reply rules`ndescription: The agent-standards reply rules`nkeep-coding-instructions: true`n---`n`n$Rules"
+}
+
+# The reply rules without their title line and the blank lines after it.
+function Get-RulesBody([string]$Rules) {
+    $lines = Split-Line $Rules
+    $first = 0
+    if ($lines.Count -gt 0 -and $lines[0].StartsWith('# ', [StringComparison]::Ordinal)) {
+        $first = 1
+        while ($first -lt $lines.Count -and $lines[$first] -eq '') {
+            $first++
+        }
+    }
+    return [string[]]$lines.GetRange($first, $lines.Count - $first)
+}
+
+# Whether the lines hold no reply rules markers (none), exactly one begin marker above one end marker (one), or
+# anything else (broken).
+function Get-MarkersState([Collections.Generic.List[string]]$Lines) {
+    $begins = @()
+    $ends = @()
+    for ($index = 0; $index -lt $Lines.Count; $index++) {
+        $plain = Get-PlainLine $Lines[$index]
+        if ($plain -ceq $RulesBegin) {
+            $begins += $index
+        }
+        elseif ($plain -ceq $RulesEnd) {
+            $ends += $index
+        }
+    }
+    if ($begins.Count + $ends.Count -eq 0) {
+        return 'none'
+    }
+    if ($begins.Count -eq 1 -and $ends.Count -eq 1 -and $begins[0] -lt $ends[0]) {
+        return 'one'
+    }
+    return 'broken'
+}
+
+function Get-OldSectionCount([Collections.Generic.List[string]]$Lines) {
+    $oldHeadings = @($OldWritingSections | ForEach-Object { "### $_" })
+    return @($Lines | Where-Object { $oldHeadings -ccontains (Get-PlainLine $_) }).Count
+}
+
+# AGENTS.md with the block: in place of the block it already holds, else, when DropOld is set, in place of the
+# sections OldWritingSections names, else at the end. Every line the block adds ends as the file's own first line
+# does, with or without a carriage return.
+function Get-AgentsText([Collections.Generic.List[string]]$Lines, [string[]]$Block, [bool]$DropOld, [bool]$Crlf) {
+    $eol = if ($Crlf) { "`r" } else { '' }
+    $added = [string[]]@($Block | ForEach-Object { "$_$eol" })
+    $rule = [string[]]@($eol, "---$eol", $eol)
+    $oldHeadings = @($OldWritingSections | ForEach-Object { "### $_" })
+    $result = [Collections.Generic.List[string]]::new()
+    $placed = $false
+    $inBlock = $false
+    $dropping = $false
+    foreach ($line in $Lines) {
+        $plain = Get-PlainLine $line
+        if ($plain -ceq $RulesBegin) {
+            if (-not $placed) {
+                $result.AddRange($added)
+            }
+            $placed = $true
+            $inBlock = $true
+            continue
+        }
+        if ($inBlock) {
+            if ($plain -ceq $RulesEnd) {
+                $inBlock = $false
+            }
+            continue
+        }
+        if (Test-SectionHeading $plain) {
+            if ($DropOld -and $oldHeadings -ccontains $plain) {
+                if (-not $placed) {
+                    $result.AddRange($added)
+                    $result.AddRange($rule)
+                }
+                $placed = $true
+                $dropping = $true
+                continue
+            }
+            $dropping = $false
+        }
+        if (-not $dropping) {
+            $result.Add($line)
+        }
+    }
+    if (-not $placed) {
+        $result.AddRange($rule)
+        $result.AddRange($added)
+    }
+    return ($result -join "`n") + "`n"
+}
+
+function Write-Generated([string]$Name, [string]$Text) {
+    $path = Join-Path $workspace $Name
+    [IO.File]::WriteAllText($path, $Text)
+    return $path
+}
+
+function Update-AgentsFile([string]$Rules) {
+    $target = Join-Relative $HomeDir $AgentsFile
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+        "Reply rules: ~/$AgentsFile does not exist, so it got no reply rules block."
+        return
+    }
+    $lines = Split-Line ([IO.File]::ReadAllText($target))
+    $markers = Get-MarkersState $lines
+    if ($markers -eq 'broken') {
+        "Reply rules: ~/$AgentsFile does not hold exactly one begin marker above one end marker of the reply rules block, so it was left alone. Keep one of each, the begin marker first."
+        return
+    }
+    $crlf = $lines.Count -gt 0 -and $lines[0].EndsWith("`r", [StringComparison]::Ordinal)
+    $dropOld = $false
+    $oldLeft = $false
+    if ($markers -eq 'none') {
+        if ((Get-OldSectionCount $lines) -gt 0) {
+            if ((Test-Interactive) -and (Read-YesAnswer "Remove the old sections No AI tells and Plain, common words from ~/$($AgentsFile)? The reply rules block takes their place.")) {
+                $dropOld = $true
+            }
+            else {
+                $oldLeft = $true
+            }
+        }
+        if (-not $DryRun) {
+            $saved = "$AgentsFile.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            Copy-Item -LiteralPath $target -Destination (Join-Relative $HomeDir $saved)
+            "Reply rules: saved ~/$AgentsFile as ~/$saved before adding the block."
+        }
+    }
+    $block = [string[]](@($RulesBegin) + (Get-RulesBody $Rules) + @($RulesEnd))
+    $generated = Write-Generated 'AGENTS.md' (Get-AgentsText $lines $block $dropOld $crlf)
+    Copy-UpstreamFile $generated $AgentsFile
+    if ($oldLeft) {
+        "Reply rules: remove the old sections No AI tells and Plain, common words from ~/$AgentsFile by hand, because the reply rules block at its end replaces them."
+    }
+}
+
+function Update-OutputStyle([string]$Rules) {
+    $generated = Write-Generated 'output-style.md' (Get-OutputStyleText $Rules)
+    if ($OutputStyle -or (Test-Path -LiteralPath (Join-Relative $HomeDir $OutputStyleFile) -PathType Leaf)) {
+        Copy-UpstreamFile $generated $OutputStyleFile
+    }
+    elseif ((Test-Interactive) -and (Read-YesAnswer "Write the reply rules as the Claude Code output style ~/$($OutputStyleFile)?")) {
+        Copy-UpstreamFile $generated $OutputStyleFile
+    }
+    else {
+        "Output style: ~/$OutputStyleFile was not written. Run again with -OutputStyle to write it."
+    }
+}
+
+# Every copy of the reply rules this updater generates, each from the one
+# source in the upstream commit. An upstream without that source gets none.
+function Update-ReplyRule {
+    $source = Join-Relative $script:Tree $ReplyRulesSource
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        return
+    }
+    $rules = [IO.File]::ReadAllText($source).Replace("`r", '')
+    if (-not $rules.EndsWith("`n", [StringComparison]::Ordinal)) {
+        $rules += "`n"
+    }
+    Copy-UpstreamFile (Write-Generated 'claude-ai-profile.md' (Get-ProfileText $rules)) $ProfileFile
+    Update-AgentsFile $rules
+    Update-OutputStyle $rules
+}
+
 function Write-WiringReport {
     if (-not $script:PreviousKnown) {
         'Hook wiring: the previously installed commit is unknown here, so files removed upstream were not detected'
@@ -461,12 +803,14 @@ try {
     "Source: $Source at $($script:Commit)"
     "Home:   $HomeDir"
 
+    Copy-WrittenFileBackup
     Sync-Tree '.agents/hooks' "$InstallDir/hooks"
     Sync-Tree '.agents/plugin' "$InstallDir/plugin"
     Sync-Tree '.agents/instructions' "$InstallDir/instructions"
     Sync-Tree 'global/bin' "$InstallDir/bin"
     Sync-InstalledSkill
     Sync-InstalledSubagent
+    Update-ReplyRule
     Write-WiringReport
     Write-CommitRecord
     Sync-SkillLink

@@ -1,7 +1,7 @@
 """Tests for the Unix shell commands docs/GLOBAL_SETUP.md gives Claude Code.
 
-The commands that move an older user-wide install to the plugins, and the two
-that write the reply rules output style, are read out of the guide and run
+The commands that move an older user-wide install to the plugins, and the one
+that sets the reply rules output style, are read out of the guide and run
 with HOME pointing at a throwaway home, so the guide and what its commands do
 cannot drift apart. No command here starts Claude Code, and no test reads or
 writes the real home directory.
@@ -20,7 +20,7 @@ import pytest
 from tests.conftest import REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS
 
 GUIDE = REPO_ROOT / "docs" / "GLOBAL_SETUP.md"
-REPLY_RULES = REPO_ROOT / ".agents" / "instructions" / "reply-rules.md"
+UPDATER = REPO_ROOT / "global" / "bin" / "update-global.sh"
 BASH = shutil.which("bash")
 MOVE_HEADING = "### Moving Claude Code to the plugins\n"
 CLAUDE_HEADING = "#### Claude Code\n"
@@ -209,16 +209,14 @@ def test_the_move_ends_with_the_install_commands_of_the_claude_code_section():
     assert [command for command in install if "--scope user" not in command and command != "claude plugin list"] == []
 
 
-def test_the_output_style_command_writes_the_front_matter_above_the_reply_rules(tmp_path):
-    home = tmp_path / "home"
-    write(home / ".config" / "agents" / "instructions" / "reply-rules.md", REPLY_RULES.read_text(encoding="utf-8"))
+def test_the_output_style_command_is_the_updater_flag_that_writes_it():
+    # The updater writes the style from the one source, which tools/tests/test_update_global.py proves byte for byte
+    command = one_block(claude_section(), "--output-style")
+    usage = re.search(r"^# Usage: (.*)$", UPDATER.read_text(encoding="utf-8"), re.MULTILINE).group(1)
 
-    result = run(home, one_block(claude_section(), "~/.claude/output-styles/reply-rules.md"))
-
-    assert result.returncode == 0, result.stderr
-    style = (home / ".claude" / "output-styles" / "reply-rules.md").read_text(encoding="utf-8")
-    front_matter = "---\nname: Reply rules\ndescription: The agent-standards reply rules\nkeep-coding-instructions: true\n---\n\n"
-    assert style == front_matter + REPLY_RULES.read_text(encoding="utf-8")
+    assert command == "sh ~/.config/agents/bin/update-global.sh --output-style"
+    assert "[--output-style]" in usage
+    assert "`~/.claude/output-styles/reply-rules.md`" in claude_section()
 
 
 def test_the_output_style_setting_command_keeps_every_other_key(tmp_path):

@@ -7,6 +7,8 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from tests.conftest import HOOKS_DIR, REPO_ROOT
 from tests.process_tree import run_bounded
 
@@ -118,3 +120,38 @@ def test_malformed_json_exits_zero():
 
     assert result.returncode == 0
     assert result.stdout == b""
+
+
+def test_a_question_as_a_numbered_level_four_heading_counts_as_numbered():
+    reply = (
+        "#### 7.1. Should the job delete old copies?\n"
+        "\n"
+        "1. We clean the backup folder, and it keeps every copy today.\n"
+        "2. The old copies fill the disk, which the retention decision in 7 left open.\n"
+        "\n"
+        "##### Recommendation\n"
+        "\n"
+        "Keep the newest seven, because a week covers every restore so far. The minus is less history."
+    )
+
+    assert run(payload(reply)).returncode == 0
+
+
+@pytest.mark.parametrize("heading", ["### 4. Backups, keep them?", "##### 4.2 Keep them?"])
+def test_a_numbered_heading_of_another_level_counts_as_numbered(heading):
+    assert run(payload(heading)).returncode == 0
+
+
+def test_an_unnumbered_question_heading_denies():
+    result = run(payload("#### Should the job delete old copies?"))
+
+    assert result.returncode == 2
+
+
+def test_the_reason_asks_for_a_numbered_level_four_heading_and_subpoints():
+    reason = run(payload("Should we ship today?")).stderr.decode("utf-8")
+
+    assert "level-four heading that opens with its number" in reason
+    assert "next subpoint" in reason
+    assert "the reply rules give a full reply" in reason
+    assert "status tail" not in reason

@@ -136,7 +136,8 @@ def test_semicolon_inside_a_bare_url_is_ignored(tmp_path):
     assert (code, out) == (0, "")
 
 
-def test_tool_only_final_turn_falls_back_to_the_last_prose(tmp_path):
+def test_a_newest_assistant_entry_without_text_is_a_silent_turn_never_an_older_reply(tmp_path):
+    # Given an older reply with a violation, and a newest assistant entry that carries no text
     path = transcript(
         tmp_path,
         assistant("Prose with a semicolon; here."),
@@ -149,7 +150,17 @@ def test_tool_only_final_turn_falls_back_to_the_last_prose(tmp_path):
         },
     )
 
-    code, out, _err = run({"transcript_path": str(path)})
+    # When the payload carries no last_assistant_message
+    result = run({"transcript_path": str(path)})
+
+    # Then the turn counts as silent, and the older reply is not checked again
+    assert result == (0, "", "")
+
+
+def test_a_null_last_assistant_message_reads_the_newest_transcript_entry(tmp_path):
+    path = transcript(tmp_path, assistant("Clean words."), assistant("Prose with a semicolon; here."))
+
+    code, out, _err = run({"transcript_path": str(path), "last_assistant_message": None})
 
     assert code == 0
     assert json.loads(out)["decision"] == "block"
@@ -253,7 +264,8 @@ def test_text_mode_reason_asks_for_a_normal_corrected_reply():
     _code, _out, err = run_text("First clause; second clause.")
 
     assert "normal corrected reply" in err
-    assert "status tail" in err
+    assert "the reply rules give a full reply" in err
+    assert "status tail" not in err
     assert "Correction:" not in err
     assert "write nothing else" not in err
 
@@ -437,11 +449,11 @@ def test_the_payload_field_wins_over_the_transcript(tmp_path):
 
 @pytest.mark.parametrize(
     "message",
-    [None, "", "   ", 42, ["not", "a", "string"]],
-    ids=["null", "empty", "whitespace", "wrong-type", "list"],
+    [None, 42, ["not", "a", "string"]],
+    ids=["null", "wrong-type", "list"],
 )
 def test_an_unusable_payload_field_falls_back_to_the_transcript(tmp_path, message):
-    # Given a payload whose field carries nothing usable
+    # Given a payload whose field carries no string
     path = transcript(tmp_path, assistant("One clause; another clause."))
 
     # When
@@ -449,6 +461,19 @@ def test_an_unusable_payload_field_falls_back_to_the_transcript(tmp_path, messag
 
     # Then the walk still finds the reply
     assert json.loads(out)["decision"] == "block"
+
+
+@pytest.mark.parametrize("message", ["", "   \n"], ids=["empty", "whitespace"])
+def test_a_turn_that_ended_with_no_text_is_never_blocked(tmp_path, message):
+    """The reply rules ask for silence while background work runs, so a silent turn is a valid end."""
+    # Given an earlier reply in the transcript that carries a violation
+    path = transcript(tmp_path, assistant("One clause; another clause."))
+
+    # When the turn itself ended with no text
+    result = run({"transcript_path": str(path), "last_assistant_message": message, "background_tasks": [{"id": "t1", "type": "subagent", "status": "running"}]})
+
+    # Then
+    assert result == (0, "", "")
 
 
 def test_a_subagent_stop_reads_the_subagent_transcript_first(tmp_path):
@@ -724,7 +749,7 @@ def test_a_bold_now_line_reports_both_markers():
 
 @pytest.mark.parametrize("fmt", ["claude", "codex", "plain"])
 def test_the_reason_asks_for_a_normal_corrected_reply(fmt):
-    """A blocked reply is fixed with a normal corrected reply ending with the status tail."""
+    """A blocked reply is fixed with a normal corrected reply in the shape the reply rules give it."""
     if fmt == "plain":
         _code, _out, reason = run_runner(envelope("One clause; another."))
     else:
@@ -732,7 +757,8 @@ def test_the_reason_asks_for_a_normal_corrected_reply(fmt):
         reason = json.loads(out)["reason"]
 
     assert "normal corrected reply" in reason
-    assert "status tail" in reason
+    assert "the reply rules give a full reply" in reason
+    assert "status tail" not in reason
     assert "Correction:" not in reason
     assert "write nothing else" not in reason
     assert "semicolon in " in reason
@@ -1244,7 +1270,8 @@ def test_behind_a_display_fix_a_semicolon_still_blocks_alone(tmp_path):
     assert "em dash (U+2014) in " not in reason
     assert "bold in " not in reason
     assert "normal corrected reply" in reason
-    assert "status tail" in reason
+    assert "the reply rules give a full reply" in reason
+    assert "status tail" not in reason
     assert "Correction:" not in reason
 
 
@@ -1343,8 +1370,8 @@ def test_copilot_agent_stop_blocks_on_the_last_assistant_message(tmp_path):
     path = copilot_events(
         tmp_path,
         {"type": "user.message", "data": {"content": "go"}},
-        copilot_message("A reply " + EM_DASH + " with a dash."),
         copilot_message("", tools=[{"name": "bash"}]),
+        copilot_message("A reply " + EM_DASH + " with a dash."),
     )
 
     code, out = run_copilot({"transcriptPath": str(path), "stop_hook_active": False})
@@ -1354,8 +1381,19 @@ def test_copilot_agent_stop_blocks_on_the_last_assistant_message(tmp_path):
     assert decision["decision"] == "block"
     assert "em dash" in decision["reason"]
     assert "normal corrected reply" in decision["reason"]
-    assert "status tail" in decision["reason"]
+    assert "the reply rules give a full reply" in decision["reason"]
+    assert "status tail" not in decision["reason"]
     assert "Correction:" not in decision["reason"]
+
+
+def test_copilot_agent_stop_treats_a_newest_message_without_text_as_a_silent_turn(tmp_path):
+    path = copilot_events(
+        tmp_path,
+        copilot_message("A reply " + EM_DASH + " with a dash."),
+        copilot_message("", tools=[{"name": "bash"}]),
+    )
+
+    assert run_copilot({"transcriptPath": str(path), "stop_hook_active": False}) == (0, "")
 
 
 def test_copilot_agent_stop_passes_clean_prose(tmp_path):
@@ -1480,7 +1518,7 @@ def test_a_copilot_subagent_report_is_asked_for_again_in_full(tmp_path):
     assert "semicolon in " in reason
     assert "write the whole report again" in reason
     assert "normal corrected reply" in reason
-    assert "status tail" in reason
+    assert "status" not in reason
     assert "Correction:" not in reason
     assert "already on screen" not in reason
 
@@ -1494,7 +1532,7 @@ def test_a_claude_code_subagent_report_is_asked_for_again_in_full():
     assert code == 0
     assert "write the whole report again" in reason
     assert "normal corrected reply" in reason
-    assert "status tail" in reason
+    assert "status" not in reason
     assert "Correction:" not in reason
 
 
@@ -1504,7 +1542,8 @@ def test_a_main_thread_stop_asks_for_a_normal_corrected_reply():
 
     assert code == 0
     assert "normal corrected reply" in reason
-    assert "status tail" in reason
+    assert "the reply rules give a full reply" in reason
+    assert "status tail" not in reason
     assert "Correction:" not in reason
     assert "write the whole report again" not in reason
 

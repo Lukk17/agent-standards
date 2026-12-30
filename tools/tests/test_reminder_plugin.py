@@ -169,13 +169,13 @@ def test_a_newline_escape_in_the_reminder_constant_reads_as_a_line_break(tmp_pat
 
 
 @needs_node
-def test_the_shipped_reminder_reaches_a_root_session_with_its_line_breaks(tmp_path):
+def test_the_shipped_reminder_reaches_a_root_session_whole(tmp_path):
     with_reminder_hook(tmp_path / ".agents" / "hooks")
 
     added = texts(drive(tmp_path, [user_message()])[0]["parts"])
 
     assert added == [canonical_reminder()]
-    assert "\n\nRunning: `running task name` (or: nothing)\n\n~~DONE: " in added[0]
+    assert added[0].endswith("when your instructions do not carry them.")
 
 
 @needs_node

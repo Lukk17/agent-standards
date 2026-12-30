@@ -42,52 +42,40 @@ it before the change ships. A finding in one of those four areas is never closed
    - CI and images: every `uses:` on a 40-character SHA with `# vX.Y.Z`, no `-latest` runner, every image on a tag plus digest, no `:latest`, no Dependabot or Renovate bump config.
    - Repository: no agent scratch or review-findings document, generated files marked `linguist-generated=true`.
 10. Scores. When the project has `.metrics/crap.edn`, read it, `.metrics/dry.edn` and `.metrics/mutate/` with the read tool, the way the `code-reviewer` skill's Step 3 says, and cite the worst scores for the files the diff touches as Critical or Improvement findings. Never run the tools behind them.
-11. Report. Emit the format below and stop. When the caller asks for comments to post on the pull request, also return them as numbered drafts worded by the `review-comments` skill. The Praise section stays in the report and is never posted.
+11. Report. Emit the format below and stop. When the caller asks for comments to post on the pull request, also return them as numbered drafts worded by the `review-comments` skill. What the change got right stays in the verdict of the report and is never posted.
 
-### Severity rubric
+### Severity
 
-| Tier         | Meaning                                                  | Action                  |
-| ------------ | -------------------------------------------------------- | ----------------------- |
-| Critical | Will break production, leak data, or corrupt state       | Must fix before merge   |
-| Major    | Bug, security issue, or significant maintainability hit  | Should fix before merge |
-| Minor    | Style, naming, missing doc, low-impact polish            | Nice to fix             |
-| Praise   | Pattern worth highlighting so the author keeps doing it  | Call out by name        |
+The tiers are the ones the `code-reviewer` skill names, in this order:
+
+- Critical: will break production, leak data, corrupt state, or is a security issue or a breaking change, and must be fixed before merge.
+- Improvements: a bug risk, a quality, structure or performance problem, or a significant maintainability cost, which should be fixed before merge.
+- Nitpicks: formatting, naming and minor style, which are optional.
 
 ### Report format
 
-Emit exactly this shape. Cite `file:line` for every finding. Every fix is concrete enough to apply without follow-up
-questions.
+Emit exactly this shape, in the shape the reply rules give a reply. Open with the verdict, then give one level-three heading for each tier that has findings, each over a list one level deep, and use no table and no heading above level three. Cite `file:line` for every finding, and make every fix concrete enough to apply without follow-up questions.
 
 ```markdown
-# Code Review: <target> (<date>)
+Verdict: approve, or request changes. The blockers by `path/file.ext:LINE`, what the change does, the test and security result, and on an approval the one thing the change got right, in two or three sentences.
 
-## Summary
-| Aspect    | Result                                |
-| --------- | ------------------------------------- |
-| Overall   | Pass / Pass with fixes / Block        |
-| Security  | A to F                                   |
-| Tests     | Adequate / Gaps: <one-line>           |
+### Critical
 
-## Critical
 - `path/file.ext:LINE`: <issue>. Why: <impact>. Fix: <concrete suggestion>.
 
-## Major
+### Improvements
+
 - `path/file.ext:LINE`: ...
 
-## Minor
+### Nitpicks
+
 - `path/file.ext:LINE`: ...
-
-## Praise
-- `path/file.ext:LINE`: <what's good and why it matters>
-
-## Action checklist
-- [ ] <ordered, copy-pasteable items the author can tick off>
 ```
 
 ### Out of scope
 
 - Applying fixes, because you have no edit or write tool and the shell runs read commands only.
-- Redesigning the system. Raise it as Major, propose a direction, and do not redesign.
+- Redesigning the system. Raise it as an Improvement, propose a direction, and do not redesign.
 - Style debates the codebase already settled.
 
 ### Skills to load on demand

@@ -223,7 +223,10 @@ The first denial stops the chain. Later hooks are not run.
 
 `question_numbering_check.py` runs at order 30 on the OpenCode and Kilo Code
 runner only. It denies with exit 2 when the newest assistant prose holds a
-question line that is not numbered. It declares `HOOK_TEXT_EVENT = False`, so
+question line that is not numbered. A question written as a heading counts by
+the number after its heading marks, so `#### 7.1. Should the job delete old copies?`
+passes, as the Questions section of the reply rules asks, and the status block
+lines are never read as questions. It declares `HOOK_TEXT_EVENT = False`, so
 it never sees `experimental.text.complete`. Claude Code, Codex, and GitHub
 Copilot call hooks with their own formats and do not run this hook unless it
 is wired there, which it is not.
@@ -286,7 +289,7 @@ the table below is what this repo wires today. Each cell names the event in that
 | `markdown_lint_check.py` | `PostToolUse` on `Edit`, `Write`, `MultiEdit` | not wired | not wired |
 | `claude/standards-advisory-check/standards_advisory_check.py` | `PostToolUse` on `Edit`, `Write`, `MultiEdit` | not wired | not wired |
 | `copilot/prompt-reminder/prompt_reminder.py` | not wired | not wired | `userPromptTransformed` |
-| `claude/preflight-reminder/preflight_reminder.py` | `SessionStart`, `UserPromptSubmit` | not wired | not wired |
+| `claude/preflight-reminder/preflight_reminder.py` | `SessionStart` | not wired | not wired |
 | `claude/background-subagent-reminder/background_subagent_reminder.py` | `SessionStart` | not wired | not wired |
 | `claude/subagent-reminder/subagent_reminder.py` | `SubagentStart` | not wired | not wired |
 
@@ -309,11 +312,12 @@ Kilo Code and `ctx.session.get` on 2.x, then adds one text, on 1.x and Kilo Code
 each user message through `chat.message`, on 2.x as a system part on each model request through the session `context`
 hook:
 
-- A root session gets the main-thread reminder, the same text Codex and Copilot inject on every prompt, ending with the status block. The plugin
+- A root session gets the main-thread reminder, the same text Codex and Copilot inject on every prompt, which points at the reply rules and carries no status block. The plugin
   holds no copy of it: it reads the `REMINDER` constant of
   [.agents/hooks/copilot/prompt-reminder/prompt_reminder.py](../.agents/hooks/copilot/prompt-reminder/prompt_reminder.py) at run time, from the
-  hooks directory this project runs, and adds nothing when that file or that constant is not there. On 2.x it follows
-  the reply rules.
+  hooks directory this project runs, and adds nothing when that file or that constant is not there. The reply rules
+  themselves reach a root session's system prompt, on 1.x and Kilo Code through `experimental.chat.system.transform`
+  and on 2.x through the session `context` hook, as step 3 of [GLOBAL_SETUP.md](GLOBAL_SETUP.md#step-3-the-always-on-instructions) describes.
 - A session with a `parentID` gets the subagent text, `SUBAGENT_TEXT` in
   [.agents/plugin/hooks.js](../.agents/plugin/hooks.js), and never the reminder.
 - A session the lookup cannot read gets neither.
@@ -331,7 +335,10 @@ reader to delegate, and a subagent told that turns its own task away. The subage
 no-write rules belong to the main thread and tells the subagent to do the work itself.
 Claude Code and Codex inject the subagent text on
 `SubagentStart` and Copilot on `subagentStart`, each as `additionalContext`. Claude Code carries the reminder on
-`UserPromptSubmit` and `SessionStart`, and its hooks reference names tool events as the ones that fire inside a
+`SessionStart` only. It is not wired on `UserPromptSubmit`, because Claude Code also runs that event on "A background
+subagent reporting back to the session that started it" and on "A message another session sends to your main
+conversation" ([hooks, UserPromptSubmit](https://code.claude.com/docs/en/hooks#userpromptsubmit), read 2026-12-30), so
+the reminder would arrive on turns the user never typed. Its hooks reference names tool events as the ones that fire inside a
 subagent, so the reminder is not expected to reach a Claude Code subagent. That last point is read from the reference
 and not measured. Codex does run `UserPromptSubmit` for the message that starts a subagent: live run 36163866070
 recorded the reminder in a docs-architect rollout, right after the subagent text. Its payload carries `agent_id` only
@@ -372,12 +379,12 @@ The formatting check blocks a reply that is already on screen. Claude Code shows
 system reminder so it understands why it must continue" ([hooks](https://code.claude.com/docs/en/hooks)), and Codex
 "automatically creates a new continuation prompt that acts as a new user prompt, using your `reason` as that prompt
 text" ([hooks](https://learn.chatgpt.com/docs/hooks)). The reason lists what it found and asks for a normal corrected
-reply with every violation fixed, ending with the status tail. Every format uses that same wording for a reply on
+reply with every violation fixed, in the shape the reply rules give a full reply. Every format uses that same wording for a reply on
 screen. A subagent's reply is not on screen: it is the report its caller receives, and the subagent's next reply
 replaces it. Live run 36176881215 recorded the cost on Copilot, where the corrected turn became the whole task result
 and the main thread never read the subagent's report. A stop payload naming `SubagentStop`, or carrying `agent_id` or
 Copilot's `agentId`, therefore gets a reason that asks for the whole report again as a normal corrected reply with
-every violation fixed, ending with the status tail. None of the wiring this repository ships sends a subagent's reply to the check any more, because reply style is checked on the main thread only: Claude Code wires no `SubagentStop`, Codex's `Stop` and Copilot's `agentStop` are the main thread's events, and the OpenCode 2.x runner hands a child session no assistant text. The subagent reason stays for wiring a user adds by hand.
+every violation fixed. None of the wiring this repository ships sends a subagent's reply to the check any more, because reply style is checked on the main thread only: Claude Code wires no `SubagentStop`, Codex's `Stop` and Copilot's `agentStop` are the main thread's events, and the OpenCode 2.x runner hands a child session no assistant text. The subagent reason stays for wiring a user adds by hand.
 
 Where a surface can rewrite what the user sees, the hook fixes the mechanical markers itself and blocks only on what
 is left. `fix_prose` turns a dash into a comma with clean spacing (a hyphen in a digit range such as `3-5`), strips
@@ -424,6 +431,8 @@ flag is trusted to arrive: the hook keeps a counter of blocks in a row per sessi
 counter whenever a stop is allowed. A payload with no session id cannot be counted and blocks as before, which the
 agent's own override bounds: "After 8 consecutive `block` continuations, the CLI overrides the hook and ends the turn
 anyway". Claude Code documents the same cap of 8 for its `Stop`.
+
+On Claude Code the check reads the reply from the `Stop` payload, where "The `last_assistant_message` field contains the text content of Claude's final response", and falls back to the transcript only when that field is missing or not text. It allows every stop that carries `stop_hook_active`, which "is `true` when Claude Code is already continuing as a result of a stop hook" ([hooks, Stop input](https://code.claude.com/docs/en/hooks#stop-input), read 2026-12-30), and a turn that ended with no text, because the reply rules have the main thread stay silent while background work runs. `task_list_sync.py` guards its own `Stop` the same way: it allows a stop that carries `stop_hook_active`, and a stop with no text while the payload's `background_tasks` list is not empty, so a silent turn is never forced to report an open task. The same section documents that field: "Stop hooks receive `stop_hook_active`, `last_assistant_message`, `background_tasks`, and `session_crons`", and "The `background_tasks` and `session_crons` arrays let hooks distinguish "session is done" from "session is paused waiting for background work to wake it back up". Both arrays are present when the task registry is reachable and are empty when nothing is in flight or scheduled." A payload without the list, such as one from another agent, never gets the exemption.
 
 The Copilot CLI also runs the hooks a project wires in `.claude/settings.json`. This repository wires none there any more, because Claude Code takes every hook as a plugin, so the rest of this section holds for a project that keeps such a wiring of its own, and whether the CLI runs a Claude Code hook plugin is not measured. The JetBrains plugin does not: its bundled agent
 hardcodes `.github/hooks/**/*.json` and rejects PascalCase event names. Measured on Copilot CLI 1.0.81 in the sandbox

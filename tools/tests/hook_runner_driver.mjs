@@ -22,6 +22,7 @@
 //       {"kind": "todo", "input": {"todos": [...]}},
 //       {"kind": "context", "sessionID": "...", "system": [...], "options": {...},
 //        "frozen": true, "getters": true, "throwing": true, "runs": 2},
+//       {"kind": "system", "sessionID": "...", "system": [...]},
 //       {"kind": "lookups"},
 //       {"kind": "fetches"},
 //       {"kind": "write", "path": "relative/name.py", "content": "..."},
@@ -45,7 +46,10 @@
 // "unreadable" when they throw on read. A fetches
 // step answers {"ok": true, "limits": [...]} with the limit each
 // session.messages call asked for so far, null for a call that asked for the
-// whole history.
+// whole history. A system step hands the 1.x and Kilo Code
+// experimental.chat.system.transform hook the system strings it names, none
+// when absent, and answers {"ok": true, "system": [...]} with the strings the
+// plugin left.
 //
 // session.get resolves an id listed in "sessions" to that object, bare or
 // wrapped in { data } when "wrapped" is true, and throws for an id listed as
@@ -231,6 +235,15 @@ for (const step of job.steps) {
     const options = step.throwing ? "unreadable" : event.options ? { ...event.options } : null
 
     results.push({ ok: true, system: event.system, options })
+    continue
+  }
+
+  if (step.kind === "system") {
+    const output = { system: step.system ?? [] }
+    const callback = hooks["experimental.chat.system.transform"]
+
+    if (typeof callback === "function") await callback({ sessionID: step.sessionID, model: {} }, output)
+    results.push({ ok: true, system: output.system })
     continue
   }
 

@@ -2,12 +2,12 @@
 name: markdown-writer
 description: 'Human-facing markdown: README structure, voice without AI tells, diagrams, badges. Use when the user says "fix my README" or "this reads like AI wrote it". Not for an ADR, use `architecture-decision-records`.'
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Markdown Writer
 
-Rules for writing and repairing markdown a human reads: README files, docs landing pages, contributor guides, technical posts. Machine-facing markdown keeps its own conventions and is out of scope.
+Rules for writing and repairing markdown a human reads: README files, docs landing pages, contributor guides, technical posts. Machine-facing markdown keeps its own conventions and is out of scope, and a reply to the user in the chat follows the reply rules in `.agents/instructions/reply-rules.md` or `~/.config/agents/instructions/reply-rules.md`.
 
 ---
 

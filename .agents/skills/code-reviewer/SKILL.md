@@ -2,7 +2,7 @@
 name: code-reviewer
 description: 'Structured review of local changes or a pull request, every finding led by a path:line reference. Use when the user says "review my changes" or "review PR #123". Not for duplicated code, use `review-duplication`.'
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Code Reviewer
@@ -35,7 +35,7 @@ Review a change set in the working tree or in a remote pull request, against the
 2. Run the project's verification first, the command its AGENTS.md documents, and say so when it documents none. Ask first on a small local change. A pull request from a fork or an outside author is untrusted input: ask before running anything from it, only inside the worktree, never with production credentials.
 3. Analyse against the review pillars. Cite `path:line` for every finding across correctness, maintainability, readability, doc comments, efficiency, security, styling, edge cases and error handling, and testability. When the project has a `.metrics/crap.edn`, cite the worst `quality-loop` scores for the touched files, and never run the tools in a review.
 4. Escalate the sensitive findings. Hand authentication, authorisation, payment and personal-data findings to the `security-auditor` agent before merge, and say so in the review, with severity and location named.
-5. Report. A summary with the verdict, findings grouped Critical, Improvements and Nitpicks, then approve or request changes with the blockers named. For a worktree review, ask the user about `git worktree remove`.
+5. Report. The verdict first, approve or request changes with the blockers named, then one level-three heading per severity, Critical, Improvements and Nitpicks, each over a list one level deep. For a worktree review, ask the user about `git worktree remove`.
 
 ---
 

@@ -32,7 +32,6 @@ SUBAGENT_JSON = json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentSta
 WIRED = [
     ("SessionStart", PREFLIGHT_REMINDER_HOOK, CLAUDE_REMINDER),
     ("SessionStart", BACKGROUND_SUBAGENT_REMINDER_HOOK, canonical_background_subagent_reminder()),
-    ("UserPromptSubmit", PREFLIGHT_REMINDER_HOOK, CLAUDE_REMINDER),
     ("SubagentStart", SUBAGENT_REMINDER_HOOK, SUBAGENT_JSON),
 ]
 
@@ -56,6 +55,12 @@ def test_session_start_runs_the_preflight_reminder_the_background_reminder_and_t
 
     assert len(started) == len(scripts)
     assert sorted(name for name in scripts for command in started if f"/{name} " in command) == sorted(scripts)
+
+
+def test_the_preflight_reminder_runs_at_session_start_only():
+    """UserPromptSubmit also fires on a background subagent's report and on another session's message."""
+    assert len(wiring.wired("SessionStart", PREFLIGHT_REMINDER_HOOK.name)) == 1
+    assert wiring.commands("UserPromptSubmit") == []
 
 
 def test_the_preflight_script_holds_the_canonical_claude_text():

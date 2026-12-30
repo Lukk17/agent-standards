@@ -808,7 +808,7 @@ verify_claude_plugins() {
     assert_json_at "the standards advisory runs after an edit in every project, for the same reason" "$CLAUDE_WIRING" \
       '[.hooks.PostToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/standards_advisory_check.py --format claude"))' "the plugin wiring"
     assert_json_at "the reminders, the formatting check and the task list come from their plugins too" "$CLAUDE_WIRING" \
-      '([.hooks.UserPromptSubmit[].hooks[].command] | any(contains("/preflight_reminder.py"))) and ([.hooks.SubagentStart[].hooks[].command] | any(contains("/subagent_reminder.py"))) and ([.hooks.SessionStart[].hooks[].command] | any(contains("/background_subagent_reminder.py"))) and ([.hooks.Stop[].hooks[].command] | any(contains("/no_ai_markers_check.py"))) and ([.hooks.TaskCreated[].hooks[].command] | any(contains("/task_list_sync.py")))' "the plugin wiring"
+      '([.hooks.SessionStart[].hooks[].command] | any(contains("/preflight_reminder.py"))) and ([.hooks.UserPromptSubmit[]?.hooks[].command] | any(contains("/preflight_reminder.py")) | not) and ([.hooks.SubagentStart[].hooks[].command] | any(contains("/subagent_reminder.py"))) and ([.hooks.SessionStart[].hooks[].command] | any(contains("/background_subagent_reminder.py"))) and ([.hooks.Stop[].hooks[].command] | any(contains("/no_ai_markers_check.py"))) and ([.hooks.TaskCreated[].hooks[].command] | any(contains("/task_list_sync.py")))' "the plugin wiring"
   }
 }
 

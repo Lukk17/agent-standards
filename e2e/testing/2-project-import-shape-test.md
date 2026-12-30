@@ -283,10 +283,10 @@ jq -e '[.plugins[] | select(.name == "hook-preflight-gate") | .hooks.PreToolUse[
 
 Expect exit 0.
 
-Claude Code also injects the gate text on every prompt, which is the advisory half of the same rule.
+Claude Code also injects the gate text once at session start, which is the advisory half of the same rule. It is not wired on a prompt, because that event also fires when a background subagent reports.
 
 ```bash
-jq -e '[.plugins[] | select(.name == "hook-preflight-reminder") | .hooks.UserPromptSubmit[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_reminder.py"))' "$HOME/.claude/plugins/marketplaces/agent-standards/.claude-plugin/marketplace.json"
+jq -e '[.plugins[] | select(.name == "hook-preflight-reminder") | .hooks] | (.[0].SessionStart[].hooks[].command | contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_reminder.py")) and (.[0] | has("UserPromptSubmit") | not)' "$HOME/.claude/plugins/marketplaces/agent-standards/.claude-plugin/marketplace.json"
 ```
 
 Expect exit 0.

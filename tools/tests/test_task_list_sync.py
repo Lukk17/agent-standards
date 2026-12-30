@@ -418,6 +418,42 @@ def test_the_loop_guard_stops_a_second_block(project):
     assert result == (0, "", "")
 
 
+RUNNING_SUBAGENT = {"id": "task-9", "type": "subagent", "status": "running", "description": "fix the build", "agent_type": "python-pro"}
+
+
+def test_a_silent_turn_while_a_background_task_runs_may_end(project):
+    # Given an item still in progress, the turn ending with no text, and a subagent still running
+    (project / TASK_LIST).write_text("- [in progress] task-001: Fix the build\n", encoding="utf-8")
+
+    # When
+    result = run(project, "stop", payload={"last_assistant_message": "", "background_tasks": [RUNNING_SUBAGENT]})
+
+    # Then
+    assert result == (0, "", "")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"last_assistant_message": "Done for now.", "background_tasks": [RUNNING_SUBAGENT]},
+        {"last_assistant_message": "", "background_tasks": []},
+        {"last_assistant_message": "  \n", "background_tasks": "not a list"},
+        {"background_tasks": [RUNNING_SUBAGENT]},
+    ],
+    ids=["text-while-work-runs", "silent-with-nothing-running", "background-tasks-not-a-list", "no-message-field"],
+)
+def test_any_other_end_with_an_unfinished_item_still_blocks(project, fields):
+    # Given an item still in progress
+    (project / TASK_LIST).write_text("- [in progress] task-001: Fix the build\n", encoding="utf-8")
+
+    # When
+    code, out, err = run(project, "stop", payload=fields)
+
+    # Then
+    assert (code, err) == (0, "")
+    assert json.loads(out)["decision"] == "block"
+
+
 def test_a_line_that_is_not_a_task_never_counts_as_unfinished(project):
     (project / TASK_LIST).write_text(
         "- [todo] task-001: Unknown status\nplain prose about open work\n", encoding="utf-8"

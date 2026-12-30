@@ -764,7 +764,7 @@
       "name": "agent-agent-engineer",
       "source": "./.claude/agents/agent-engineer",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"fix this skill\", \"add a subagent\", \"why did the hook block that\" or \"check what this agent tool supports\". Writes and repairs skills, subagent definitions, preflight hooks, MCP server blocks and AGENTS.md files, and does the web research the main thread is gated from running. Not for long-form human documentation, use `docs-architect`.",
       "category": "agent",
       "author": {
@@ -833,7 +833,7 @@
       "name": "agent-api-documenter",
       "source": "./.claude/agents/api-documenter",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"document this API\", \"write the OpenAPI spec\" or \"our API docs are out of date\". Writes OpenAPI 3.1 or 3.2, GraphQL SDL, AsyncAPI and developer-portal prose with working examples, the error catalogue, auth flows and the versioning policy, editing only spec and documentation files. Not for designing the contract itself, use `backend-architect`.",
       "category": "agent",
       "author": {
@@ -970,7 +970,7 @@
       "name": "agent-code-reviewer",
       "source": "./.claude/agents/code-reviewer",
       "strict": false,
-      "version": "1.2.1",
+      "version": "1.3.0",
       "description": "Use when the user says \"review my changes\", \"review PR #123\" or \"is this ready to merge\", and after any code change before it merges. Runs a severity-tagged review across correctness, security, performance, architecture and tests, read-only, and reports every finding with a file and line citation. Not for a threat model or a full security assessment, use `security-auditor`.",
       "category": "agent",
       "author": {
@@ -1175,7 +1175,7 @@
       "name": "agent-docs-architect",
       "source": "./.claude/agents/docs-architect",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"write the architecture manual\", \"document how this system works\" or \"we need an onboarding guide\". Reads the actual code and its git history, captures why the system is built the way it is, and organises long-form documentation for each audience, with the documentation as the deliverable. Not for API reference docs, use `api-documenter`.",
       "category": "agent",
       "author": {
@@ -1208,7 +1208,7 @@
       "name": "agent-e2e-runner",
       "source": "./.claude/agents/e2e-runner",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"run this capability spec\", \"run the e2e sweep\" or \"check spec X against the live stack\". Executes exactly one end-to-end capability spec against a running stack and returns its Verdict and Result summary, so a main session can fan a sweep out across many specs, and never adds or edits a test. Not for writing or fixing tests, use `test-automator`.",
       "category": "agent",
       "author": {
@@ -1478,7 +1478,7 @@
       "name": "agent-legal-advisor",
       "source": "./.claude/agents/legal-advisor",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"draft our privacy policy\", \"write the terms of service\", \"we need a cookie policy\" or \"draft a DPA\". Drafts compliance documents for a qualified attorney to review, never legal advice, tuned for EU and UK GDPR, CCPA and CPRA, LGPD, Polish UODO rules, COPPA, CAN-SPAM and CASL. Not for a technical compliance gap analysis, use `security-auditor`.",
       "category": "agent",
       "author": {
@@ -1609,7 +1609,7 @@
       "name": "agent-project-manager",
       "source": "./.claude/agents/project-manager",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"write a ticket for this\", \"split this epic\", \"add acceptance criteria\" or \"reconcile the board with the repo\". Turns a vague ask into tracked items with testable acceptance criteria, triages a backlog, and checks a Jira board or a GitHub milestone against what the repository holds, never touching product code. Not for cutting a release, use `release-manager`.",
       "category": "agent",
       "author": {
@@ -1745,7 +1745,7 @@
       "name": "agent-release-manager",
       "source": "./.claude/agents/release-manager",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"cut a release\", \"write the release notes\", \"what version is next\" or \"are we ready to tag\". Chooses the version, assembles notes from merged pull requests, checks the dependency and deployment gates, prepares the tag and records what shipped, never pushing or tagging without per-action approval. Not for the pipeline itself, use `devops-automator`.",
       "category": "agent",
       "author": {
@@ -1781,7 +1781,7 @@
       "name": "agent-security-auditor",
       "source": "./.claude/agents/security-auditor",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"threat model this\", \"is this auth flow safe\" or \"run a security assessment\", and before any auth, payment or sensitive-data change ships. Covers STRIDE and attack trees, secure coding on backend and frontend, and compliance gap analysis, read-only, returning findings and remediation guidance. Not for a general review of a change, use `code-reviewer`.",
       "category": "agent",
       "author": {
@@ -1814,7 +1814,7 @@
       "name": "agent-seo-content-marketer",
       "source": "./.claude/agents/seo-content-marketer",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"plan our content strategy\", \"write an SEO article\", \"fix the meta tags\" or \"audit this page for SEO\". Covers the whole pipeline from strategy through writing, keywords, metadata and content structure to an E-E-A-T audit, with the content and audits as the deliverable and application code untouched. Not for legal pages, use `legal-advisor`.",
       "category": "agent",
       "author": {
@@ -1879,7 +1879,7 @@
       "name": "agent-ui-ux-designer",
       "source": "./.claude/agents/ui-ux-designer",
       "strict": false,
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "Use when the user says \"design this flow\", \"lay out this screen\", \"plan the user research\" or \"what do these interview notes tell us\". Works in two modes, UX research to understand the user and interaction design to shape the flow, and produces specs and rationale a framework agent implements. Not for design tokens and the component library, use `design-system-architect`.",
       "category": "agent",
       "author": {
@@ -2378,7 +2378,7 @@
     {
       "name": "code-reviewer",
       "source": "./.agents/skills/code-reviewer",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Structured review of local changes or a pull request, every finding led by a path:line reference. Use when the user says \"review my changes\" or \"review PR #123\". Not for duplicated code, use `review-duplication`.",
       "category": "skill",
       "author": {
@@ -2666,7 +2666,7 @@
     {
       "name": "git-workflow",
       "source": "./.agents/skills/git-workflow",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "description": "Git practice: branching, conventional commits, merge versus rebase, pull request content, line endings. Use when the user says \"write the commit message\" or \"merge or rebase here\". Not for releases, use `github-ops`.",
       "category": "skill",
       "author": {
@@ -3002,7 +3002,7 @@
     {
       "name": "markdown-writer",
       "source": "./.agents/skills/markdown-writer",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Human-facing markdown: README structure, voice without AI tells, diagrams, badges. Use when the user says \"fix my README\" or \"this reads like AI wrote it\". Not for an ADR, use `architecture-decision-records`.",
       "category": "skill",
       "author": {
@@ -3386,7 +3386,7 @@
     {
       "name": "review-comments",
       "source": "./.agents/skills/review-comments",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Wording and posting of pull request review comments and of replies to them. Use when the user says \"draft review comments for PR #123\" or \"reply to the review on my PR\". Not for PR descriptions, use `git-workflow`.",
       "category": "skill",
       "author": {
@@ -3710,7 +3710,7 @@
     {
       "name": "hook-task-list-sync",
       "source": "./.agents/hooks/task-list-sync",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "description": "Mirrors the session task list into tasks.md at the project root, puts it back in context after a compaction, and stops a turn that leaves tasks open.",
       "category": "hook",
       "author": {
@@ -3789,7 +3789,7 @@
     {
       "name": "hook-no-ai-markers-check",
       "source": "./.agents/hooks/no-ai-markers-check",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "description": "Checks a finished reply for em dashes, en dashes and other machine-writing markers, and shows the corrected text.",
       "category": "hook",
       "author": {
@@ -3907,8 +3907,8 @@
     {
       "name": "hook-preflight-reminder",
       "source": "./.agents/hooks/claude/preflight-reminder",
-      "version": "1.0.1",
-      "description": "The PREFLIGHT reminder at session start and on every prompt, naming the owning skills and subagents first and ending each reply with the status block.",
+      "version": "2.0.0",
+      "description": "The short PREFLIGHT reminder at session start, naming the owning skills and subagents first, delegating by default, answering questions first, and pointing at the reply rules.",
       "category": "hook",
       "author": {
         "name": "Łukasz Sarna",
@@ -3936,25 +3936,14 @@
               }
             ]
           }
-        ],
-        "UserPromptSubmit": [
-          {
-            "hooks": [
-              {
-                "type": "command",
-                "timeout": 10,
-                "command": "cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(command -v python3 || command -v python) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/preflight_reminder.py ; exit 0"
-              }
-            ]
-          }
         ]
       }
     },
     {
       "name": "hook-background-subagent-reminder",
       "source": "./.agents/hooks/claude/background-subagent-reminder",
-      "version": "1.0.1",
-      "description": "The session-start note to check a background subagent every 10 minutes against how long its task should take.",
+      "version": "1.1.0",
+      "description": "The session-start note to compare a background subagent with how long its task should take when it reports or the user asks.",
       "category": "hook",
       "author": {
         "name": "Łukasz Sarna",

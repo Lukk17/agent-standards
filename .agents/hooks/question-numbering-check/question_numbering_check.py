@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Blocks a reply that asks the user an unnumbered question.
 
+The Numbers and Questions sections of .agents/instructions/reply-rules.md set
+the shape: every question is a level-four heading that opens with its number,
+such as `#### 7.1. Should the job delete old copies?`, and a question about a
+subject that already has a number is that number's next subpoint. A numbered
+line or a numbered heading of any level counts as numbered. The status block
+and its separator are never questions.
+
 Runner (--format plain) only. The contract at
 https://github.com/Lukk17/agent-standards/blob/master/docs/hooks-contract.md
 defines one envelope as JSON on stdin. On `tool.execute.before` the prose comes
@@ -20,18 +27,21 @@ CONTRACTS = frozenset({3})
 
 FENCE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 INLINE_CODE_RE = re.compile(r"``[^\n]+?``|`[^`\n]*`")
+HEADING_MARK_RE = re.compile(r"^#{1,6}\s+")
 NUMBERED_RE = re.compile(r"^\d+(\.\d+)*([.)]\s|\s)", re.IGNORECASE)
 QUESTION_WORD_RE = re.compile(r"^Question \d+", re.IGNORECASE)
 STATUS_LINE_RE = re.compile(
-    r"^\s*(Running:|Done:|NOW:|Next:|Then:|Waiting on:)", re.IGNORECASE
+    r"^\s*(Running:|Done:|~~DONE:|NOW:|Next:|Then:|Waiting on:)", re.IGNORECASE
 )
 SEPARATOR_RE = re.compile(r"^\s*(-{2,}|_{2,}|\*{2,})\s*$")
 
 REASON = (
     "Question numbering violation in your last reply. Every question to the user "
-    "must be numbered, one continuous sequence per conversation, with subpoints "
-    "like 13.1. Send a normal corrected reply with the fixed questions as normal "
-    "numbered lines, ending with the status tail."
+    "gets a level-four heading that opens with its number and ends with a question "
+    "mark, such as 7.1. Should the job delete old copies? Keep one sequence for the "
+    "whole conversation, and put a question about a subject that already has a "
+    "number under that number as its next subpoint. Send the corrected reply in the "
+    "shape the reply rules give a full reply."
 )
 
 
@@ -74,7 +84,7 @@ def _is_question(line: str) -> bool:
 
 
 def _is_numbered(line: str) -> bool:
-    stripped = line.strip()
+    stripped = HEADING_MARK_RE.sub("", line.strip(), count=1)
 
     return bool(NUMBERED_RE.match(stripped) or QUESTION_WORD_RE.match(stripped))
 

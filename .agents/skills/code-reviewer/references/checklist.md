@@ -10,7 +10,7 @@ Run it before sending the review, to confirm the review itself was done properly
 - [ ] Every pillar was considered, including doc comments.
 - [ ] The standards checklist ran over every section the diff touches, and every instance was reported.
 - [ ] Every finding cites `path:line`.
-- [ ] Findings are grouped by severity, not listed flat.
+- [ ] Findings sit under one level-three heading per severity, each over a list one level deep.
 - [ ] Auth, payment, and sensitive-data findings were escalated to the `security-auditor` agent.
-- [ ] The conclusion states approve or request changes, and names the blockers.
+- [ ] The report opens with the verdict, approve or request changes, and names the blockers.
 - [ ] For a remote pull request reviewed in a worktree, the user was asked about removing it.

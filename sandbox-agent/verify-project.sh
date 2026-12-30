@@ -432,8 +432,8 @@ verify_claude() {
       '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude") and endswith("; exit 0") and (contains("subprocess.DEVNULL") | not))' "the plugin wiring"
     assert_json_at "the gate matcher covers every writing tool, the PowerShell tool and both web tools" "$CLAUDE_WIRING" \
       '[.hooks.PreToolUse[].matcher] | any(type == "string" and test("Edit") and test("Write") and test("MultiEdit") and test("NotebookEdit") and test("Bash") and test("PowerShell") and test("WebFetch") and test("WebSearch"))' "the plugin wiring"
-    assert_json_at "the gate text is injected on every prompt, by its reminder hook" "$CLAUDE_WIRING" \
-      '[.hooks.UserPromptSubmit[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_reminder.py"))' "the plugin wiring"
+    assert_json_at "the gate text is injected once at session start, never on a prompt, by its reminder hook" "$CLAUDE_WIRING" \
+      '([.hooks.SessionStart[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_reminder.py"))) and ([.hooks.UserPromptSubmit[]?.hooks[].command] | any(contains("/preflight_reminder.py")) | not)' "the plugin wiring"
     assert_json_at "the subagent supervision text is injected at session start, by its reminder hook" "$CLAUDE_WIRING" \
       '[.hooks.SessionStart[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/background_subagent_reminder.py"))' "the plugin wiring"
     assert_json_at "a subagent is told to do its task itself when it starts, by its reminder hook" "$CLAUDE_WIRING" \

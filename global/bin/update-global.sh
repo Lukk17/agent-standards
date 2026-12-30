@@ -8,23 +8,36 @@
 #              are refreshed, and none is ever added. A file is removed only when
 #              the previously installed commit shipped it and the new one no
 #              longer does. Afterwards the skill links in ~/.config/codex/skills
-#              of that home are brought in step with the shared skills. Nothing
-#              under ~/.claude is written: Claude Code takes its skills,
-#              subagents and hooks as plugins, and an install made before them
-#              is only named, with a pointer to its migration.
-# Usage: sh update-global.sh [--dry-run] [--source PATH|URL] [--home-dir DIR]
+#              of that home are brought in step with the shared skills. From the
+#              one source of the reply rules it generates the reply rules block in
+#              ~/.config/agents/AGENTS.md, the claude.ai profile text beside the
+#              rules, and, only with --output-style, on a yes, or when the file is
+#              there already, the Claude Code output style. The first time it
+#              adds the block it saves AGENTS.md as AGENTS.md.bak-<time>, and it
+#              takes out the old writing sections only after a yes. When
+#              AGENTS_BACKUP_DIR is set, or a folder is given at the prompt, it
+#              first copies the two things it writes outside the upstream copies,
+#              ~/.config/agents/AGENTS.md and ~/.claude/output-styles, there.
+#              Nothing else under ~/.claude is written: Claude Code takes its skills, subagents and hooks as
+#              plugins, and an install made before them is only named, with a
+#              pointer to its migration.
+# Usage: sh update-global.sh [--dry-run] [--output-style] [--source PATH|URL] [--home-dir DIR]
 # Options:
 #   --dry-run       List what would change and write nothing.
+#   --output-style  Write ~/.claude/output-styles/reply-rules.md without asking.
 #   --source VALUE  A local clone, read at its HEAD commit, or a URL to clone.
 #                   Default: https://github.com/Lukk17/agent-standards.git
 #   --home-dir DIR  The home directory that holds the install. Default: $HOME.
 #   -h, --help      Print this help and exit.
+# Environment:
+#   AGENTS_BACKUP_DIR  A folder that gets a copy of ~/.config/agents/AGENTS.md
+#                      and ~/.claude/output-styles before the update.
 # Exit codes:
 #   0  Updated, or the dry run listed what it would do.
-#   1  No install was found, the install predates ~/.config/agents, or a git
-#      step failed.
+#   1  No install was found, the install predates ~/.config/agents, a git
+#      step failed, or the backup could not be written.
 #   2  Bad arguments, or a required command is missing.
-# Requires: a POSIX sh, git, tar, find, cmp, sort, awk, mktemp.
+# Requires: a POSIX sh, git, tar, find, cmp, sort, awk, mktemp, date, uname, tail.
 # -----------------------------------------------------------------------------
 set -eu
 
@@ -49,8 +62,24 @@ readonly SKILL_LINK_HOOK='hooks/claude/sync-skill-links/sync_skill_links.py'
 readonly WIRING_ADVICE='Take it in with the one-line command that writes the hook file of Codex or Copilot, under "Per-agent setup" in docs/GLOBAL_SETUP.md, run against a new temporary copy.'
 readonly CLAUDE_HOME_DIR='.claude'
 readonly CLAUDE_HOOK_MARKER='.config/agents/hooks/'
+readonly REPLY_RULES_SOURCE='.agents/instructions/reply-rules.md'
+readonly AGENTS_FILE="$INSTALL_DIR/AGENTS.md"
+readonly PROFILE_FILE="$INSTALL_DIR/instructions/claude-ai-profile.md"
+readonly OUTPUT_STYLE_FILE="$CLAUDE_HOME_DIR/output-styles/reply-rules.md"
+readonly RULES_BEGIN='<!-- BEGIN agent-standards reply rules, generated from .agents/instructions/reply-rules.md, edit that file and run the updater -->'
+readonly RULES_END='<!-- END agent-standards reply rules -->'
+# The sections of the reply rules the claude.ai profile leaves out, separated by colons.
+readonly PROFILE_LEFT_OUT='When to write:Status block'
+# The sections of ~/.config/agents/AGENTS.md the reply rules block replaces, separated by colons.
+readonly OLD_WRITING_SECTIONS='No AI tells:Plain, common words'
+readonly BACKUP_VARIABLE='AGENTS_BACKUP_DIR'
+# The files and folders under the home directory the backup copies: what this
+# updater writes that is not an upstream copy.
+readonly BACKUP_ITEMS="$AGENTS_FILE $CLAUDE_HOME_DIR/output-styles"
+readonly BACKUP_ENV_FILE='.config/environment.d/61-agents-backup.conf'
 
 dry_run=0
+output_style=0
 source_ref=$UPSTREAM_URL
 home_dir=${HOME:-}
 workspace=''
@@ -88,6 +117,7 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case $1 in
       --dry-run) dry_run=1 ;;
+      --output-style) output_style=1 ;;
       --source)
         [ $# -ge 2 ] || die '--source needs a value' 2
         source_ref=$2
@@ -114,7 +144,7 @@ parse_args() {
 }
 
 require_commands() {
-  for required in git tar find cmp sort awk mktemp; do
+  for required in git tar find cmp sort awk mktemp date uname tail; do
     command -v "$required" >/dev/null 2>&1 || die "required command not found: $required" 2
   done
 }
@@ -359,6 +389,279 @@ update_subagents() {
   done
 }
 
+ask_yes() {
+  printf '%s [y/N] ' "$1"
+  read -r ask_answer || ask_answer=''
+
+  case $ask_answer in
+    y|Y|yes|Yes|YES) return 0 ;;
+  esac
+
+  return 1
+}
+
+interactive() {
+  [ "$dry_run" -eq 0 ] && [ -t 0 ]
+}
+
+# The folder a typed answer names, with a leading ~ read as the home directory.
+expand_folder() {
+  # shellcheck disable=SC2088  # the answer holds a literal ~, which is what this pattern matches
+  case $1 in
+    '~') printf '%s' "$home_dir" ;;
+    '~/'*) printf '%s/%s' "$home_dir" "${1#'~/'}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The folder a value names as an absolute path: a leading ~ read as the home
+# directory, and a relative path read against the current directory.
+absolute_folder() {
+  absolute_value=$(expand_folder "$1")
+
+  case $absolute_value in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) absolute_value=$(pwd)/$absolute_value ;;
+  esac
+
+  printf '%s' "$absolute_value"
+}
+
+# Offers to keep the backup folder for the next runs: in environment.d on
+# Linux, which macOS does not read, so there the user is told what to export.
+save_backup_folder() {
+  if [ "$(uname -s)" = Darwin ]; then
+    printf 'Backup: to use %s on the next runs, add export %s="%s" to your shell profile.\n' "$1" "$BACKUP_VARIABLE" "$1"
+    return 0
+  fi
+
+  ask_yes "Save $1 as $BACKUP_VARIABLE in ~/$BACKUP_ENV_FILE for the next runs?" || return 0
+
+  backup_value=$1
+  # shellcheck disable=SC2016  # environment.d expands ${HOME} itself, so it is written as is
+  case $backup_value in
+    "$home_dir"/*) backup_value='${HOME}'${backup_value#"$home_dir"} ;;
+  esac
+
+  mkdir -p "$(dirname "$home_dir/$BACKUP_ENV_FILE")"
+  printf '%s=%s\n' "$BACKUP_VARIABLE" "$backup_value" >"$home_dir/$BACKUP_ENV_FILE"
+  printf 'Backup: saved %s in ~/%s.\n' "$BACKUP_VARIABLE" "$BACKUP_ENV_FILE"
+}
+
+backup_written_files() {
+  backup_dir=${AGENTS_BACKUP_DIR:-}
+  backup_asked=0
+
+  if [ -z "$backup_dir" ]; then
+    interactive || return 0
+    printf 'Backup: copy ~/%s and ~/%s first? Folder for the copy (Enter skips): ' "$AGENTS_FILE" "$CLAUDE_HOME_DIR/output-styles"
+    read -r backup_dir || backup_dir=''
+    [ -n "$backup_dir" ] || return 0
+    backup_asked=1
+  fi
+
+  backup_dir=$(absolute_folder "$backup_dir")
+  backup_found=''
+  for backup_item in $BACKUP_ITEMS; do
+    [ -e "$home_dir/$backup_item" ] && backup_found="$backup_found $backup_item"
+  done
+
+  backup_target=$backup_dir/agents-$(date +%Y%m%d-%H%M%S)
+
+  if [ -z "$backup_found" ]; then
+    printf 'Backup: neither ~/%s nor ~/%s exists, so nothing was copied.\n' "$AGENTS_FILE" "$CLAUDE_HOME_DIR/output-styles"
+  elif [ "$dry_run" -eq 1 ]; then
+    printf 'Backup: would copy%s from ~ to %s.\n' "$backup_found" "$backup_target"
+  else
+    for backup_item in $backup_found; do
+      backup_parent=$backup_target/$(dirname "$backup_item")
+      mkdir -p "$backup_parent" || die "could not create the backup folder $backup_parent"
+      cp -pR "$home_dir/$backup_item" "$backup_parent/" || die "could not back up ~/$backup_item to $backup_parent"
+    done
+    printf 'Backup: copied%s from ~ to %s.\n' "$backup_found" "$backup_target"
+  fi
+
+  [ "$backup_asked" -eq 0 ] || save_backup_folder "$backup_dir"
+}
+
+# The claude.ai profile text: the reply rules without their title and without
+# the sections PROFILE_LEFT_OUT names, with no blank line at either end.
+write_profile() {
+  awk -v left_out="$PROFILE_LEFT_OUT" '
+    BEGIN {
+      count = split(left_out, names, ":")
+      for (i = 1; i <= count; i++) left["### " names[i]] = 1
+    }
+    NR == 1 && /^# / { next }
+    /^(#|##|###) / { skipping = ($0 in left) }
+    skipping { next }
+    { kept[++total] = $0 }
+    END {
+      first = 1
+      while (first <= total && kept[first] == "") first++
+      last = total
+      while (last >= first && kept[last] == "") last--
+      for (i = first; i <= last; i++) print kept[i]
+    }
+  ' "$1" >"$2"
+}
+
+write_output_style() {
+  {
+    printf '%s\n' '---' 'name: Reply rules' 'description: The agent-standards reply rules' 'keep-coding-instructions: true' '---' ''
+    cat "$1"
+  } >"$2"
+}
+
+# The reply rules block: the rules without their title line and the blank
+# lines after it, between the two markers.
+write_rules_block() {
+  {
+    printf '%s\n' "$RULES_BEGIN"
+    awk 'NR == 1 && /^# / { title = 1; next } title && $0 == "" { next } { title = 0; print }' "$1"
+    printf '%s\n' "$RULES_END"
+  } >"$2"
+}
+
+# Whether file $1 holds no reply rules markers (none), exactly one begin marker
+# above one end marker (one), or anything else (broken), a carriage return at
+# the end of a line left out.
+markers_state() {
+  awk -v begin="$RULES_BEGIN" -v end="$RULES_END" '
+    { sub(/\r$/, "") }
+    $0 == begin { begins++; if (!first_begin) first_begin = NR }
+    $0 == end { ends++; if (!first_end) first_end = NR }
+    END {
+      if (begins + ends == 0) print "none"
+      else if (begins == 1 && ends == 1 && first_begin < first_end) print "one"
+      else print "broken"
+    }
+  ' "$1"
+}
+
+# The number of headings in file $1 that OLD_WRITING_SECTIONS names.
+old_sections_count() {
+  awk -v old_sections="$OLD_WRITING_SECTIONS" '
+    BEGIN {
+      count = split(old_sections, names, ":")
+      for (i = 1; i <= count; i++) old["### " names[i]] = 1
+    }
+    { sub(/\r$/, "") }
+    $0 in old { found++ }
+    END { print found + 0 }
+  ' "$1"
+}
+
+# AGENTS.md with the block in file $1: in place of the block it already holds,
+# else, when drop_old is 1, in place of the sections OLD_WRITING_SECTIONS
+# names, else at the end. Every line the block adds ends as the file's own
+# first line does, with or without a carriage return.
+write_agents_file() {
+  awk -v block_file="$1" -v begin="$RULES_BEGIN" -v end="$RULES_END" -v old_sections="$OLD_WRITING_SECTIONS" -v drop_old="$4" -v crlf="$5" '
+    BEGIN {
+      eol = crlf ? "\r\n" : "\n"
+      while ((getline line < block_file) > 0) block = block line eol
+      count = split(old_sections, names, ":")
+      for (i = 1; i <= count; i++) old["### " names[i]] = 1
+    }
+    function put_block() {
+      if (!placed) printf "%s", block
+      placed = 1
+    }
+    function put_rule() {
+      printf "%s---%s%s", eol, eol, eol
+    }
+    {
+      plain = $0
+      sub(/\r$/, "", plain)
+    }
+    plain == begin { put_block(); in_block = 1; next }
+    in_block { if (plain == end) in_block = 0; next }
+    plain ~ /^(#|##|###) / {
+      if (drop_old && (plain in old)) {
+        if (!placed) { put_block(); put_rule() }
+        dropping = 1
+        next
+      }
+      dropping = 0
+    }
+    dropping { next }
+    { print }
+    END {
+      if (!placed) { put_rule(); printf "%s", block }
+    }
+  ' "$2" >"$3"
+}
+
+update_agents_file() {
+  agents_target=$home_dir/$AGENTS_FILE
+
+  if [ ! -f "$agents_target" ]; then
+    printf 'Reply rules: ~/%s does not exist, so it got no reply rules block.\n' "$AGENTS_FILE"
+    return 0
+  fi
+
+  agents_markers=$(markers_state "$agents_target")
+
+  if [ "$agents_markers" = broken ]; then
+    printf 'Reply rules: ~/%s does not hold exactly one begin marker above one end marker of the reply rules block, so it was left alone. Keep one of each, the begin marker first.\n' "$AGENTS_FILE"
+    return 0
+  fi
+
+  write_rules_block "$workspace/reply-rules.md" "$workspace/rules-block.md"
+  agents_crlf=$(awk 'NR == 1 { print (/\r$/ ? 1 : 0); exit }' "$agents_target")
+  agents_drop_old=0
+  agents_old_left=0
+
+  if [ "$agents_markers" = none ]; then
+    if [ "$(old_sections_count "$agents_target")" -gt 0 ]; then
+      if interactive && ask_yes "Remove the old sections No AI tells and Plain, common words from ~/$AGENTS_FILE? The reply rules block takes their place."; then
+        agents_drop_old=1
+      else
+        agents_old_left=1
+      fi
+    fi
+
+    if [ "$dry_run" -eq 0 ]; then
+      agents_saved=$AGENTS_FILE.bak-$(date +%Y%m%d-%H%M%S)
+      cp -p "$agents_target" "$home_dir/$agents_saved"
+      printf 'Reply rules: saved ~/%s as ~/%s before adding the block.\n' "$AGENTS_FILE" "$agents_saved"
+    fi
+  fi
+
+  write_agents_file "$workspace/rules-block.md" "$agents_target" "$workspace/AGENTS.md" "$agents_drop_old" "${agents_crlf:-0}"
+  put_file "$workspace/AGENTS.md" "$AGENTS_FILE"
+
+  if [ "$agents_old_left" -eq 1 ]; then
+    printf 'Reply rules: remove the old sections No AI tells and Plain, common words from ~/%s by hand, because the reply rules block at its end replaces them.\n' "$AGENTS_FILE"
+  fi
+}
+
+update_output_style() {
+  write_output_style "$workspace/reply-rules.md" "$workspace/output-style.md"
+
+  if [ "$output_style" -eq 1 ] || [ -f "$home_dir/$OUTPUT_STYLE_FILE" ]; then
+    put_file "$workspace/output-style.md" "$OUTPUT_STYLE_FILE"
+  elif interactive && ask_yes "Write the reply rules as the Claude Code output style ~/$OUTPUT_STYLE_FILE?"; then
+    put_file "$workspace/output-style.md" "$OUTPUT_STYLE_FILE"
+  else
+    printf 'Output style: ~/%s was not written. Run again with --output-style to write it.\n' "$OUTPUT_STYLE_FILE"
+  fi
+}
+
+# Every copy of the reply rules this updater generates, each from the one
+# source in the upstream commit. An upstream without that source gets none.
+update_reply_rules() {
+  [ -f "$tree/$REPLY_RULES_SOURCE" ] || return 0
+
+  tr -d '\r' <"$tree/$REPLY_RULES_SOURCE" >"$workspace/reply-rules.md"
+  [ -z "$(tail -c 1 "$workspace/reply-rules.md")" ] || printf '\n' >>"$workspace/reply-rules.md"
+  write_profile "$workspace/reply-rules.md" "$workspace/claude-ai-profile.md"
+  put_file "$workspace/claude-ai-profile.md" "$PROFILE_FILE"
+  update_agents_file
+  update_output_style
+}
+
 report_wiring() {
   if [ "$old_known" -eq 0 ]; then
     printf 'Hook wiring: the previously installed commit is unknown here, so files removed upstream were not detected\n'
@@ -492,9 +795,11 @@ main() {
   printf 'Source: %s at %s\n' "$source_ref" "$commit"
   printf 'Home:   %s\n' "$home_dir"
 
+  backup_written_files
   update_tooling
   update_skills
   update_subagents
+  update_reply_rules
   report_wiring
   record_commit
   sync_skill_links

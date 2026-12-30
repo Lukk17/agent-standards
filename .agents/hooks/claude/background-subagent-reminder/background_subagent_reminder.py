@@ -18,11 +18,10 @@ import sys
 from pathlib import Path
 
 SUPERVISION_TEXT = (
-    "When you launch a background subagent, note how long its task should take and schedule a recurring "
-    "check every 10 minutes while any subagent runs. At each check compare its running time and "
-    "latest output with that expectation. Leave it alone unless it is far over (for example 30 minutes "
-    "on a task that should take 1) or clearly looping, then ask it for status or stop it and tell "
-    "the user why."
+    "When you launch a background subagent, note how long its task should take. When it reports, or when "
+    "the user asks about it, compare its running time and latest output with that expectation. Leave it "
+    "alone unless it is far over (for example 30 minutes on a task that should take 1) or clearly looping, "
+    "then ask it for status or stop it and tell the user why."
 )
 
 

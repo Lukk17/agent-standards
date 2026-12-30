@@ -232,7 +232,7 @@ Unix shell:
 [ -e ~/.config/agents/AGENTS.md ] || cp "$src/global/AGENTS.md.example" ~/.config/agents/AGENTS.md
 ```
 
-Then make the copy yours. Neither the install nor `update-global.sh` or `update-global.ps1` ever writes this file once it exists: the updaters refresh only the `hooks`, `plugin`, `instructions`, `bin`, `skills` and `agents` folders under `~/.config/agents`, so your changes survive every update, and a later change to the template reaches you only when you take it in yourself with the commands below.
+Then make the copy yours. The install never writes this file once it exists, and `update-global.sh` and `update-global.ps1` change one part of it only: the reply rules block, the lines from `<!-- BEGIN agent-standards reply rules` to `<!-- END agent-standards reply rules -->`, which they generate again from the reply rules on every run. Everything outside the two marker lines survives every update, and a later change to the rest of the template reaches you only when you take it in yourself with the commands below. The one exception is the first update that adds the block to a file that still holds the template's old sections `### No AI tells` and `### Plain, common words`: it first saves the file as `AGENTS.md.bak-` and the date and time beside it, and takes those two sections out only after you answer yes in a run with a terminal. A run with no terminal adds the block at the end and prints a line that names the two sections to remove by hand. Change the reply rules in `.agents/instructions/reply-rules.md` of the repository, never between the markers, because the next update replaces that text.
 
 Delete the template's own note at the top, the paragraph that starts with "This is a template". Unix shell, which keeps the previous version as `AGENTS.md.bak` beside it:
 
@@ -294,7 +294,13 @@ PowerShell:
 Select-String -Path $HOME\.config\agents\AGENTS.md -Pattern 'new words'
 ```
 
-The reply rules stay a separate file, `~/.config/agents/instructions/reply-rules.md`, and are never merged into `AGENTS.md`. A project loads its own copy through the `instructions` key of `opencode.json` on OpenCode 1.x and Kilo Code. OpenCode 2.x before 2.0.30 ignores that key, 2.x expands neither an `@path` line nor a markdown link in `AGENTS.md`, and it replaces the whole base prompt when an agent's `system` names a file, so the plugin adds the rules itself there: on every model request it pushes the project's `.agents/instructions/reply-rules.md`, or this global copy when the project has none, as one more system part, which keeps the built-in prompt, unless a system part already carries them. It skips a session whose `parentID` marks it as a subagent, because only the main thread's reply reaches the user, and a session it cannot place still gets the rules. Measured with OpenCode 2.0.26. OpenCode 2.0.30 and later load the files the `instructions` key names into every session themselves, subagents included, so the plugin takes that copy out of a subagent's request and adds no second copy to a main-thread one. Measured with OpenCode 2.0.28 and 2.4.2 on 2026-11-26. On OpenCode 1.x and Kilo Code the `instructions` key loads the rules into every agent, subagents included, and that stays as it is. On Claude Code no plugin and no hook loads the reply rules. They come from your own output style, a file in `~/.claude/output-styles` whose body is the text of `reply-rules.md`, which reaches the main conversation only, as [the Claude Code section](#claude-code) shows with the commands. They stay out of `AGENTS.md` there too, because a Claude Code subagent loads the same CLAUDE.md hierarchy as the main conversation, `~/.claude/CLAUDE.md` and the `AGENTS.md` it imports included, unless its definition sets `omitClaudeMd: true` ([sub-agents](https://code.claude.com/docs/en/sub-agents), "What loads at startup"), so any rule placed there reaches subagents too. On Codex and Copilot nothing loads the reply rules: the reminder each of them prints on every prompt carries the status block, the one part of the rules every reply needs.
+The reply rules have one source, `.agents/instructions/reply-rules.md` of this repository, and every other copy is generated from it. The updater writes the file `~/.config/agents/instructions/reply-rules.md`, the block in `~/.config/agents/AGENTS.md`, the claude.ai profile text and, when you ask for it, the Claude Code output style, as [Updating the global installation](#updating-the-global-installation) describes. The template already holds the block, so a new install has it from the first copy.
+
+The block puts the rules in front of every agent that reads the shared `AGENTS.md`, which each section below links into its agent. That includes Kilo Code, Codex and Copilot, which loaded the rules from no file before. The cost is that a subagent reads them too, because these agents give a subagent the same instruction file. On Claude Code a subagent loads the same CLAUDE.md hierarchy as the main conversation, `~/.claude/CLAUDE.md` and the `AGENTS.md` it imports included, unless its definition sets `omitClaudeMd: true` ([sub-agents](https://code.claude.com/docs/en/sub-agents), "What loads at startup").
+
+A project loads its own copy through the `instructions` key of `opencode.json` on OpenCode 1.x and Kilo Code, and that key loads the rules into every agent, subagents included. On OpenCode 1.x and Kilo Code the plugin also adds the rules through the `experimental.chat.system.transform` hook, which hands it the system prompt of each model request as a list of strings, with the session it belongs to. It adds the project's `.agents/instructions/reply-rules.md`, or the global copy when the project has none, to a main-thread request that carries neither that file nor the block with the same text, and never to a subagent's. Measured in the source of OpenCode 1.19.6 and Kilo Code 7.9.0, `packages/opencode/src/session/llm/request.ts`, which calls that hook before every request. OpenCode 2.x before 2.0.30 ignores the `instructions` key, 2.x expands neither an `@path` line nor a markdown link in `AGENTS.md`, and it replaces the whole base prompt when an agent's `system` names a file, so the plugin adds the rules itself there: on every model request it pushes the project's `.agents/instructions/reply-rules.md`, or the global copy when the project has none, as one more system part, which keeps the built-in prompt, unless a system part already carries them, as the file or as the block. It skips a session whose `parentID` marks it as a subagent, and a session it cannot place still gets the rules. Measured with OpenCode 2.0.26. OpenCode 2.0.30 and later load the files the `instructions` key names into every session themselves, subagents included, so the plugin takes that copy out of a subagent's request and adds no second copy to a main-thread one. Measured with OpenCode 2.0.28 and 2.4.2 on 2026-11-26.
+
+On Claude Code the block arrives through `~/.claude/CLAUDE.md`, which imports `AGENTS.md`. The output style is a second route that reaches the main conversation only, and it repeats the rules the block already gives, so the updater writes it only when you ask, as [the Claude Code section](#claude-code) shows. On Codex and Copilot the reminder each of them prints on every prompt points at the rules, and the block carries them.
 
 ---
 
@@ -605,16 +611,16 @@ Select-String -Path $HOME\.claude\settings.json -Pattern 'config/agents/hooks/' 
 
 Keep no MCP server at user scope. MCP at user scope is stored in `~/.claude.json`, and a plugin installed with the user scope is on in every project, so install no `mcp-<server>` plugin and no `mcp-all` with the user scope either. None of the bundles above carries a server. Declare each server, `context7` included, in the project that uses it, as its `mcp-<server>` plugin installed with `--scope project`, as [Adding a server to Claude Code](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md#adding-a-server-to-claude-code) describes with the commands.
 
-Give Claude Code the reply rules through an output style of your own. No plugin and no hook loads them. An output style is a markdown file in `~/.claude/output-styles`, whose instructions Claude Code sends "with every request", and it reaches the main conversation only: "Other subagents run their own system prompt, so styles don't change how they respond" ([output styles](https://code.claude.com/docs/en/output-styles), "How output styles work", read 2026-11-24). That is where the rules belong, because only the main thread's reply reaches you. The text to copy is `.agents/instructions/reply-rules.md` of this repository, which the shared folder holds as `~/.config/agents/instructions/reply-rules.md`. Write the style file with its front matter above that text. `keep-coding-instructions: true` keeps Claude Code's own software engineering instructions beside the style. Unix shell:
+Claude Code gets the reply rules from the block in `~/.config/agents/AGENTS.md`, which the import above loads. An output style can carry them too, and it is optional. An output style is a markdown file in `~/.claude/output-styles`, whose instructions Claude Code sends "with every request", and it reaches the main conversation only: "Other subagents run their own system prompt, so styles don't change how they respond" ([output styles](https://code.claude.com/docs/en/output-styles), "How output styles work", read 2026-11-24). It repeats the rules the block already gives, so it helps only where `~/.claude/CLAUDE.md` does not import `AGENTS.md`. The updater writes it as `~/.claude/output-styles/reply-rules.md` when you run it with `--output-style`, or `-OutputStyle` in PowerShell, or answer yes to its question, and refreshes it on every run once the file exists. Its front matter names it `Reply rules`, and `keep-coding-instructions: true` keeps Claude Code's own software engineering instructions beside the style. Unix shell:
 
 ```bash
-mkdir -p ~/.claude/output-styles && { printf '%s\n' '---' 'name: Reply rules' 'description: The agent-standards reply rules' 'keep-coding-instructions: true' '---' ''; cat ~/.config/agents/instructions/reply-rules.md; } > ~/.claude/output-styles/reply-rules.md
+sh ~/.config/agents/bin/update-global.sh --output-style
 ```
 
 PowerShell:
 
 ```powershell
-New-Item -ItemType Directory -Force $HOME\.claude\output-styles | Out-Null; Set-Content -Path $HOME\.claude\output-styles\reply-rules.md -Value (@('---', 'name: Reply rules', 'description: The agent-standards reply rules', 'keep-coding-instructions: true', '---', '') + (Get-Content $HOME\.config\agents\instructions\reply-rules.md))
+pwsh -NoProfile -File $HOME\.config\agents\bin\update-global.ps1 -OutputStyle
 ```
 
 Make it the style of every project by setting `outputStyle` in `~/.claude/settings.json`, where "A project's own settings files take precedence over that value" (same page, "Change your output style"). The command keeps every other key of the file. Unix shell:
@@ -629,7 +635,11 @@ PowerShell 7.4 or later:
 python -c 'import json,pathlib;p=pathlib.Path.home()/".claude/settings.json";s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};s["outputStyle"]="Reply rules";p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")'
 ```
 
-Check it in a new session with `/output-style`, which lists `Reply rules (current)`, measured with Claude Code 2.1.325. To use it in one session only, run `/output-style Reply rules` there instead. The style file is your own copy: no update refreshes it, so write it again when the reply rules change upstream.
+Check it in a new session with `/output-style`, which lists `Reply rules (current)`, measured with Claude Code 2.1.325. To use it in one session only, run `/output-style Reply rules` there instead.
+
+Claude Code on the web runs in a cloud machine that has none of your files. [`global/cloud/setup-claude-user.sh`](https://github.com/Lukk17/agent-standards/blob/master/global/cloud/setup-claude-user.sh) gives it the rules: paste it into the setup script field of one of your own cloud environments. The vendor documents this route under "Add personal preferences without committing to the repo": "add a setup script that writes `~/.claude/CLAUDE.md` for preferences you'd rather not put in a shared repository. Claude Code loads that file as user instructions in the session" ([cloud environments](https://code.claude.com/docs/en/cloud-environments#add-personal-preferences-without-committing-to-the-repo), read 2026-12-30). The script downloads `.agents/instructions/reply-rules.md` from `master` on raw.githubusercontent.com and writes it as the same marked block into `~/.claude/CLAUDE.md`, replacing the block on a later run and keeping every other line. The script writes nothing when the download fails or its first line is not `# Reply rules`, such as an error page. As a second try it writes the output style and sets `outputStyle` in `~/.claude/settings.json`, only when the key is missing or already names `Reply rules`, so a style you chose stays. That page says nothing about whether a cloud session reads `~/.claude/settings.json` or `~/.claude/output-styles`, so that second route is unverified. The page also says "if the script exits non-zero, the session fails to start", so the script always exits 0, and a download that fails writes nothing. Check it in the next cloud session with `/context`, which lists `/root/.claude/CLAUDE.md` under Memory files, the check the same page gives.
+
+The claude.ai website and apps take personal instructions in one text field: "Under "Instructions" (or "Instructions for Claude" in the older Settings layout), describe your instructions", and "Any instructions you add here will be applied to all of your conversations with Claude" ([personalization features](https://support.claude.com/en/articles/10185728-use-claude-s-personalization-features), read 2026-12-30). The updater writes the text for that field as `~/.config/agents/instructions/claude-ai-profile.md`: the reply rules without their title and without the sections When to write and Status block, which a chat with no subagents has no use for. Paste the file's content into the field. That page gives no length limit for the field, so whether the full text fits is unverified.
 
 A project's own skills live in that project's `.claude/skills/<skill-name>/SKILL.md`, in a real folder that you commit, and a personal skill of yours in `~/.claude/skills/<skill-name>/`. Never make `.claude/skills` a link to `.agents/skills`. That folder holds the agent-standards skills for the other agents, and Claude Code loads a skill in a skills folder and a plugin skill of the same name side by side, "because plugin skills are namespaced as `/plugin-name:skill-name`" (skills docs, "Resolve skills that share a name"), so the link would list every agent-standards skill twice.
 
@@ -756,9 +766,9 @@ interactive Codex session and trust them, or every changed hook, the reminder in
 0.156.1 ran the unchanged `Stop` hook, skipped the edited reminder hook, and ran it only with
 `--dangerously-bypass-hook-trust`.
 
-The two reminder commands print JSON whose `additionalContext` carries the line breaks as `\n` escapes. The POSIX
-`command` prints it with `printf '%s\n'` rather than `echo`, because `dash`, the `sh` on Debian and Ubuntu, turns
-`\n` inside an `echo` argument into a raw newline and breaks the JSON. Codex also runs `UserPromptSubmit` for the
+The two reminder commands print JSON. The POSIX `command` prints it with `printf '%s\n'` rather than `echo`, because
+`dash`, the `sh` on Debian and Ubuntu, turns a `\n` inside an `echo` argument into a raw newline, which breaks the JSON
+the moment the text carries one. Codex also runs `UserPromptSubmit` for the
 message that starts a subagent, and only then puts an `agent_id` key in the payload, so both reminder commands first
 look for `"agent_id"` on standard input and print nothing when they find it.
 
@@ -771,8 +781,8 @@ look for `"agent_id"` on standard input and print nothing when they find it.
           {
             "type": "command",
             "statusMessage": "Preflight gate",
-            "command": "grep -F '\"agent_id\"' >/dev/null || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered list, plain lines only, keeping every blank line:\\n\\nRunning: `running task name` (or: nothing)\\n\\n~~DONE: older finished task~~\\n~~DONE: most recent finished task~~\\n\\nNOW: what is being done right now\\n\\nNext: the next task\\nThen: the task after that\\n\\nWaiting on: what you wait for (or: nothing)\\n\\nWhen several tasks run, list each name in backticks on the Running line, separated by commas.\"}}'",
-            "commandWindows": "if (-not [Console]::In.ReadToEnd().Contains(\"`\"agent_id`\"\")) { echo '{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered list, plain lines only, keeping every blank line:\\n\\nRunning: `running task name` (or: nothing)\\n\\n~~DONE: older finished task~~\\n~~DONE: most recent finished task~~\\n\\nNOW: what is being done right now\\n\\nNext: the next task\\nThen: the task after that\\n\\nWaiting on: what you wait for (or: nothing)\\n\\nWhen several tasks run, list each name in backticks on the Running line, separated by commas.\"}}' }; exit 0"
+            "command": "grep -F '\"agent_id\"' >/dev/null || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.\"}}'",
+            "commandWindows": "if (-not [Console]::In.ReadToEnd().Contains(\"`\"agent_id`\"\")) { echo '{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.\"}}' }; exit 0"
           }
         ]
       }
@@ -1109,8 +1119,8 @@ script call and the `; exit 0` on every `powershell` one are what make a missing
     "sessionStart": [
       {
         "type": "command",
-        "bash": "printf '%s\\n' '{\"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered list, plain lines only, keeping every blank line:\\n\\nRunning: `running task name` (or: nothing)\\n\\n~~DONE: older finished task~~\\n~~DONE: most recent finished task~~\\n\\nNOW: what is being done right now\\n\\nNext: the next task\\nThen: the task after that\\n\\nWaiting on: what you wait for (or: nothing)\\n\\nWhen several tasks run, list each name in backticks on the Running line, separated by commas.\"}'",
-        "powershell": "echo '{\"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered list, plain lines only, keeping every blank line:\\n\\nRunning: `running task name` (or: nothing)\\n\\n~~DONE: older finished task~~\\n~~DONE: most recent finished task~~\\n\\nNOW: what is being done right now\\n\\nNext: the next task\\nThen: the task after that\\n\\nWaiting on: what you wait for (or: nothing)\\n\\nWhen several tasks run, list each name in backticks on the Running line, separated by commas.\"}'"
+        "bash": "printf '%s\\n' '{\"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.\"}'",
+        "powershell": "echo '{\"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.\"}'"
       },
       {
         "type": "command",
@@ -1379,7 +1389,7 @@ Remove all three before you install the plugins. Claude Code loads a personal sk
    claude plugin list
    ```
 
-The install merges into `~/.claude/settings.json` and keeps the hooks and keys of your own. Give Claude Code the reply rules through an output style next, as [the Claude Code section](#claude-code) shows. A project that still holds a `.claude/skills` link, a `.claude/agents` tree or a `hooks` block from an older import moves the same way, with the commands under [Moving Claude Code to the plugins](https://github.com/Lukk17/agent-standards/blob/master/docs/AGENTS-UPDATE.md#moving-claude-code-to-the-plugins) in the update guide.
+The install merges into `~/.claude/settings.json` and keeps the hooks and keys of your own. The reply rules reach Claude Code through the block in `~/.config/agents/AGENTS.md`, and [the Claude Code section](#claude-code) shows the optional output style. A project that still holds a `.claude/skills` link, a `.claude/agents` tree or a `hooks` block from an older import moves the same way, with the commands under [Moving Claude Code to the plugins](https://github.com/Lukk17/agent-standards/blob/master/docs/AGENTS-UPDATE.md#moving-claude-code-to-the-plugins) in the update guide.
 
 ---
 
@@ -1568,7 +1578,7 @@ writes into your repository, and they are unaffected by anything here.
 ### Updating the global installation
 
 One command updates everything the install put into the shared folder and the directories of Codex and Copilot. It clones a temporary copy of this repository,
-reads the files of its newest commit, updates your install from them, prints what it did, and deletes the copy. It writes nothing under `~/.claude`: the Claude Code plugins update through the marketplace, as [Updating the Claude Code plugins](#updating-the-claude-code-plugins) below shows.
+reads the files of its newest commit, updates your install from them, prints what it did, and deletes the copy. Under `~/.claude` it writes only the optional reply rules output style: the Claude Code plugins update through the marketplace, as [Updating the Claude Code plugins](#updating-the-claude-code-plugins) below shows.
 PowerShell:
 
 ```powershell
@@ -1601,9 +1611,11 @@ What it changes:
   `keep`. One that never came from upstream is reported as `skip` and left alone.
 - A hook file upstream moved or removed stays in place when your own wiring, `~/.config/codex/hooks.json`, `~/.config/codex/config.toml`, a hook file in `~/.config/copilot/hooks` or `~/.copilot/hooks`, or a `hooks` block an older install left in `~/.claude/settings.json`, still names it. It is reported as `keep (still wired)`, and a `WARNING` line at the end says that hook stays on the old copy until you take the new wiring in.
 - A skill upstream renamed, such as `security-review`, now `application-security-review`, moves to its new name.
+- The reply rules copies are generated again from the one source, `.agents/instructions/reply-rules.md` of the new commit: the claude.ai profile text `~/.config/agents/instructions/claude-ai-profile.md`, and the block between the reply rules markers in `~/.config/agents/AGENTS.md`, which carries the rules without their title line. The first run on a file that has no block yet saves it as `AGENTS.md.bak-` and the date and time, then puts the block in place of the old sections `### No AI tells` and `### Plain, common words` after a yes, or at the end of the file with a line naming those sections when the answer is no or the run has no terminal. A later run replaces only the text between the markers, with the file's own line endings. A file that does not hold exactly one begin marker above one end marker is left alone with a line that says so, and a missing `AGENTS.md` gets no block.
+- The Claude Code output style `~/.claude/output-styles/reply-rules.md` is written with `--output-style` or `-OutputStyle`, after a yes to the question an interactive run asks, or when the file is already there. Otherwise a line names the flag that writes it.
 - The new commit is written to `~/.config/agents/.upstream-commit`.
 - [The skill link hook](#the-skill-link-hook) runs last, so a skill removed upstream loses its link in the Codex skills folder now. A dry run skips it.
-- Nothing under `~/.claude` is written. `~/.claude/settings.json` is only read. When the home still holds the skill links, the subagent copies or the `hooks` block of an install made before the plugins, a line starting `Claude Code:` names them and points at [Moving Claude Code to the plugins](#moving-claude-code-to-the-plugins).
+- Nothing else under `~/.claude` is written. `~/.claude/settings.json` is only read. When the home still holds the skill links, the subagent copies or the `hooks` block of an install made before the plugins, a line starting `Claude Code:` names them and points at [Moving Claude Code to the plugins](#moving-claude-code-to-the-plugins).
 
 It never touches the files listed under [Files no update touches](#files-no-update-touches). When upstream changed the
 hook wiring of Codex or Copilot since the recorded commit, the summary names the changed files and prints the `git diff` command that
@@ -1614,6 +1626,18 @@ trust the hooks again, because "changed hooks are marked for review and skipped 
 ([hooks docs](https://learn.chatgpt.com/codex/hooks)).
 
 An install still in `~/.agents` stops the updater with an error that points at [Migrating from ~/.agents](#migrating-from-agents).
+
+Before it changes anything, the updater can copy the two things it writes that are not upstream copies, `~/.config/agents/AGENTS.md` and `~/.claude/output-styles`, into a folder of your choice. Set `AGENTS_BACKUP_DIR` to that folder, and every run copies them, under their paths from your home directory, into a new subfolder named `agents-` and the date and time, such as `agents-20261230-071500`. A leading `~` and a relative path are read as your home directory and the current directory. A copy that fails stops the update with exit code 1 before anything is written. When the variable is not set and the run has a terminal, the updater asks for a folder, and Enter skips the copy. After a copy it offers to remember the folder: on Linux in `~/.config/environment.d/61-agents-backup.conf`, which your session reads at the next login, and on Windows as a user environment variable. macOS reads no `environment.d` file, so there the updater prints the line to add to your shell profile, such as `~/.zprofile`, instead: `export AGENTS_BACKUP_DIR="$HOME/backups/agents"`. A run with no terminal, such as one from a script, asks nothing and copies nothing unless the variable is set. A dry run prints the copy it would make. Unix shell, with your own folder in place of the example:
+
+```bash
+AGENTS_BACKUP_DIR=~/backups/agents sh ~/.config/agents/bin/update-global.sh
+```
+
+PowerShell:
+
+```powershell
+$env:AGENTS_BACKUP_DIR = "$HOME\backups\agents"; pwsh -NoProfile -File $HOME\.config\agents\bin\update-global.ps1
+```
 
 To see what an update would do first, run it as a dry run. It prints the same list and writes nothing. PowerShell:
 
@@ -1748,8 +1772,8 @@ When it names a directory, the plugins you installed are read from that clone, u
 
 #### Files no update touches
 
-Never refreshed, on purpose, because they become yours the moment you install them: `~/.config/agents/AGENTS.md`, `~/.claude/settings.json`,
-`~/.claude/CLAUDE.md`, `~/.claude.json`, your reply rules style in `~/.claude/output-styles`, `~/.config/codex/hooks.json`, `~/.config/codex/config.toml`,
+Never refreshed, on purpose, because they become yours the moment you install them: `~/.config/agents/AGENTS.md` outside its reply rules block, `~/.claude/settings.json`,
+`~/.claude/CLAUDE.md`, `~/.claude.json`, every file in `~/.claude/output-styles` but `reply-rules.md`, `~/.config/codex/hooks.json`, `~/.config/codex/config.toml`,
 `~/.config/opencode/opencode.json`, `~/.config/kilo/kilo.jsonc`, `~/.config/copilot/hooks/preflight.json`,
 `~/.config/copilot/mcp-config.json`, the environment file from step 4, and `~/.config/agents/mcp.json` if you made one. When upstream changes the gate wording or the
 hook wiring of Codex or Copilot, run the command that writes the file again, from the agent's section above and against a new temporary copy. The Claude Code wiring arrives with its hook plugins. When it adds an MCP server you want, declare it in the project that uses it, as [Where a server is declared](https://github.com/Lukk17/agent-standards/blob/master/docs/MCP_SETUP.md#where-a-server-is-declared) describes.
@@ -1767,7 +1791,7 @@ Take the plugins out of Claude Code first. Removing the marketplace uninstalls e
 claude plugin marketplace remove agent-standards --scope user
 ```
 
-Delete the reply rules style when you made one, and take the `outputStyle` key out of `~/.claude/settings.json` by hand. PowerShell:
+Delete the reply rules style when you made one, and take the `outputStyle` key out of `~/.claude/settings.json` by hand. The reply rules block in `~/.config/agents/AGENTS.md` goes with that file when you delete the shared folder below. PowerShell:
 
 ```powershell
 Remove-Item -Force -ErrorAction SilentlyContinue $HOME\.claude\output-styles\reply-rules.md

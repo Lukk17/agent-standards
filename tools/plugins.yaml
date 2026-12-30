@@ -63,7 +63,7 @@ hooks:
               command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_gate.py --format claude ; exit 0'
 
   - name: task-list-sync
-    version: 1.1.0
+    version: 1.2.0
     description: Mirrors the session task list into tasks.md at the project root, puts it back in context after a compaction, and stops a turn that leaves tasks open.
     wiring:
       SessionStart:
@@ -93,7 +93,7 @@ hooks:
               command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event stop --format claude ; exit 0'
 
   - name: no-ai-markers-check
-    version: 1.0.1
+    version: 1.1.0
     description: Checks a finished reply for em dashes, en dashes and other machine-writing markers, and shows the corrected text.
     wiring:
       Stop:
@@ -132,15 +132,10 @@ hooks:
 
   - name: preflight-reminder
     folder: claude/preflight-reminder
-    version: 1.0.1
-    description: The PREFLIGHT reminder at session start and on every prompt, naming the owning skills and subagents first and ending each reply with the status block.
+    version: 2.0.0
+    description: The short PREFLIGHT reminder at session start, naming the owning skills and subagents first, delegating by default, answering questions first, and pointing at the reply rules.
     wiring:
       SessionStart:
-        - hooks:
-            - type: command
-              timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_reminder.py ; exit 0'
-      UserPromptSubmit:
         - hooks:
             - type: command
               timeout: 10
@@ -148,8 +143,8 @@ hooks:
 
   - name: background-subagent-reminder
     folder: claude/background-subagent-reminder
-    version: 1.0.1
-    description: The session-start note to check a background subagent every 10 minutes against how long its task should take.
+    version: 1.1.0
+    description: The session-start note to compare a background subagent with how long its task should take when it reports or the user asks.
     wiring:
       SessionStart:
         - hooks:

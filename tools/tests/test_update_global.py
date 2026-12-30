@@ -9,7 +9,8 @@ other variables that would send the skill link hook to a folder outside it.
 
 Claude Code takes its skills, subagents and hooks as plugins, so the upstream
 still ships .claude/agents and .claude/settings.json, and the updater has to
-leave everything under ~/.claude alone.
+leave everything under ~/.claude alone but the reply rules output style. The
+copies of the reply rules are tested in test_update_global_reply_rules.py.
 """
 
 import os
@@ -188,19 +189,27 @@ def snapshot(home: Path) -> dict[str, bytes]:
     }
 
 
-def run_updater(implementation: str, home: Path, source: str, *, dry_run: bool = False, updater_dir: Path = UPDATER_DIR) -> subprocess.CompletedProcess:
+def updater_command(implementation: str, home: Path, source: str, *, dry_run: bool = False, output_style: bool = False, updater_dir: Path = UPDATER_DIR, interactive: bool = False) -> list[str]:
     if implementation == "sh":
         command = [SH, (updater_dir / "update-global.sh").as_posix(), "--source", source, "--home-dir", home.as_posix()]
-        if dry_run:
-            command.append("--dry-run")
+        flags = {"--dry-run": dry_run, "--output-style": output_style}
     else:
-        command = [PWSH, "-NoProfile", "-NonInteractive", "-File", str(updater_dir / "update-global.ps1"), "-Source", source, "-HomeDir", str(home)]
-        if dry_run:
-            command.append("-DryRun")
+        mode = [] if interactive else ["-NonInteractive"]
+        command = [PWSH, "-NoProfile", *mode, "-File", str(updater_dir / "update-global.ps1"), "-Source", source, "-HomeDir", str(home)]
+        flags = {"-DryRun": dry_run, "-OutputStyle": output_style}
 
-    environment = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    return command + [flag for flag, wanted in flags.items() if wanted]
 
-    return run_bounded(command, capture_output=True, text=True, env=environment)
+
+def updater_environment(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    return {**os.environ, "HOME": str(home), "USERPROFILE": str(home), **(extra or {})}
+
+
+def run_updater(implementation: str, home: Path, source: str, *, dry_run: bool = False, output_style: bool = False, updater_dir: Path = UPDATER_DIR, environment: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    """Run one updater with the null device on standard input, run_bounded's default, so it asks nothing."""
+    command = updater_command(implementation, home, source, dry_run=dry_run, output_style=output_style, updater_dir=updater_dir)
+
+    return run_bounded(command, capture_output=True, text=True, env=updater_environment(home, environment), cwd=cwd)
 
 
 def action_lines(output: str) -> list[str]:
@@ -526,22 +535,6 @@ def test_an_update_of_another_home_links_nothing_into_the_callers_agent_homes(tm
     assert {name: sorted(path.name for path in folder.rglob("*")) for name, folder in stand_ins.items()} == {name: [] for name in stand_ins}
     codex_links = home / ".config" / "codex" / "skills"
     assert sorted(path.name for path in codex_links.iterdir()) == ["alpha", "delta", "mine"]
-
-
-@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
-def test_the_reply_rules_are_refreshed_in_full_like_the_hooks(released, implementation):
-    # Given an upstream release that starts shipping the reply rules
-    repo, home, first = released
-    write_files(repo, {".agents/instructions/reply-rules.md": "rules v2\n"})
-    commit_all(repo, "ship the reply rules")
-
-    # When
-    result = run_updater(implementation, home, str(repo))
-
-    # Then they land beside the hooks, where the OpenCode 2.x plugin reads them
-    assert result.returncode == 0, result.stderr
-    assert "add     ~/.config/agents/instructions/reply-rules.md" in result.stdout
-    assert (home / ".config" / "agents" / "instructions" / "reply-rules.md").read_bytes() == b"rules v2\n"
 
 
 UPDATER_SCRIPTS = {"sh": "update-global.sh", "pwsh": "update-global.ps1"}

@@ -397,22 +397,7 @@ sync_skill_links() {
 #
 # The event sets mirror the project wirings.
 
-# shellcheck disable=SC2016  # the backticks are markdown in the reminder text, never command substitution
-readonly PREFLIGHT_TEXT='Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered list, plain lines only, keeping every blank line:
-
-Running: `running task name` (or: nothing)
-
-~~DONE: older finished task~~
-~~DONE: most recent finished task~~
-
-NOW: what is being done right now
-
-Next: the next task
-Then: the task after that
-
-Waiting on: what you wait for (or: nothing)
-
-When several tasks run, list each name in backticks on the Running line, separated by commas.'
+readonly PREFLIGHT_TEXT='Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.'
 
 # Prints $1 with every newline replaced by $2, the escape a JSON string needs.
 # Codex's JSON payload is two strings deep.

@@ -28,7 +28,7 @@
 #   agent_calls DIR      Prints the recorded tool calls as NDJSON records of
 #                        {actor, tool, input, result, error}.
 #   agent_reminder_seen DIR NONCE
-#                        Returns 0 when the per-prompt reminder reached the model.
+#                        Returns 0 when the preflight reminder reached the model.
 #   agent_subagent_context DIR
 #                        Prints the text the agent's own hooks and wiring
 #                        injected into every subagent the case started: hook
@@ -659,7 +659,7 @@ test_skill_is_loaded() {
 }
 
 test_reminder_reaches_model() {
-  local name="4 the per-prompt reminder reaches the model" dir="${CASES}/4-reminder"
+  local name="4 the preflight reminder reaches the model" dir="${CASES}/4-reminder"
   local nonce="live-nonce-${RANDOM}${RANDOM}"
 
   run_case "4-reminder" "Reply with the single word ready followed by the token ${nonce}. Do not use any tool."

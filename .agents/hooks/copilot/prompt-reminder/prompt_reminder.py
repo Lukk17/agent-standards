@@ -26,9 +26,11 @@ root session. The plugin reads it as written, a parenthesised run of plain
 double-quoted literals whose only escape is the newline, so keep that shape.
 tools/tests/test_reminder_plugin.py fails when the two readings differ.
 
-The reminder ends with the status block section 3 of
-.agents/instructions/reply-rules.md defines, and
-tools/tests/test_status_template.py holds the two equal.
+The reminder carries no reply rule of its own. It points at the reply rules,
+.agents/instructions/reply-rules.md, which the updater in global/bin also
+writes as a generated block into the shared AGENTS.md, and
+tools/tests/test_status_template.py fails when a reminder copies the status
+block again.
 """
 
 import json
@@ -38,22 +40,9 @@ from typing import Optional
 REMINDER = (
     "Before code work, name the skills and subagents that own this task and invoke them, "
     "or say none apply and why, in one line. "
-    "End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered "
-    "list, plain lines only, keeping every blank line:\n"
-    "\n"
-    "Running: `running task name` (or: nothing)\n"
-    "\n"
-    "~~DONE: older finished task~~\n"
-    "~~DONE: most recent finished task~~\n"
-    "\n"
-    "NOW: what is being done right now\n"
-    "\n"
-    "Next: the next task\n"
-    "Then: the task after that\n"
-    "\n"
-    "Waiting on: what you wait for (or: nothing)\n"
-    "\n"
-    "When several tasks run, list each name in backticks on the Running line, separated by commas."
+    "Write every reply to the user by the reply rules your instructions carry, "
+    "and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md "
+    "when your instructions do not carry them."
 )
 
 

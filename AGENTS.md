@@ -11,7 +11,7 @@ unchanged.
 Before any code work on a task, name the skill(s) and subagent(s) that own it and invoke them, or state "none apply"
 and why, as the first line of your reply. This is a hard gate.
 
-Follow [.agents/instructions/reply-rules.md](.agents/instructions/reply-rules.md) when writing to the user. The status tail it defines has no line for skills or owners, so they are named in the reply text only.
+Follow [.agents/instructions/reply-rules.md](.agents/instructions/reply-rules.md) when writing to the user. The status block it defines has no line for skills or owners, so they are named in the reply text only.
 
 The gate is enforcing, not advisory. One shared rule in
 [.agents/hooks/preflight-gate/gate_rules.py](.agents/hooks/preflight-gate/gate_rules.py), which every wiring runs through the starter [preflight_gate.py](.agents/hooks/preflight-gate/preflight_gate.py) beside it, decides every tool call, on every agent:
@@ -127,7 +127,7 @@ On top of the global rules in `~/.claude/CLAUDE.md`:
   [.agents/hooks/preflight-gate/gate_rules.py](.agents/hooks/preflight-gate/gate_rules.py) plus a case in
   [tools/tests/test_preflight_gate.py](tools/tests/test_preflight_gate.py), never a second copy of the logic and never a rule in the starter `preflight_gate.py`. The
   `tools/tests/test_reminder_*.py` suites compare each reminder copy in a wiring file to its canonical source.
-- **One tail, one definition, one wording.** Section 3 of [.agents/instructions/reply-rules.md](.agents/instructions/reply-rules.md) is the one definition of the status block, for every agent. Every reminder prints a word for word copy of it, and [tools/tests/test_status_template.py](tools/tests/test_status_template.py) fails when a copy drifts. No hook checks a reply for the block.
+- **One source of the reply rules.** [.agents/instructions/reply-rules.md](.agents/instructions/reply-rules.md) is the one source, and its Status block section the one definition of the status block. The updaters in [global/bin/](global/bin/) generate every other copy, and the block in [global/AGENTS.md.example](global/AGENTS.md.example) is that generated text. No reminder carries the status block, it points at the rules. [tools/tests/test_reply_rules_copies.py](tools/tests/test_reply_rules_copies.py), [tools/tests/test_status_template.py](tools/tests/test_status_template.py) and [tools/tests/test_update_global.py](tools/tests/test_update_global.py) fail when a copy drifts. No hook checks a reply for the block.
 - **The tooling is a package under [tools/](tools/).** [tools/pyproject.toml](tools/pyproject.toml) is the only place
   a dependency or a version is written, each an exact pin with no lock file, and `--group` needs pip 25.1 or newer.
 - This file and the template obey the rules they ship. `AGENTS.md` and `AGENTS.md.example` follow "Writing
@@ -176,8 +176,8 @@ scripts, `bash` and `powershell` the update scripts in [docs/AGENTS-UPDATE.md](d
    here unchanged, and the `coding-standards` skill governs what the code should look like.
 2. **Live progress by tool, not prose.** Keep a todowrite list current on any task of more than one step, start a
    session goal with the goal tool for long work, and use notify_user only when the user must act right now. The
-   reply status tail follows [.agents/instructions/reply-rules.md](.agents/instructions/reply-rules.md).
-3. **Number every question,** one continuous sequence per conversation, subpoints like 13.1. The
+   status block of a reply follows [.agents/instructions/reply-rules.md](.agents/instructions/reply-rules.md).
+3. **Number every question** the user must answer, as the Questions and Numbers sections of the reply rules say. The
    question_numbering_check hook denies the next tool call when a reply carries an unnumbered question.
 
 ---

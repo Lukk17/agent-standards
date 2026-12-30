@@ -118,7 +118,7 @@ Each agent wires those scripts through its own hook surface, and the surfaces di
 
 | Agent | Hook config | Blocks a tool call | Injects context | Blocks a reply | Tells subagent from main thread |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | the eight `hook-<name>` plugins of the marketplace, which [.claude/settings.json](../.claude/settings.json) switches on here and a project-scope install switches on in a consumer project | yes, `PreToolUse` | yes, `SessionStart` and `UserPromptSubmit` on every turn, and the subagent text on `SubagentStart` | yes, `Stop` on the main thread only, after `MessageDisplay` fixes the display | yes, `agent_id` is present only inside a subagent |
+| Claude Code | the eight `hook-<name>` plugins of the marketplace, which [.claude/settings.json](../.claude/settings.json) switches on here and a project-scope install switches on in a consumer project | yes, `PreToolUse` | yes, `SessionStart` once per session, and the subagent text on `SubagentStart` | yes, `Stop` on the main thread only, after `MessageDisplay` fixes the display | yes, `agent_id` is present only inside a subagent |
 | Codex | inline `[[hooks.*]]` in [.codex/config.toml](../.codex/config.toml) | yes, `PreToolUse` | yes, `UserPromptSubmit`, and the subagent text on `SubagentStart` | runs the check on `Stop` | yes, `agent_id` is present only inside a subagent |
 | OpenCode | plugin [.agents/plugin/hooks.js](../.agents/plugin/hooks.js), declared by its directory under singular `plugin` in [opencode.json](../opencode.json), `server` on 1.x and `setup` on 2.x. Singular `plugin` loads on 1.x and on 2.0.26, measured 2026-10-15: `opencode plugin list` from the repo shows the repo copy beside the global copy | yes, throwing from `tool.execute.before` | yes, per session: a root session gets the main-thread reminder and a child session the subagent text, through `chat.message` as a synthetic text part on every prompt on 1.x, through the session `context` hook as a system part on every request on 2.x | no, but `experimental.text.complete` stores a fixed text part | yes, the session `parentID` read through `client.session.get` |
 | Kilo Code | the same plugin, same declaration | yes, throwing from `tool.execute.before` | yes, the main-thread reminder to a root session and the subagent text to a child session, through `chat.message` as on OpenCode 1.x | no | yes, same mechanism |
@@ -128,7 +128,7 @@ The full event set per surface, beyond the gate itself:
 
 | Agent | Gate | Formatting check | Markdown lint | Standards advisory | Task list |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PreToolUse` | `MessageDisplay`, `Stop` | `PostToolUse`, matcher `^(Edit\|Write\|MultiEdit)$` | `PostToolUse`, same matcher, beside the markdown lint | `TaskCreated`, `TaskUpdated`, `TaskCompleted`, `SessionStart`, `PreCompact`, `Stop` |
+| Claude Code | `SessionStart`, `SubagentStart`, `PreToolUse` | `MessageDisplay`, `Stop` | `PostToolUse`, matcher `^(Edit\|Write\|MultiEdit)$` | `PostToolUse`, same matcher, beside the markdown lint | `TaskCreated`, `TaskUpdated`, `TaskCompleted`, `SessionStart`, `PreCompact`, `Stop` |
 | Codex | `UserPromptSubmit`, `SubagentStart`, `PreToolUse` | `Stop` | not wired, `PostToolUse` sends an edit as `apply_patch` patch text | not wired, same reason | `SessionStart` |
 | OpenCode and Kilo Code | `tool.execute.before` | same event, the runner passes every hook, plus `experimental.text.complete` | same event | not wired, the runner never starts `hooks/claude/` | same event |
 | GitHub Copilot | `sessionStart`, `subagentStart`, `userPromptTransformed`, `preToolUse` | `agentStop` | not wired | not wired | `sessionStart` |
@@ -178,7 +178,15 @@ Reading the tables row by row:
   `metadata.experimental.instructions`. In a main-thread request it takes out every copy that is not the file the
   plugin picks, the project's own copy when it ships one, `.opencode/instructions/reply-rules.md` before
   `.agents/instructions/reply-rules.md`, and else the global install's, and then adds the picked copy
-  only when no system part carries it yet, so the request ends with exactly one copy, the right one.
+  only when no system part carries it yet, so the request ends with exactly one copy, the right one. The block the
+  updater writes into the shared `AGENTS.md`, the picked copy's exact text between the reply rules markers, also
+  counts as carrying it. OpenCode 1.x and Kilo Code get the same main-thread rule through
+  `experimental.chat.system.transform`. `packages/opencode/src/session/llm/request.ts` at tag `v1.19.6` of OpenCode
+  and tag `v7.9.0` of Kilo Code builds the system prompt of every model request as one string, the base prompt and
+  every `Instructions from: <path>` entry joined with `.join("\n")`, then calls
+  `trigger("experimental.chat.system.transform", { sessionID: input.sessionID, model: input.model }, { system })`,
+  and the plugin pushes the rules as a second string. There a copy ends at the end of a string or right before one
+  line break, because of that join.
   A copy of the rules is a line `Instructions from: <path>` whose path ends in a file named `reply-rules.md`, read
   with backslashes as forward slashes and compared without case on Windows only, followed at once by the whole content
   of a project copy or of the global install's copy, which ends at the end of the text or right before a blank

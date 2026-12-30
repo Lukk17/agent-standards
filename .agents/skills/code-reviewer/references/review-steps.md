@@ -139,14 +139,11 @@ Critical, src/api/orders.ts:88. The handler deletes any order by id with no owne
 
 ### Step 5: report
 
-Structure the report the same way every time.
+Structure the report the same way every time, in the shape the reply rules give a reply.
 
-- Summary. What the change does and the overall verdict in two or three sentences.
-- Findings, grouped by severity.
-  - Critical: bugs, security issues, breaking changes.
-  - Improvements: quality, structure, and performance suggestions.
-  - Nitpicks: formatting and minor style, optional.
-- Conclusion. Approved, or request changes, with the specific blockers named.
+- Verdict. Open with approve or request changes, the specific blockers named, and what the change does, in two or three sentences.
+- Severity headings. One level-three heading for each severity that has findings, in this order: Critical for bugs, security issues and breaking changes, Improvements for quality, structure and performance, Nitpicks for formatting and minor style, which are optional.
+- Findings. Under each heading, a list one level deep with one finding per item, each a full sentence with its `path:line`. Explain a cause or a trade-off in a short paragraph after the list, never in a nested item.
 
 Be constructive and specific. Explain why a change is requested, and on an approval name the thing the contribution
 actually got right rather than a generic compliment, in the report to the user only. An approval posted on the pull

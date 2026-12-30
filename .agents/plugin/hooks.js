@@ -33,6 +33,11 @@
 // the hooks no assistant text, so no reply check can block it. A session that
 // could not be placed keeps both, and the gate runs for every session.
 //
+// The main thread gets the reply rules on every model request, through
+// experimental.chat.system.transform on 1.x and Kilo Code and the session
+// context hook on 2.x, unless the request carries them already, as a file the
+// runtime loaded itself or as the generated block in the shared AGENTS.md.
+//
 // Every session the plugin can place gets one per-prompt text, on every user
 // message (chat.message on 1.x and Kilo Code) and on every model request (the
 // session context hook on 2.x). A root session gets the main-thread reminder,
@@ -95,6 +100,12 @@ const REPLY_RULES_NAME = "reply-rules.md"
 const REPLY_RULES = join("instructions", REPLY_RULES_NAME)
 // The line 2.x puts above the text of each instruction file it loads.
 const RULES_HEADER = "Instructions from: "
+// The markers around the reply rules block the updater in global/bin writes
+// into the shared AGENTS.md. tools/tests/test_reply_rules_copies.py holds them
+// equal to the updater's.
+const RULES_BEGIN =
+  "<!-- BEGIN agent-standards reply rules, generated from .agents/instructions/reply-rules.md, edit that file and run the updater -->"
+const RULES_END = "<!-- END agent-standards reply rules -->"
 // The request option OpenCode 2.x's Claude Agent provider writes, in its own
 // context hook that runs before this plugin's, as one string: the text of each
 // system part after the first, or of each of its instruction sources, joined by
@@ -139,6 +150,11 @@ const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 const CONTRACT = 3
 const EVENT = "tool.execute.before"
 const MESSAGE_EVENT = "chat.message"
+// The 1.x and Kilo Code hook that hands a plugin the system prompt of a model
+// request as `output.system`, an array of strings, with `input.sessionID`.
+// Measured in the source of OpenCode 1.19.6 and Kilo Code 7.9.0,
+// packages/opencode/src/session/llm/request.ts.
+const SYSTEM_EVENT = "experimental.chat.system.transform"
 const TEXT_EVENT = "experimental.text.complete"
 const TODO_EVENT = "todo.updated"
 
@@ -789,6 +805,28 @@ const gate = async (root, call) => {
   }
 }
 
+// Adds the picked reply rules to the system prompt of a 1.x or Kilo Code model
+// request, as one more string after the runtime's own, unless the session is
+// a subagent or a string already carries them, which is the case when the
+// project's opencode.json names the file in its `instructions` key or the
+// shared AGENTS.md holds the generated block. A session that could not be
+// placed still gets them, as on 2.x.
+const addSystemRules = async (root, input, output, place) => {
+  const system = output?.system
+
+  if (!Array.isArray(system)) return
+
+  const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
+
+  if (sessionID && (await place(sessionID)) === true) return
+
+  const rules = replyRulesMatcher(root)
+
+  if (rules.text === null || system.some((text) => rules.found(text, "\n"))) return
+
+  system.push(rules.text)
+}
+
 // OpenCode 1.x and Kilo Code entry point.
 export const Preflight = async ({ directory, worktree, client } = {}) => {
   const root = projectRoot(directory, worktree)
@@ -802,6 +840,14 @@ export const Preflight = async ({ directory, worktree, client } = {}) => {
     [MESSAGE_EVENT]: async (input, output) => {
       try {
         await remind(root, input, output, (sessionID) => placeSession(client, placed, sessionID))
+      } catch {
+        return
+      }
+    },
+
+    [SYSTEM_EVENT]: async (input, output) => {
+      try {
+        await addSystemRules(root, input, output, (sessionID) => placeSession(client, placed, sessionID))
       } catch {
         return
       }
@@ -969,11 +1015,12 @@ const isReplyRulesPath = (path) => {
 // Where each copy of the reply rules sits in `text`, as [start, end]: a line
 // that starts with RULES_HEADER and names a reply rules file, followed at once
 // by the whole content of one known copy, the longest that fits, which ends at
-// the end of `text` or right before the blank line 2.x and the Claude Agent
-// provider join files and sources with. A header whose content matches no
-// known copy, such as a copy edited since it was loaded, is not a copy, so its
-// text is never taken out.
-const replyRulesSpans = (text, contents) => {
+// the end of `text` or right before `joiner`, by default the blank line 2.x and
+// the Claude Agent provider join files and sources with. 1.x and Kilo Code join
+// them with one line break. A header whose content matches no known copy, such
+// as a copy edited since it was loaded, is not a copy, so its text is never
+// taken out.
+const replyRulesSpans = (text, contents, joiner = "\n\n") => {
   const spans = []
   let from = 0
 
@@ -989,7 +1036,7 @@ const replyRulesSpans = (text, contents) => {
     const named = header && isReplyRulesPath(path)
     const ends = (known) =>
       body + known.length === text.length ||
-      text.startsWith("\n\n", body + known.length)
+      text.startsWith(joiner, body + known.length)
     const content = named
       ? contents.find((known) => text.startsWith(known, body) && ends(known))
       : undefined
@@ -1018,9 +1065,32 @@ const withoutSpans = (text, spans) =>
     return rest.slice(0, start) + rest.slice(end)
   }, text)
 
+// The reply rules as the generated block carries them: line breaks without a
+// carriage return, no title line and no blank lines after it, and ending with
+// one line break.
+const rulesBlockBody = (content) => {
+  const plain = content.replace(/\r\n/g, "\n")
+  const body = plain.replace(/^# [^\n]*\n\n*/, "")
+
+  return body.endsWith("\n") ? body : body + "\n"
+}
+
+// Whether `text` holds the generated block of the shared AGENTS.md with
+// exactly `content`, as the block carries it, between its markers.
+const holdsRulesBlock = (text, content) => {
+  const body = rulesBlockBody(content)
+
+  return (
+    text.includes(RULES_BEGIN + "\n" + body + RULES_END) ||
+    text.includes(RULES_BEGIN + "\r\n" + body.replace(/\n/g, "\r\n") + RULES_END)
+  )
+}
+
 // The reply rules as this plugin knows them: `text`, the file replyRules
 // picks under a RULES_HEADER line, null when there is none or it is empty,
-// `found`, whether a text holds a copy of that file, `strip`, which takes out
+// `found`, whether a text holds a copy of that file, under its own header,
+// joined to what follows by `joiner`, or as the generated block of the shared
+// AGENTS.md, `strip`, which takes out
 // every copy of the project's files and of the global install's, each under any
 // reply rules path, and `others.strip`, which takes out every copy whose
 // content is not the picked file's. An empty file is never a copy.
@@ -1038,8 +1108,9 @@ const replyRulesMatcher = (root) => {
 
   return {
     text: path && own !== null ? RULES_HEADER + path + "\n" + own : null,
-    found: (text) =>
-      typeof text === "string" && replyRulesSpans(text, picked).length > 0,
+    found: (text, joiner) =>
+      typeof text === "string" &&
+      (replyRulesSpans(text, picked, joiner).length > 0 || (own !== null && holdsRulesBlock(text, own))),
     strip: stripper(contents),
     others: { strip: stripper(others) },
   }

@@ -33,7 +33,13 @@ SessionStart firing again with source "compact".
 
 Guard (--event stop). Blocks once when the file still holds an open or an
 in-progress item, naming them. `stop_hook_active` short-circuits the check so
-the block cannot loop. Every format that has a stop event takes the same flat
+the block cannot loop. A turn that ends with no text while background work
+runs is allowed too: the reply rules tell the model to stay silent until every
+subagent and background task has finished, so its items are rightly still in
+progress. Claude Code's Stop payload says both, an empty
+`last_assistant_message` and a non-empty `background_tasks` list
+(https://code.claude.com/docs/en/hooks, "Stop input"), and a payload that
+carries neither field is checked as before. Every format that has a stop event takes the same flat
 `decision` and `reason` pair, Claude Code and Codex on `Stop` and Copilot on
 `agentStop`, so the guard has one shape and no per-format branch.
 
@@ -499,6 +505,14 @@ def _unfinished(lines: List[str]) -> List[str]:
     return items
 
 
+def _silent_while_work_runs(payload: Dict[str, Any]) -> bool:
+    """True for a turn that ended with no text while background tasks still run."""
+    message = payload.get("last_assistant_message")
+    background = payload.get("background_tasks")
+
+    return isinstance(message, str) and not message.strip() and isinstance(background, list) and len(background) > 0
+
+
 def _guard(payload: Dict[str, Any]) -> int:
     """Block a finished turn that left the list holding unfinished items.
 
@@ -507,7 +521,7 @@ def _guard(payload: Dict[str, Any]) -> int:
     `agentStop`, which documents `decision` and `reason` exactly as the other
     two spell them.
     """
-    if payload.get("stop_hook_active") is True:
+    if payload.get("stop_hook_active") is True or _silent_while_work_runs(payload):
         return 0
 
     items = _unfinished(_read_lines(_task_list()))

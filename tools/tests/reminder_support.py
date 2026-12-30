@@ -278,24 +278,17 @@ STATUS_BLOCK_LINES = (
     "Next: the next task",
     "Then: the task after that",
     "",
-    "Waiting on: what you wait for (or: nothing)",
+    "Waiting on: what you wait for, each question number with a short topic (or: nothing)",
 )
 
-STATUS_BLOCK_OPENING = (
-    "End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered "
-    "list, plain lines only, keeping every blank line:"
-)
-
-STATUS_BLOCK_CLOSING = "When several tasks run, list each name in backticks on the Running line, separated by commas."
-
-STATUS_BLOCK = "\n\n".join((STATUS_BLOCK_OPENING, "\n".join(STATUS_BLOCK_LINES), STATUS_BLOCK_CLOSING))
+STATUS_BLOCK = "\n".join(STATUS_BLOCK_LINES)
 
 
 def canonical_status_block() -> str:
-    """The status block with its two instruction sentences, as section 3 of the reply rules writes it."""
+    """The status block template, as the Status block section of the reply rules writes it."""
     rules = REPLY_RULES.read_text(encoding="utf-8").replace("\r\n", "\n")
-    start = rules.index("End every reply to the user with this block")
-    end = rules.index("\n", rules.index("When several tasks run", start))
+    start = rules.index(STATUS_BLOCK_LINES[0])
+    end = rules.index("\n", rules.index("Waiting on:", start))
 
     return rules[start:end]
 
@@ -313,7 +306,10 @@ CLAUDE_REMINDER = (
     "PREFLIGHT: before code work, name the skills and subagents that own this task and invoke them, "
     "or say none apply and why. Delegate investigation, review and bounded implementation by default. "
     "If the prompt asks anything, answer every question first, then start the work. "
-) + STATUS_BLOCK
+    "Write every reply to the user by the reply rules your instructions or output style carry, "
+    "and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md "
+    "when neither carries them."
+)
 
 EXPECTED_REMINDERS = {
     ".codex/config.toml": [SHORT_REMINDER, SHORT_REMINDER],

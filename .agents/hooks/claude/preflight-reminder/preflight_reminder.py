@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Prints the PREFLIGHT reminder on Claude Code's SessionStart and UserPromptSubmit.
+"""Prints the short PREFLIGHT reminder on Claude Code's SessionStart.
 
 Claude Code adds a SessionStart, UserPromptSubmit or SubagentStart hook's
-stdout to the context, so printing the text is the whole hook. It used to be a
-bare echo in .claude/settings.json, and a script of its own lets the
-marketplace ship it as its own hook plugin. The output is byte for byte what
-that echo printed: the text and one newline.
+stdout to the context, so printing the text is the whole hook, and a script of
+its own lets the marketplace ship it as its own hook plugin. The output is the
+text and one newline.
+
+It runs on SessionStart only. UserPromptSubmit also fires when a background
+subagent reports back and when another session sends a message
+(https://code.claude.com/docs/en/hooks, "UserPromptSubmit"), so a reminder
+there lands on turns the user never typed. The reply rules themselves, the
+status block included, live in .agents/instructions/reply-rules.md, and the
+reminder only points at them.
 
 Every outcome exits 0, and a payload that cannot be read still prints the
 text, so a broken hook never costs a session its reminder.
@@ -21,22 +27,9 @@ REMINDER = (
     "PREFLIGHT: before code work, name the skills and subagents that own this task and invoke them, "
     "or say none apply and why. Delegate investigation, review and bounded implementation by default. "
     "If the prompt asks anything, answer every question first, then start the work. "
-    "End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered "
-    "list, plain lines only, keeping every blank line:\n"
-    "\n"
-    "Running: `running task name` (or: nothing)\n"
-    "\n"
-    "~~DONE: older finished task~~\n"
-    "~~DONE: most recent finished task~~\n"
-    "\n"
-    "NOW: what is being done right now\n"
-    "\n"
-    "Next: the next task\n"
-    "Then: the task after that\n"
-    "\n"
-    "Waiting on: what you wait for (or: nothing)\n"
-    "\n"
-    "When several tasks run, list each name in backticks on the Running line, separated by commas."
+    "Write every reply to the user by the reply rules your instructions or output style carry, "
+    "and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md "
+    "when neither carries them."
 )
 
 

@@ -1937,7 +1937,7 @@ def test_the_scrub_subcommand_with_no_work_directory_does_nothing(tmp_path):
 OPENCODE_ADAPTER = REPO_ROOT / "sandbox-agent" / "live" / "opencode.sh"
 KILO_ADAPTER = REPO_ROOT / "sandbox-agent" / "live" / "kilo-code.sh"
 AGENTS_MD_EXAMPLE = (REPO_ROOT / "AGENTS.md.example").read_text(encoding="utf-8")
-# What the preflight reminder hook prints on UserPromptSubmit, the text a leak would carry.
+# What the preflight reminder hook prints on SessionStart, the text a leak would carry.
 CLAUDE_MAIN_REMINDER = CLAUDE_REMINDER
 
 

@@ -24,9 +24,12 @@ Stop hook (default, or --format claude, codex or copilot). Reads the Stop,
 SubagentStop or agentStop payload as JSON on stdin and takes the reply from
 `last_assistant_message`, falling back to the transcript the payload names.
 Blocking prints {"decision": "block", "reason": "..."} on stdout and exits 0, a
-clean reply prints nothing. The reason asks a reply on screen for corrected
-lines only, and asks a subagent for its whole report again, because the
-subagent's next reply replaces the report its caller receives.
+clean reply prints nothing. A turn that ended with no text is never blocked,
+because the reply rules ask for silence while background work runs. The reason
+asks the main thread for the corrected reply in the shape the reply rules give
+a full reply, which ends with the status block, and asks a subagent for its
+whole report again, because the subagent's next reply replaces the report its
+caller receives.
 `stop_hook_active`, or Copilot's `stopHookActive`, short-circuits the check so
 one forced correction cannot loop, and a per-session
 counter in a small state file allows the next stop after a block even on a
@@ -168,14 +171,14 @@ REASON_FIXES = (
 )
 
 REASON_TAIL = (
-    ". Send a normal corrected reply with every violation fixed, ending with "
-    "the status tail." + REASON_FIXES
+    ". Send a normal corrected reply with every violation fixed, in the shape "
+    "the reply rules give a full reply." + REASON_FIXES
 )
 
 SUBAGENT_REASON_TAIL = (
     ". That reply is the report your caller receives, and your next reply "
     "replaces it, so write the whole report again as a normal corrected reply "
-    "with every violation fixed, ending with the status tail." + REASON_FIXES
+    "with every violation fixed." + REASON_FIXES
 )
 
 # Claude Code names the event and carries agent_id only inside a subagent. The
@@ -199,10 +202,11 @@ DEFAULT_EVENT = {"claude": "Stop", "codex": "Stop", "copilot": "agentStop"}
 
 
 def _last_assistant_text(lines: list[str]) -> str:
-    """Return the text of the newest assistant message that carries any text.
+    """Return the text of the newest assistant entry, empty when it has none.
 
-    Assistant turns that hold only tool calls have no text. Skipping past them
-    keeps the check on the prose the user actually reads. Claude Code and Codex
+    A turn that ended with no text leaves an assistant entry with no text as
+    the newest one, and the prose before it belongs to an earlier reply the
+    check already saw, so it is never read in its place. Claude Code and Codex
     write `{"message": {"role", "content"}}` lines, and the Copilot CLI writes
     `{"type": "assistant.message", "data": {"content"}}` events.
     """
@@ -229,10 +233,8 @@ def _last_assistant_text(lines: list[str]) -> str:
             continue
 
         content = message.get("content", entry.get("content", data.get("content")))
-        text = _content_text(content)
 
-        if text.strip():
-            return text
+        return _content_text(content)
 
     return ""
 
@@ -541,20 +543,23 @@ def _reply_text(payload: dict[str, object]) -> str:
 
     Claude Code and Codex both carry it in `last_assistant_message` on Stop
     and on SubagentStop, and Claude Code documents the transcript file as not
-    guaranteed to hold the final message yet when Stop fires. The walk stays
-    for a payload that carries the field empty or not at all, which includes
-    every Copilot agentStop payload.
+    guaranteed to hold the final message yet when Stop fires. A field that
+    holds a string is the reply, an empty one included: that is a turn that
+    ended with no text, and the newest prose in the transcript then belongs to
+    an earlier reply. The transcript stays for a payload that carries no such
+    string, which includes every Copilot agentStop payload, and there too a
+    newest assistant entry with no text is a silent turn.
     """
     message = payload.get("last_assistant_message")
 
-    if isinstance(message, str) and message.strip():
+    if isinstance(message, str):
         return message
 
     return _transcript_text(payload)
 
 
 def _transcript_text(payload: dict[str, object]) -> str:
-    """Newest assistant prose in whichever transcript the payload names.
+    """The newest assistant entry's text in the first transcript the payload names that can be read.
 
     On SubagentStop `transcript_path` is the parent session's file and
     `agent_transcript_path` is the subagent's own, so the subagent's file is
@@ -572,12 +577,9 @@ def _transcript_text(payload: dict[str, object]) -> str:
         if not path.is_file() or _names_another_session(payload, key, path):
             continue
 
-        text = _last_assistant_text(
+        return _last_assistant_text(
             path.read_text(encoding="utf-8", errors="replace").splitlines()
         )
-
-        if text.strip():
-            return text
 
     return ""
 

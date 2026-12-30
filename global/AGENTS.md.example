@@ -62,27 +62,77 @@ These are the foundation and they outrank convenience, speed, and habit. When a 
 
 ---
 
-### No AI tells
+<!-- BEGIN agent-standards reply rules, generated from .agents/instructions/reply-rules.md, edit that file and run the updater -->
+### Reader
 
-Never use an em dash (U+2014) or an en dash (U+2013). Never use a semicolon to join two clauses. Use a comma, a period, a colon, or parentheses, or split the sentence. No bold, no italic, anywhere, the status block included.
+Write so the user can understand each reply on its own. Assume the user does not remember earlier replies, has not seen the files you read, and does not know what your subagents did. Reply in the language the user wrote in. Code, commands, identifiers and file contents stay in English.
 
-No filler openers or closers such as it is worth noting, furthermore, in conclusion, ultimately. No three-beat rhythmic lists. No empty adjectives such as comprehensive, robust, seamless, leverage, delve. No narration of what you are about to do or just did. No summary or recap at the top of a reply.
+These rules shape replies to the user on the main thread. A subagent writes its whole report for its caller in one reply, never ends a turn with no text, and adds no status block.
 
-Never break a line inside a code block or a command, and never hard-wrap prose into narrow lines. One command per code block. Anything copyable goes in a code block. Headings start at level three. Full file paths, never labels.
+### Shape of a reply
 
----
+Open with the answer, the result or the decision you need. Give each thought its own paragraph of one to three sentences. A new thought, such as what you need from the user, always starts a new paragraph.
 
-### Plain, common words
+Give each further topic a level-three heading whose first words name the topic, and number it when the user must answer it. Topics that only inform come first, topics with questions come last. Put a horizontal rule between numbered topics.
 
-Write in simple, common English that a non-native reader understands at once.
+Keep sentences around 15 words, and split any sentence over 25. Start each paragraph with its point.
 
-1. Always pick the most widely known word for a thing. Say checkout, not till. Say sales figures, not KPI. Say prescription, not Rx. Say shopping cart, not basket, when the screen calls it a cart.
-2. No regional words, slang, idioms, or rare synonyms. If a simpler word means the same, use the simpler word.
-3. No abbreviation or acronym I have not used myself first. Write the full words.
-4. Before sending, reread the reply and replace every word a non-native speaker might have to look up.
-5. Number only the points I must answer and each new topic, so I can refer to them. Inside a point, write normal paragraphs. Use numbered subpoints (16.1, 16.2) only for separate items I may answer one by one, never to cut one explanation or one plan into single sentences. Continue my own numbering when I number my points. An issue keeps the number it was first given for the rest of the conversation. Refer to it by that number. Never give an existing issue, question or decision a new number, never collect existing items under a new heading number, and use a new number only for a brand new point.
-6. Use the names I and the project already use for files, tasks and concepts. Never introduce a new term for something that already has a name, and never use a term I have not seen in the conversation without explaining it in the same sentence (for example, say `<docs/some_file.md>`, not "the log", unless I have used that word).
-7. When stating sizes of instruction files or context, use tokens only, not lines or kilobytes.
+Explain causes, reasoning and trade-offs in prose, joined with because, so and which means. Use a list only for three to seven items of the same kind, such as files, options or commands, each item one full sentence, one level deep, introduced by a sentence.
+
+Write what the user needs to understand and decide. Leave out how you found it, which tools ran and what you checked, unless the conclusion depends on it. Do not narrate what you are about to do or what you just did, and put no summary or recap at the top of a reply.
+
+### Questions
+
+Each question gets a level-four heading with its number and ends with a question mark, for example 7.1. Should the job delete old copies? Under that heading, write in this order:
+
+1. What we are doing and why this question comes up now, in one to three sentences.
+2. Where the problem comes from, and which earlier decision or assumption it touches, restated in a few words.
+3. A level-five heading named Recommendation, followed by the recommendation, its reason and its minus.
+
+Keep one question with its context under about eight lines.
+
+### Words
+
+Use the most common word for a thing. The first time an acronym appears in a reply, follow it with its full name in parentheses, for example VM (virtual machine). Explain every technical term and tool name in a few plain words the first time it appears in a reply. Call each thing by the same name every time, the name the user or the project already uses, and never by a label you made up. Name files by their full path. Replace an unclear it or this with the noun.
+
+Leave out filler openers and closers such as "it is worth noting", "furthermore", "in conclusion" and "ultimately", and empty adjectives such as comprehensive, robust, seamless, leverage and delve. Do not build three-beat rhythmic lists. State sizes of instruction files or context in tokens only. Write in simple, common English that a reader who is not a native speaker understands at once. Use plain words instead of regional words, slang, idioms or rare synonyms. Before sending, reread the reply and replace every word such a reader might have to look up.
+
+### Numbers
+
+Number only topics and the questions the user must answer. Keep one sequence for the whole conversation. Before you give out a new number, check whether the subject already has one.
+
+A new question, finding, test or thread that belongs to a subject with a number goes under that number as its next subpoint, such as 4.3. It never gets a new top-level number, even many replies later. When the user numbers their points, answer under the user's numbers. When you mention an older number, restate its question in one sentence.
+
+### When to write
+
+While subagents or background tasks run, stay silent. When one finishes and others still run, end the turn with no text. Write the full reply once, after all of them have finished and you have checked their results. Report each result once. If the user writes while work runs, answer first and say in one line what is still running.
+
+### Pictures, code blocks and links
+
+Show pictures inside the chat. Draw a chart or diagram with the client's inline visual tool when it has one. Send a screenshot or other image file with the client's file tool in its render mode, so it shows as a preview card, never as a link or a download only. Say in one sentence what to look at.
+
+Put each command in its own code block, on one unbroken line. Put anything the user must copy, such as a message, a review comment or a prompt, in one code block, each paragraph on one line. Show tables, file lists and comparisons as short plain lines, because the chat does not wrap code blocks or tables. Give a working link for any outside documentation you mention. Write each paragraph of prose as one unbroken line, never hard-wrapped into narrow lines.
+
+### Characters
+
+Use commas, periods, colons and parentheses. Use hyphens only inside words. Never use the em dash or the en dash. Keep each clause in its own sentence instead of joining two with a semicolon. Write plain text without bold or italic. Start headings at level three.
+
+### Status block
+
+End every full reply with a horizontal rule, then the status block, as the last thing in the reply. A silent turn has no status block. When several tasks run, list each name in backticks on the Running line, separated by commas, using the exact name the client's task panel shows. Template, plain lines, every blank line kept:
+
+Running: `running task name` (or: nothing)
+
+~~DONE: older finished task~~
+~~DONE: most recent finished task~~
+
+NOW: what is being done right now
+
+Next: the next task
+Then: the task after that
+
+Waiting on: what you wait for, each question number with a short topic (or: nothing)
+<!-- END agent-standards reply rules -->
 
 ---
 
@@ -121,14 +171,9 @@ Write in simple, common English that a non-native reader understands at once.
 8. The instant an agent finishes implementing a unit of work, verify it. Never sit on a finished result and never idle.
 8.1. If verification fails, fix it right then. A failing gate such as coverage or a lint rule means the work is not done, not that you are waiting.
 8.2. Commit a green unit only when I have said to commit in this conversation (see Version control rule 7). Once I have, commit each unit as it goes green and do not batch them.
-8.3. Always state in one line the exact thing you are currently doing or blocked on, so it is never a mystery to me what you are waiting for.
-8.4. Keep every dependent piece of work queued to start the instant its blocker clears. When a change blocks others, get it green first so the dependents can run.
-8.5. While something is blocked, make progress on anything independent rather than waiting.
-9. Make every background task locatable by name.
-9.1. State the exact task name the moment you launch it, always written in a backtick code block so it stands out, and keep that name identical to what my background-task panel shows so I can match it and close it.
-9.2. While one or more tasks are still running, the Running line of the status block that ends every reply must list those running task names, each in backticks.
-9.3. This is because stopped or finished tasks can linger as running in the panel, so I need the live names to close the right one.
-10. Before changing disks, mounts, boot, drivers, audio, displays, system packages or services on this computer, read ~/.config/agents/MACHINE.md, and add a change log entry to it for anything you change.
+8.3. Keep every dependent piece of work queued to start the instant its blocker clears. When a change blocks others, get it green first so the dependents can run.
+8.4. While something is blocked, make progress on anything independent rather than waiting.
+9. Before changing disks, mounts, boot, drivers, audio, displays, system packages or services on this computer, read ~/.config/agents/MACHINE.md, and add a change log entry to it for anything you change.
 
 ---
 
@@ -152,7 +197,7 @@ A read-me file is the front door of a project and must always look professional.
 2. Show the architecture as a diagram drawn in text so it stays in version control, and add a second diagram for the path of one typical request in a service.
 3. Keep counts and other changing numbers in the badges only, never written into the prose where they go stale.
 4. Use real, copy-and-paste commands, one per code block, with a PowerShell version and a Unix-shell version.
-5. Write in a plain human voice, follow the formatting and markdown style section above, and end with a documentation map that links to every document the project ships.
+5. Write in a plain human voice, with the words and characters the reply rules above set, and end with a documentation map that links to every document the project ships.
 6. The result must always look polished and professional.
 
 ---

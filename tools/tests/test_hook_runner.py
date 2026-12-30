@@ -1738,17 +1738,106 @@ def test_the_subagent_text_follows_the_session_parent_in_the_wrapped_response_st
     assert [part["text"] for part in results[0]["parts"]] == [canonical_subagent_reminder()]
 
 
-def test_the_hooks_object_exposes_exactly_four_keys(tmp_path):
+def test_the_hooks_object_exposes_exactly_five_keys(tmp_path):
     # When
     results = drive(tmp_path, [{"kind": "keys"}])
 
-    # Then chat.message carries the per-prompt text, and todo.updated feeds the task list sync
+    # Then chat.message carries the per-prompt text, the system transform the reply rules, and todo.updated feeds the task list sync
     assert sorted(results[0]["keys"]) == [
         "chat.message",
+        "experimental.chat.system.transform",
         "experimental.text.complete",
         "todo.updated",
         "tool.execute.before",
     ]
+
+
+RULES_BEGIN = "<!-- BEGIN agent-standards reply rules, generated from .agents/instructions/reply-rules.md, edit that file and run the updater -->"
+RULES_END = "<!-- END agent-standards reply rules -->"
+
+
+def global_reply_rules(root, content="Global rules.\n"):
+    home = isolated_home(root)
+    rules = home / ".config" / "agents" / "instructions" / "reply-rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text(content, encoding="utf-8")
+
+    return home, rules
+
+
+@pytest.mark.parametrize("session", [ROOT_SESSION, "unknown"], ids=["main-thread", "unplaced"])
+def test_opencode_1_and_kilo_code_get_the_reply_rules_in_the_system_prompt(tmp_path, session):
+    # Given reply rules in the global install and a request that carries none
+    home, rules = global_reply_rules(tmp_path)
+
+    # When
+    results = drive(tmp_path, [{"kind": "system", "sessionID": session, "system": ["Base prompt."]}], home=home)
+
+    # Then the rules are one more string after the runtime's own
+    assert results[0]["system"] == ["Base prompt.", f"Instructions from: {rules}\nGlobal rules.\n"]
+
+
+def test_opencode_1_and_kilo_code_prefer_the_project_reply_rules(tmp_path):
+    home, _ = global_reply_rules(tmp_path)
+    rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("Project rules.\n", encoding="utf-8")
+
+    results = drive(tmp_path, [{"kind": "system", "sessionID": ROOT_SESSION, "system": ["Base prompt."]}], home=home)
+
+    assert results[0]["system"] == ["Base prompt.", f"Instructions from: {rules}\nProject rules.\n"]
+
+
+def test_opencode_1_and_kilo_code_give_a_subagent_no_reply_rules(tmp_path):
+    home, _ = global_reply_rules(tmp_path)
+
+    results = drive(tmp_path, [{"kind": "system", "sessionID": CHILD_SESSION, "system": ["Base prompt."]}], home=home)
+
+    assert results[0]["system"] == ["Base prompt."]
+
+
+def test_opencode_1_and_kilo_code_add_no_second_copy_of_rules_the_instructions_key_loaded(tmp_path):
+    # Given a request whose system prompt holds the rules the project's opencode.json named
+    home, rules = global_reply_rules(tmp_path)
+    system = [f"Base prompt.\nInstructions from: {rules}\nGlobal rules.\n\nInstructions from: AGENTS.md\nMore."]
+
+    # When
+    results = drive(tmp_path, [{"kind": "system", "sessionID": ROOT_SESSION, "system": list(system)}], home=home)
+
+    # Then
+    assert results[0]["system"] == system
+
+
+@pytest.mark.parametrize("title", ["", "# Reply rules\n\n"], ids=["no-title", "title"])
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_generated_block_of_the_shared_agents_md_counts_as_the_rules(tmp_path, line_break, title):
+    # Given the shared AGENTS.md, loaded by the runtime, holding the generated block, which leaves the title out
+    home, _ = global_reply_rules(tmp_path, f"{title}Global rules.\nSecond line.\n")
+    block = line_break.join([RULES_BEGIN, "Global rules.", "Second line.", RULES_END])
+    system = [f"Base prompt.\nInstructions from: /home/you/.config/kilo/AGENTS.md\n# Global rules{line_break}{block}{line_break}"]
+
+    # When
+    results = drive(tmp_path, [{"kind": "system", "sessionID": ROOT_SESSION, "system": list(system)}], home=home)
+    context = drive_v2(tmp_path, [{"kind": "context", "sessionID": ROOT_SESSION, "system": [{"type": "text", "text": system[0]}]}], home=home)
+
+    # Then neither runtime adds a second copy
+    assert results[0]["system"] == system
+    assert context[0]["system"] == [{"type": "text", "text": system[0]}]
+
+
+def test_a_generated_block_with_other_rules_does_not_count_as_the_picked_rules(tmp_path):
+    # Given a project whose own rules differ from the block in the shared AGENTS.md
+    home, _ = global_reply_rules(tmp_path)
+    rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("Project rules.\n", encoding="utf-8")
+    system = ["Base prompt.\n" + "\n".join([RULES_BEGIN, "Global rules.", RULES_END])]
+
+    # When
+    results = drive(tmp_path, [{"kind": "system", "sessionID": ROOT_SESSION, "system": list(system)}], home=home)
+
+    # Then the project's rules are added
+    assert results[0]["system"] == [*system, f"Instructions from: {rules}\nProject rules.\n"]
 
 
 def test_a_todo_update_hands_every_hook_the_todo_list(tmp_path):

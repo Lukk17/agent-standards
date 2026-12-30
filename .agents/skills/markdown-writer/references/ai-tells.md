@@ -24,8 +24,8 @@ voice, or when a draft feels flat and you need a name for what is wrong with it.
 The strongest single signal. Generated prose settles into sentences of roughly eighteen to twenty-four words and
 holds that length paragraph after paragraph, which produces a metronome a reader feels without being able to name.
 
-Repair: mix short sentences of five to ten words with long ones of twenty-five to forty. Read the draft aloud. If it
-sounds like a steady drumbeat, split one sentence and merge two others.
+Repair: mix short sentences of five to ten words with longer ones, and keep every sentence at twenty-five words or
+fewer. Read the draft aloud. If it sounds like a steady drumbeat, split one sentence and shorten another.
 
 Before:
 

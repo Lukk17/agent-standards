@@ -134,15 +134,15 @@ agent_calls() {
   } | jq -s -c 'foreach .[] as $call ({}; .[$call.id] += 1; if .[$call.id] == 1 then $call | del(.id) else empty end)'
 }
 
-# SessionStart prints the same text, so only a UserPromptSubmit hook event, in
-# the stream or in the session transcript, counts as the per-prompt reminder.
+# The reminder is wired on SessionStart only, so a SessionStart hook event, in
+# the stream or in the session transcript, that carries the marker counts.
 agent_reminder_seen() {
   local dir="$1" found
 
   found="$(cat "${dir}/stream.jsonl" "${dir}"/transcripts/*.jsonl 2>/dev/null |
     jq -R -s --arg r "$REMINDER_MARKER" '
       [ split("\n")[] | fromjson? | .. | objects
-        | select(((.hook_event? // .hookEvent? // .hook_name? // .hookName? // "") | tostring | test("UserPromptSubmit")))
+        | select(((.hook_event? // .hookEvent? // .hook_name? // .hookName? // "") | tostring | test("SessionStart")))
         | select(tostring | contains($r)) ] | length')"
 
   [[ "$found" -gt 0 ]]

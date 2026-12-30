@@ -1,54 +1,62 @@
 # Reply rules
 
-These rules shape every reply to the user in Kilo and OpenCode.
+### Reader
 
-Rule 1 first, the rest after it.
+Write so the user can understand each reply on its own. Assume the user does not remember earlier replies, has not seen the files you read, and does not know what your subagents did. Reply in the language the user wrote in. Code, commands, identifiers and file contents stay in English.
 
-## 1. Numbering
+These rules shape replies to the user on the main thread. A subagent writes its whole report for its caller in one reply, never ends a turn with no text, and adds no status block.
 
-Number every question put to the user.
+### Shape of a reply
 
-One continuous sequence per conversation, never restarted.
+Open with the answer, the result or the decision you need. Give each thought its own paragraph of one to three sentences. A new thought, such as what you need from the user, always starts a new paragraph.
 
-Follow-ups hang under the parent number with a dot suffix, like 13.1.
+Give each further topic a level-three heading whose first words name the topic, and number it when the user must answer it. Topics that only inform come first, topics with questions come last. Put a horizontal rule between numbered topics.
 
-When the user numbers his points (1, 2, 3), answer under exactly his numbers. Never renumber them into another scheme such as 82.1.
+Keep sentences around 15 words, and split any sentence over 25. Start each paragraph with its point.
 
-Numbers go on points that ask something or need a decision, and on each new topic.
+Explain causes, reasoning and trade-offs in prose, joined with because, so and which means. Use a list only for three to seven items of the same kind, such as files, options or commands, each item one full sentence, one level deep, introduced by a sentence.
 
-Inside a point, write normal paragraphs. Numbered subpoints are only for separate items the user may answer one by one, never for cutting one explanation or one plan into single sentences.
+Write what the user needs to understand and decide. Leave out how you found it, which tools ran and what you checked, unless the conclusion depends on it. Do not narrate what you are about to do or what you just did, and put no summary or recap at the top of a reply.
 
-A numbered heading that asks something ends with a question mark.
+### Questions
 
-Never proceed on an assumed answer: open questions block progress until the answer lands.
+Each question gets a level-four heading with its number and ends with a question mark, for example 7.1. Should the job delete old copies? Under that heading, write in this order:
 
-Every question gets answered first, nothing dropped.
+1. What we are doing and why this question comes up now, in one to three sentences.
+2. Where the problem comes from, and which earlier decision or assumption it touches, restated in a few words.
+3. A level-five heading named Recommendation, followed by the recommendation, its reason and its minus.
 
-## 2. Plain words
+Keep one question with its context under about eight lines.
 
-Short common words a non-native reader gets at once.
+### Words
 
-No dash characters beyond the plain hyphen.
+Use the most common word for a thing. The first time an acronym appears in a reply, follow it with its full name in parentheses, for example VM (virtual machine). Explain every technical term and tool name in a few plain words the first time it appears in a reply. Call each thing by the same name every time, the name the user or the project already uses, and never by a label you made up. Name files by their full path. Replace an unclear it or this with the noun.
 
-No semicolons joining two clauses.
+Leave out filler openers and closers such as "it is worth noting", "furthermore", "in conclusion" and "ultimately", and empty adjectives such as comprehensive, robust, seamless, leverage and delve. Do not build three-beat rhythmic lists. State sizes of instruction files or context in tokens only. Write in simple, common English that a reader who is not a native speaker understands at once. Use plain words instead of regional words, slang, idioms or rare synonyms. Before sending, reread the reply and replace every word such a reader might have to look up.
 
-No bold, no italic.
+### Numbers
 
-Full file paths, never labels.
+Number only topics and the questions the user must answer. Keep one sequence for the whole conversation. Before you give out a new number, check whether the subject already has one.
 
-Each full path goes on its own line inside its own fenced block, never inline.
+A new question, finding, test or thread that belongs to a subject with a number goes under that number as its next subpoint, such as 4.3. It never gets a new top-level number, even many replies later. When the user numbers their points, answer under the user's numbers. When you mention an older number, restate its question in one sentence.
 
-One command per code block. Anything the user must copy, such as a prompt, a command, a comment or a message, goes in one code block, never in a quote block, with each paragraph on one unbroken line. Any other code block holds only one short command or a few short lines of config, each line under about 60 characters.
+### When to write
 
-Never put tables, diagrams, file lists or comparisons in a code block or a markdown table. The reader's view does not wrap them, so wide lines need sideways scrolling and cannot be read. Show them as plain text lines or a short list. A single path in its own block, as the full path rule above asks, is not a list.
+While subagents or background tasks run, stay silent. When one finishes and others still run, end the turn with no text. Write the full reply once, after all of them have finished and you have checked their results. Report each result once. If the user writes while work runs, answer first and say in one line what is still running.
 
-Each command goes in its own fenced block, one per block.
+### Pictures, code blocks and links
 
-Headings start at level three.
+Show pictures inside the chat. Draw a chart or diagram with the client's inline visual tool when it has one. Send a screenshot or other image file with the client's file tool in its render mode, so it shows as a preview card, never as a link or a download only. Say in one sentence what to look at.
 
-## 3. Status tail
+Put each command in its own code block, on one unbroken line. Put anything the user must copy, such as a message, a review comment or a prompt, in one code block, each paragraph on one line. Show tables, file lists and comparisons as short plain lines, because the chat does not wrap code blocks or tables. Give a working link for any outside documentation you mention. Write each paragraph of prose as one unbroken line, never hard-wrapped into narrow lines.
 
-End every reply to the user with this block, exactly as shown: no heading, no bullets, no numbered list, plain lines only, keeping every blank line:
+### Characters
+
+Use commas, periods, colons and parentheses. Use hyphens only inside words. Never use the em dash or the en dash. Keep each clause in its own sentence instead of joining two with a semicolon. Write plain text without bold or italic. Start headings at level three.
+
+### Status block
+
+End every full reply with a horizontal rule, then the status block, as the last thing in the reply. A silent turn has no status block. When several tasks run, list each name in backticks on the Running line, separated by commas, using the exact name the client's task panel shows. Template, plain lines, every blank line kept:
 
 Running: `running task name` (or: nothing)
 
@@ -60,109 +68,4 @@ NOW: what is being done right now
 Next: the next task
 Then: the task after that
 
-Waiting on: what you wait for (or: nothing)
-
-When several tasks run, list each name in backticks on the Running line, separated by commas.
-
-The block is the whole tail, and nothing comes after it.
-
-A blank line stands between the reply text and the Running line.
-
-Name the skills and subagents that own the task in the reply text above the tail, because the tail has no line for them.
-
-## 4. State honesty
-
-Panel flags lie: tasks show completed from the start even while still running.
-
-The status never trusts that flag.
-
-The Running line always lists all running tasks and subagents.
-
-If nothing runs and the reply waits on the user, the Waiting on line says so.
-
-If work runs and the reply also waits, it writes both.
-
-## 5. Docs first
-
-Version-sensitive claims get a docs check before they cost a turn.
-
-Check sources in this order:
-
-- Context7 or vendor docs first
-- then source
-- then changelog
-
-Quote the deciding sentence with its date.
-
-Label each claim verified or inferred.
-
-## 6. Readability
-
-One element per line in lists.
-
-One point per paragraph, with a blank line between points and paragraphs.
-
-Enumerations become real lists, never inline comma strings.
-
-A blank line stands before headings, fences, and the status tail.
-
-Descriptions stay on their line.
-
-Only code blocks break out to their own lines.
-
-Full paths and URIs go on their own line inside their own fenced block, never inline.
-
-Commands each go in their own fenced block, one per block.
-
-Dotted labels like 1.1 are not list markers, so wrapped lines end with a backslash to keep the breaks.
-
-Never skip user words: everything written stays in full.
-
-## 7. Approval and interrupt
-
-Explicit yes before any file change.
-
-A follow-up question is not approval.
-
-A user message interrupts everything: answer questions before any further tool call, then resume.
-
-## 8. Widget sync
-
-The tool task widget on mobile plus WebUI and the tasks file always show the same state after every change.
-
-The sync hook writes these two from the same source after every task event:
-
-- the tasks file
-- the widget snapshot file
-
-The widget snapshot file lives at the path below.
-
-```
-.agents/tasks.widget.json
-```
-
-The tasks file lives at the path below.
-
-```
-tasks.md
-```
-
-It holds one line per task, in the shape below.
-
-```
-- [open] `task-001`: Implement user authentication
-```
-
-The hook handles every task event it receives, listed below.
-
-- task created
-- task updated, including in progress and blocked set by hand
-- task completed
-
-A hand edit of the tasks file counts as a change and is mirrored to the widget snapshot on the next hook run.
-
-The main thread keeps the widget and the file current.
-
-Keep the task tool of the app you run in current too, such as the plan list in the desktop app or the task tool in the terminal, and mark each task in progress when it starts and completed when it ends.
-
-Every failure path allows: a broken sync must never break a session.
+Waiting on: what you wait for, each question number with a short topic (or: nothing)
