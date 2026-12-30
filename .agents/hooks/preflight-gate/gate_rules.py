@@ -2862,6 +2862,39 @@ def _python_executed(call: ast.Call, depth: int) -> Tuple[List[Optional[str]], L
     return _python_writes(tree, depth + 1)
 
 
+@functools.lru_cache(maxsize=None)
+def _standard_module_names() -> FrozenSet[str]:
+    """The top-level module names the standard library ships.
+
+    Python 3.10 and later list them in sys.stdlib_module_names. Python 3.9,
+    the oldest the hooks run on, has no such list, so there they are read from
+    the standard library folder, its lib-dynload folder and, on Windows, the
+    DLLs folder: every module file and every package folder. A folder that
+    cannot be read adds nothing, which judges more imports as unread code.
+    """
+    listed = getattr(sys, "stdlib_module_names", None)
+
+    if listed is not None:
+        return frozenset(listed)
+
+    library = Path(os.__file__).parent
+    names = set()
+
+    for folder in (library, library / "lib-dynload", Path(sys.base_prefix) / "DLLs"):
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+
+        for entry in entries:
+            if entry.suffix in (".py", ".so", ".pyd"):
+                names.add(entry.name.split(".", 1)[0])
+            elif (entry / "__init__.py").is_file():
+                names.add(entry.name)
+
+    return frozenset(names)
+
+
 def _loads_unread_code(module: str) -> bool:
     """True when importing a module may run code outside the standard library.
 
@@ -2877,7 +2910,7 @@ def _loads_unread_code(module: str) -> bool:
     if top in sys.builtin_module_names:
         return False
 
-    if top not in getattr(sys, "stdlib_module_names", frozenset()):
+    if top not in _standard_module_names():
         return True
 
     # After a directory change the gate does not know which folder the
@@ -4343,7 +4376,7 @@ def _ps_bind(tokens: List[str], cmdlet: _Cmdlet) -> Dict[str, List[str]]:
 
     free = [parameter for parameter in cmdlet.positional if parameter not in bound]
 
-    for parameter, value in zip(free, positional, strict=False):
+    for parameter, value in zip(free, positional):
         bound.setdefault(parameter, []).extend(_split_array(value))
 
     bound[_PS_UNBOUND] = [item for value in positional[len(free) :] for item in _split_array(value)]

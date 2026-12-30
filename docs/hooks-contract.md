@@ -65,11 +65,18 @@ The runner spawns each hook as:
 <absolute path of python3 or python> -S -E <hook path> --format plain
 ```
 
-The interpreter is `python3` when that name answers and `python` otherwise, because Debian and Ubuntu ship no `python`
-and the python.org Windows installer ships no `python3`. The runner decides on its first call. It looks each name up
+The interpreter is the first `python3` on `PATH` that answers, and the first `python` when no `python3` does, because
+Debian and Ubuntu ship no `python` and the python.org Windows installer ships no `python3`. The runner decides on its
+first call. It looks each name up
 in the absolute `PATH` folders outside the project root only, on Windows with every `PATHEXT` extension in order, runs
-`-S -E -c` with a one-line probe under each path it finds in turn, and keeps the first that prints the expected
-answer, so a Windows Store alias that exists under either name but runs nothing is skipped. It never hands the spawn a
+`-S -E -c` with a one-line probe under each path it finds in turn, and keeps the first that answers with its own path
+and a version of 3.9 or newer, so a Windows Store alias that exists under either name but runs nothing, and an older
+Python, are skipped. A path is tried when anything that is not a folder sits there, read without following it,
+because a Store alias is a reparse point `stat` cannot follow. On Windows a `.bat` or `.cmd` shim, such as the ones
+pyenv-win puts on the path, is probed through `cmd.exe /d /s /c` with the probe code in double quotes, because Node
+starts a batch file only through `cmd.exe` and the code holds a space. The runner reads the last two lines of the
+answer that hold anything, so a shim may print lines of its own first, and then runs every hook with the interpreter
+path the shim's Python reports, never the shim, unless that path is inside the project root, which skips the shim. It never hands the spawn a
 bare name, which Windows searches for in the project root first, and it skips an empty, `.` or other relative `PATH`
 entry, which resolves against the project root. The sources are under "Wiring details per surface" in
 [agent-compatibility.md](agent-compatibility.md). A failed probe is retried on the next call, and when no path
@@ -251,6 +258,70 @@ sys.stderr.buffer.write(reason.encode("utf-8"))
 sys.stderr.buffer.flush()
 return 2
 ```
+
+---
+
+### Python floor
+
+Every hook runs on Python 3.9 or newer, the version macOS ships as `/usr/bin/python3`. Nothing in a hook may need a
+newer Python: no `X | None` annotation without `from __future__ import annotations`, no `zip(strict=)`, no dataclass
+`slots` or `kw_only`, and `tomllib`, new in 3.11, only inside a `try` that falls back. The gate reads the standard
+library's module names from `sys.stdlib_module_names`, new in 3.10, and on 3.9 from the library folder itself.
+`no_ai_markers_check.py` reads the Codex hook tables with `tomllib` and, on 3.9 and 3.10, line by line with the same
+result. [../tools/tests/test_hook_python_floor.py](../tools/tests/test_hook_python_floor.py) parses every hook with
+`ast.parse(feature_version=(3, 9))` and refuses each of those uses, and CI runs the hook tests with Python 3.9 as the
+hook interpreter, which `AGENT_STANDARDS_HOOK_PYTHON` names.
+
+Every POSIX wiring picks its interpreter the way the runner does: `python3`, then `python`, at every absolute `PATH`
+folder in order, and the first that runs `-S -E -c` with a version check wins. The Store alias, which prints "Python
+was not found" and exits 9009, and an older Python give way to the next match of the same name before the next name
+is tried. An empty or relative `PATH` entry is skipped, because the command runs in the project folder, where it would
+find a file the project ships. The pick is `PYTHON_PICK` in [../tools/plugin_model.py](../tools/plugin_model.py),
+which every Claude Code hook command starts with, and the Codex, Copilot and global wirings carry the same text. Its
+`case` pattern opens with `(`, because bash 3.2, the `/bin/sh` of macOS, refuses a `case` pattern without it inside
+`$( )` with "syntax error near unexpected token `;;'", measured in the `bash:3.2` image (bash 3.2.57). The updaters
+pick the Python for the skill link hook the same way: `sync_skill_links` in `global/bin/update-global.sh` walks the
+absolute `PATH` folders, and `Sync-SkillLink` in `global/bin/update-global.ps1` tries every match `Get-Command -All`
+lists in an absolute `PATH` folder, because PowerShell 7.4 lists a `python3` a `.` entry finds in the current folder.
+
+The pick costs one extra Python start on every hook call, and no cache saves it, because a file that named the
+interpreter would let anything that can write it choose what runs every hook. The median of 200 runs of
+`python3 -S -E -c pass`, measured on 2026-12-30 with Python 3.14 and `PATH` holding the system folders only, was
+10.7 ms bare and 22.2 ms behind the pick in the Linux host's `sh` (bash 5), 11.8 ms and 24.1 ms in Alpine 3's busybox
+`sh`, and 11.9 ms and 25.1 ms in bash 3.2.57. The pick that tried one path per name cost the same within 0.5 ms. A
+full gate run on a `Bash` call took a median of 58.4 ms bare and 71.9 ms with the pick, and the time a model takes
+to produce a tool call is far longer. A `python3` that is a pyenv shim costs about 45 ms more per start, measured
+the same way, and the pick starts it twice.
+
+---
+
+### Claude Code on Windows
+
+Every Claude Code hook command is POSIX shell in shell form with no `shell` field, which the hooks docs describe as:
+"The value `"bash"` runs the command in Git Bash on Windows and in `sh` on macOS and Linux, and `"powershell"` runs it
+in PowerShell. Defaults to `"bash"`, or to `"powershell"` on Windows when Git Bash isn't installed"
+([hooks docs](https://code.claude.com/docs/en/hooks), read on 2026-12-30, Claude Code 2.1.351). The commands need
+Git Bash on Windows, and the setup docs require Git for Windows.
+
+Without Git Bash, PowerShell cannot parse them: Windows PowerShell 5.1 has no `&&`, and PowerShell 7 rejects the
+interpreter pick with `ParserError` "Unexpected token ')' in expression or statement." and exit 1, measured with pwsh
+7.4.2. Claude Code 2.1.299 changed what happens then: "Windows: Fixed PreToolUse and
+PermissionRequest hooks that set no shell failing open when Git for Windows isn't installed; a guard that fails now
+blocks the call" ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)). The hooks docs give
+the fix for a hook whose call should go ahead: "The call should go ahead when the hook fails: add
+`"onFailure": "continue"` to the hook" ([hooks docs, Failed hooks on Windows without Git
+Bash](https://code.claude.com/docs/en/hooks#failed-hooks-on-windows-without-git-bash)). So every handler in
+[../tools/plugins.yaml](../tools/plugins.yaml) sets `onFailure: continue`, which the docs say "Requires Claude Code
+v2.1.295 or later", and `_handler` in [../tools/plugin_model.py](../tools/plugin_model.py) refuses a handler without it.
+On Windows without Git Bash every Claude Code hook then fails, the call goes ahead with a `hook failed` notice, and
+nothing is gated.
+
+The other forms were weighed and left out. `"shell": "powershell"` would need a second command for every hook, and
+Windows PowerShell 5.1 cannot express the interpreter pick and the forced zero exit in one line. Exec form, `command`
+plus `args` with no shell, names one program, but no one name works everywhere: the python.org Windows installer ships
+no `python3`, macOS and Debian ship no `python`, and the docs say "On Windows, exec form requires `command` to resolve
+to a real executable such as a `.exe`", so the Store alias and a pyenv-win `.bat` shim fail. Exec form also has no
+`cd`, which every command needs to start in the project.
 
 ---
 

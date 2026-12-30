@@ -21,11 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import REPO_ROOT, SYNC_SKILL_LINKS_HOOK
+from tests.conftest import HOOK_PYTHON, REPO_ROOT, SYNC_SKILL_LINKS_HOOK
 from tests.process_tree import run_bounded
 
 UPDATER_DIR = REPO_ROOT / "global" / "bin"
-SH = shutil.which("sh")
+# The POSIX shell the updater runs in: sh, or the one AGENT_STANDARDS_UPDATER_SHELL names, such as /bin/bash 3.2 on macOS or busybox sh.
+SH = os.environ.get("AGENT_STANDARDS_UPDATER_SHELL") or shutil.which("sh")
 PWSH = shutil.which("pwsh")
 
 IMPLEMENTATIONS = [
@@ -734,3 +735,227 @@ def test_a_removed_hook_no_wiring_names_is_still_removed(released, implementatio
     assert result.returncode == 0, result.stderr
     assert not (home / ".config" / "agents" / "hooks" / "old_hook.py").exists()
     assert "WARNING" not in result.stdout
+
+
+CODEX_WIRING = ".config/codex/hooks.json"
+KEPT_RECORD = (".config", "agents", ".upstream-kept")
+RUNNER_NOTE = "OpenCode and Kilo Code also run it as a hook on every tool call while it is there"
+
+
+def release_third(repo: Path) -> str:
+    write_files(repo, {".agents/skills/alpha/SKILL.md": "alpha v3\n"})
+
+    return commit_all(repo, "third release")
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_kept_hook_is_removed_by_a_later_run_once_no_wiring_names_it(released, implementation):
+    # Given a run that kept a hook file because the Codex wiring still named it, and recorded the newer commit
+    repo, home, _first = released
+    write_files(home, {CODEX_WIRING: WIRED_SETTINGS[CODEX_WIRING].replace("HOME", home.as_posix())})
+    release_second(repo)
+    kept = run_updater(implementation, home, repo.as_posix())
+    assert kept.returncode == 0, kept.stderr
+    assert home.joinpath(*KEPT_RECORD).read_text(encoding="utf-8") == ".config/agents/hooks/old_hook.py\n"
+
+    # When the wiring is rewired and a later release is installed
+    write_files(home, {CODEX_WIRING: '{"hooks": {}}\n'})
+    release_third(repo)
+    result = run_updater(implementation, home, repo.as_posix())
+
+    # Then the file the newer commit no longer lists is still removed, and the record of kept files with it
+    assert result.returncode == 0, result.stderr
+    assert "remove  ~/.config/agents/hooks/old_hook.py" in action_lines(result.stdout)
+    assert not (home / ".config" / "agents" / "hooks" / "old_hook.py").exists()
+    assert not home.joinpath(*KEPT_RECORD).exists()
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_kept_hook_still_wired_on_a_later_run_stays_listed(released, implementation):
+    # Given a hook file kept on one run
+    repo, home, _first = released
+    write_files(home, {CODEX_WIRING: WIRED_SETTINGS[CODEX_WIRING].replace("HOME", home.as_posix())})
+    release_second(repo)
+    assert run_updater(implementation, home, repo.as_posix()).returncode == 0
+
+    # When a later release is installed while the wiring still names it
+    release_third(repo)
+    result = run_updater(implementation, home, repo.as_posix())
+
+    # Then it is kept and named again, and stays in the record
+    assert result.returncode == 0, result.stderr
+    assert "keep    ~/.config/agents/hooks/old_hook.py (still wired)" in result.stdout
+    assert home.joinpath(*KEPT_RECORD).read_text(encoding="utf-8") == ".config/agents/hooks/old_hook.py\n"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(".config/agents/hooks/../../outside.txt", id="a-dot-dot-segment"),
+        pytest.param(".config/agents/hooks/./../../outside.txt", id="a-dot-segment"),
+        pytest.param("/{home}/.config/outside.txt", id="a-leading-slash"),
+        pytest.param(".config/agents/hooks/..\\..\\outside.txt", id="a-backslash"),
+    ],
+)
+def test_a_kept_line_that_could_name_a_file_outside_the_pruned_folder_is_skipped(released, implementation, line):
+    # Given a record of kept files holding a line that leads out of the hooks folder, and a file at the place it names
+    repo, home, _first = released
+    outside = home / ".config" / "outside.txt"
+    outside.write_text("not upstream's\n", encoding="utf-8")
+    write_files(home, {"/".join(KEPT_RECORD): line.replace("/{home}", home.as_posix()) + "\n"})
+    release_second(repo)
+
+    # When
+    result = run_updater(implementation, home, repo.as_posix())
+
+    # Then the run succeeds and the file outside the folder is still there, untouched
+    assert result.returncode == 0, result.stderr
+    assert outside.read_text(encoding="utf-8") == "not upstream's\n"
+    assert "outside.txt" not in result.stdout
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize(
+    ("kept", "named"),
+    [
+        pytest.param(".config/agents/hooks/old_hook.py", True, id="a-hook-the-plugin-runs"),
+        pytest.param(".config/agents/hooks/copilot/prompt-reminder/prompt_reminder.py", False, id="a-copilot-only-hook"),
+    ],
+)
+def test_the_warning_names_opencode_and_kilo_code_only_for_a_file_their_plugin_runs(released, implementation, kept, named):
+    # Given a home whose Codex wiring still names a file the second release removes
+    repo, home, _first = released
+    write_files(home, {CODEX_WIRING: '{"hooks": {"Stop": [{"hooks": [{"command": "python3 ' + (home / kept).as_posix() + '"}]}]}}\n'})
+    release_second(repo)
+
+    # When
+    result = run_updater(implementation, home, repo.as_posix())
+
+    # Then the warning says whether the OpenCode and Kilo Code plugin also runs the old copy
+    assert result.returncode == 0, result.stderr
+    warning = next(line for line in result.stdout.splitlines() if line.startswith(f"WARNING: ~/{kept} "))
+    assert (RUNNER_NOTE in warning) is named
+
+
+STORE_ALIAS = "#!/bin/sh\necho 'Python was not found; run without arguments to install from the Microsoft Store.'\nexit 9009\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stub is a POSIX shell script, and the skill link hook does nothing on Windows")
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_skill_links_run_on_the_first_python_that_starts(tmp_path, implementation):
+    # Given an upstream that ships the skill link hook, and a python3 first on PATH that only prints "Python was not found"
+    repo, first = make_upstream(tmp_path)
+    write_files(repo, {".agents/hooks/claude/sync-skill-links/sync_skill_links.py": SYNC_SKILL_LINKS_HOOK.read_text(encoding="utf-8")})
+    first = commit_all(repo, "ship the hook")
+    home = install_home(tmp_path, repo, first)
+    tools = tmp_path / "stubs"
+    tools.mkdir()
+    (tools / "python3").write_text(STORE_ALIAS, encoding="utf-8")
+    (tools / "python3").chmod(0o755)
+    (tools / "python").symlink_to(HOOK_PYTHON)
+
+    # When
+    result = run_updater(implementation, home, str(repo), environment={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
+
+    # Then the python behind the alias linked every installed skill for Codex
+    assert result.returncode == 0, result.stderr
+    assert "Skill links: the Codex skills folder checked against ~/.config/agents/skills." in result.stdout
+    assert sorted(path.name for path in (home / ".config" / "codex" / "skills").iterdir()) == ["alpha", "delta", "mine"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stub is a POSIX shell script, and the skill link hook does nothing on Windows")
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_skill_links_run_on_a_python3_further_down_path_when_the_first_one_does_not_start(tmp_path, implementation):
+    # Given an upstream that ships the skill link hook, a python3 and a python first on PATH that only print
+    # "Python was not found", and a real python3 in the next PATH folder
+    repo, first = make_upstream(tmp_path)
+    write_files(repo, {".agents/hooks/claude/sync-skill-links/sync_skill_links.py": SYNC_SKILL_LINKS_HOOK.read_text(encoding="utf-8")})
+    first = commit_all(repo, "ship the hook")
+    home = install_home(tmp_path, repo, first)
+    alias, real = tmp_path / "alias", tmp_path / "real"
+    alias.mkdir()
+    real.mkdir()
+    for name in ("python3", "python"):
+        (alias / name).write_text(STORE_ALIAS, encoding="utf-8")
+        (alias / name).chmod(0o755)
+    (real / "python3").symlink_to(HOOK_PYTHON)
+
+    # When
+    result = run_updater(implementation, home, str(repo), environment={"PATH": os.pathsep.join([str(alias), str(real), os.environ["PATH"]])})
+
+    # Then the second python3 linked every installed skill for Codex
+    assert result.returncode == 0, result.stderr
+    assert "Skill links: the Codex skills folder checked against ~/.config/agents/skills." in result.stdout
+    assert sorted(path.name for path in (home / ".config" / "codex" / "skills").iterdir()) == ["alpha", "delta", "mine"]
+
+
+PLANTED_PYTHON = "#!/bin/sh\necho ran >> \"$PLANTED_OUT\"\nexit 0\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted interpreter is a POSIX shell script")
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("entry", [".", "", "bin"], ids=["dot", "empty", "relative"])
+def test_the_skill_links_never_run_a_python3_a_relative_path_entry_finds(tmp_path, implementation, entry):
+    # Given an upstream that ships the skill link hook, a python3 planted where a relative PATH entry first on PATH
+    # reaches it from the folder the updater runs in, and a real python3 in the next PATH folder
+    repo, first = make_upstream(tmp_path)
+    write_files(repo, {".agents/hooks/claude/sync-skill-links/sync_skill_links.py": SYNC_SKILL_LINKS_HOOK.read_text(encoding="utf-8")})
+    first = commit_all(repo, "ship the hook")
+    home = install_home(tmp_path, repo, first)
+    here = tmp_path / "here"
+    planted = here / entry / "python3" if entry not in (".", "") else here / "python3"
+    planted.parent.mkdir(parents=True)
+    planted.write_text(PLANTED_PYTHON, encoding="utf-8")
+    planted.chmod(0o755)
+    marker = tmp_path / "planted-ran.txt"
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "python3").symlink_to(HOOK_PYTHON)
+
+    # When
+    path = os.pathsep.join([entry, str(real), os.environ["PATH"]])
+    result = run_updater(implementation, home, str(repo), environment={"PATH": path, "PLANTED_OUT": str(marker)}, cwd=here)
+
+    # Then the real python3 linked the skills and the planted one never started
+    assert result.returncode == 0, result.stderr
+    assert "Skill links: the Codex skills folder checked against ~/.config/agents/skills." in result.stdout
+    assert not marker.exists()
+
+
+TOOLS_RELEASE = {
+    ".metrics/tools/run": "#!/bin/sh\necho run v1\n",
+    ".metrics/tools/run.cmd": "@echo run v1\n",
+    ".metrics/tools/crapper/old.py": "old tool\n",
+}
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_the_quality_loop_tools_land_two_folders_above_the_skill_and_follow_upstream(tmp_path, implementation):
+    # Given an upstream that ships the quality-loop tools, and a home installed before they reached it
+    repo, first = make_upstream(tmp_path)
+    home = install_home(tmp_path, repo, first)
+    write_files(repo, TOOLS_RELEASE)
+    commit_all(repo, "ship the tools")
+    tools = home / ".config" / "agents" / ".metrics" / "tools"
+
+    # When the first update runs
+    added = run_updater(implementation, home, repo.as_posix())
+
+    # Then the whole folder is added beside the skills, where the skill finds it two folders above its own
+    assert added.returncode == 0, added.stderr
+    assert "add     ~/.config/agents/.metrics/tools/run" in action_lines(added.stdout)
+    assert (home / ".config" / "agents" / "skills" / "alpha" / ".." / ".." / ".metrics" / "tools" / "run").read_text(encoding="utf-8") == TOOLS_RELEASE[".metrics/tools/run"]
+
+    # When upstream changes one tool file and drops another
+    write_files(repo, {".metrics/tools/run": "#!/bin/sh\necho run v2\n"})
+    (repo / ".metrics" / "tools" / "crapper" / "old.py").unlink()
+    commit_all(repo, "new tools")
+    result = run_updater(implementation, home, repo.as_posix())
+
+    # Then the copy follows: the changed file is updated and the dropped one removed with its empty folder
+    assert result.returncode == 0, result.stderr
+    assert "update  ~/.config/agents/.metrics/tools/run" in action_lines(result.stdout)
+    assert "remove  ~/.config/agents/.metrics/tools/crapper/old.py" in action_lines(result.stdout)
+    assert (tools / "run").read_text(encoding="utf-8") == "#!/bin/sh\necho run v2\n"
+    assert not (tools / "crapper").exists()

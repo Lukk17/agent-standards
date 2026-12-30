@@ -6,6 +6,7 @@ marketplace" in CONTRIBUTING.md state them in prose.
 """
 from __future__ import annotations
 
+import pathlib
 from collections.abc import Iterable
 
 from mcp_pins import floating
@@ -24,6 +25,9 @@ from plugin_model import (
     PLUGIN_SCRIPT,
     PROJECT_SCRIPT,
     PROJECT_START,
+    PYTHON_PICK,
+    ROOT_DISCOVERED,
+    SKILLS_DIR,
     Bundle,
     Hook,
     Sources,
@@ -139,6 +143,8 @@ def _command_problems(sources: Sources, hook: Hook) -> list[str]:
         scripts = PLUGIN_SCRIPT.findall(command)
         if not command.startswith(PROJECT_START):
             problems.append(f"{where} must start with {PROJECT_START.strip()!r}, so the script runs in the session's project")
+        elif not command.startswith(PROJECT_START + PYTHON_PICK):
+            problems.append(f"{where} must pick its interpreter with PYTHON_PICK of tools/plugin_model.py, so a Python that does not run or is too old is passed over")
         if PROJECT_SCRIPT.search(command):
             problems.append(f"{where} names a script by its project path, which a plugin in the plugin cache does not have")
         if len(scripts) != 1:
@@ -218,7 +224,66 @@ def _core_problems(sources: Sources) -> list[str]:
     return problems
 
 
+def _skill_file_problems(sources: Sources) -> list[str]:
+    """Each skill_files entry names a known skill and paths of the repository outside the skills folder."""
+    problems: list[str] = []
+    for skill, paths in sources.plugin_map.skill_files.items():
+        if skill not in sources.skills:
+            problems.append(f"skill_files names {skill!r}, which is no skill under {SKILLS_DIR}")
+        for path in paths:
+            if pathlib.PurePosixPath(path).is_relative_to(SKILLS_DIR):
+                problems.append(f"skill_files of {skill!r} names {path!r}, which is inside {SKILLS_DIR} and ships with its own skill")
+            elif not (sources.root / path).exists():
+                problems.append(f"skill_files of {skill!r} names {path!r}, which this repository does not hold")
+    return problems
+
+
+def _root_entry_problems(sources: Sources) -> list[str]:
+    """While a skill plugin ships from the repository root, the root holds nothing Claude Code loads from a plugin root."""
+    if not sources.plugin_map.skill_files:
+        return []
+    shipped = ", ".join(sorted(sources.plugin_map.skill_files))
+    return [
+        f"{entry} sits at the repository root, which Claude Code loads into every plugin that ships from the root: {shipped}"
+        for entry in ROOT_DISCOVERED
+        if (sources.root / entry).exists()
+    ]
+
+
+def repository_plugins(sources: Sources) -> list[str]:
+    """Every plugin that this repository's own sessions switch on, in marketplace order.
+
+    A name of repository_plugins stands for itself and every plugin it pulls
+    in. A bundle, which ships no file, is replaced by its members, and a
+    subagent by the skills it preloads, because Claude Code already loads every
+    subagent of this repository's own .claude/agents tree as a project agent,
+    so its plugin would list it a second time.
+    """
+    graph = dependency_graph(sources)
+    bundles = {bundle.name for bundle in sources.plugin_map.bundles}
+    wanted: set[str] = set()
+    for name in sources.plugin_map.repository_plugins:
+        wanted |= {name} | dependency_closure(name, graph)
+    return [name for name in plugin_names(sources) if name in wanted and name not in bundles and not name.startswith(AGENT_PREFIX)]
+
+
+def _repository_problems(sources: Sources) -> list[str]:
+    """repository_plugins names known plugins and switches on every hook, so this repository's own sessions run the gate."""
+    known = set(plugin_names(sources))
+    named = sources.plugin_map.repository_plugins
+    problems = [f"repository_plugins names {name!r}, which is no plugin of the marketplace" for name in named if name not in known]
+    if not named:
+        problems.append("repository_plugins lists no plugin, so this repository's own sessions would get none")
+    enabled = set(repository_plugins(sources))
+    problems += [f"repository_plugins leaves out {hook.plugin!r}, and this repository's own sessions run every hook" for hook in sources.plugin_map.hooks if hook.plugin not in enabled]
+    return problems
+
+
 def check_map(sources: Sources) -> list[str]:
     """Every rule the map has to meet, as a list of problems. Empty means renderable."""
-    problems = _name_problems(sources) + _membership_problems(sources) + _wiring_problems(sources) + _graph_problems(sources)
+    problems = (
+        _name_problems(sources) + _membership_problems(sources) + _wiring_problems(sources)
+        + _graph_problems(sources) + _skill_file_problems(sources) + _root_entry_problems(sources)
+        + _repository_problems(sources)
+    )
     return problems or _core_problems(sources)

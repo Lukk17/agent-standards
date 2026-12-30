@@ -270,7 +270,7 @@ claude_plugins_of() {
 # that name with an underscore for every dash, the way a hook script is named.
 assert_claude_cache() {
   local label="$1" category="$2" prefix="$3" pattern="$4"
-  local name="" item="" file="" found=0 total=0 missing=()
+  local name="" item="" file="" within="" found=0 total=0 missing=()
   local matches=()
 
   while IFS= read -r name; do
@@ -279,6 +279,9 @@ assert_claude_cache() {
     item="${name#"$prefix"}"
     file="${pattern//@/$item}"
     file="${file//+/${item//-/_}}"
+    # A skill that ships from the marketplace root keeps its folder below the plugin's own.
+    within="$(jq -r --arg name "$name" '.plugins[] | select(.name == $name) | (.skills // [])[0] // "" | ltrimstr("./")' "$CLAUDE_CATALOG")"
+    [[ -n "$within" ]] && file="${within}/${file}"
     shopt -s nullglob
     # shellcheck disable=SC2206
     matches=( ${CLAUDE_CACHE}/${name}/*/${file} )

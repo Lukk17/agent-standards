@@ -8,15 +8,16 @@ on stdin and answers with a reason on stderr at exit 2. The --format plain mode
 takes the runner envelope from docs/hooks-contract.md and answers the same way.
 """
 
+import importlib.util
 import json
 import os
 import shutil
-import sys
+import tomllib
 
 import pytest
 
 from tests import claude_wiring_support as claude_wiring
-from tests.conftest import NO_AI_MARKERS_HOOK, REPO_ROOT
+from tests.conftest import HOOK_PYTHON, NO_AI_MARKERS_HOOK, REPO_ROOT
 from tests.process_tree import run_bounded
 
 EM_DASH = "\u2014"
@@ -41,7 +42,7 @@ def assistant(text):
 
 def run(payload):
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK)],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK)],
         input=json.dumps(payload) if not isinstance(payload, str) else payload,
         capture_output=True,
         text=True,
@@ -222,7 +223,7 @@ def test_transcript_without_assistant_text_passes(tmp_path):
 
 def run_text(prose):
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--text"],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--text"],
         input=prose,
         capture_output=True,
         text=True,
@@ -293,7 +294,7 @@ def run_runner(payload, env=None):
         stdin = json.dumps(payload, ensure_ascii=False)
 
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--format", "plain"],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--format", "plain"],
         input=stdin,
         capture_output=True,
         text=True,
@@ -518,7 +519,7 @@ def test_a_missing_subagent_transcript_falls_through_to_the_session_one(tmp_path
 def run_stop(payload, fmt):
     """Drive the Stop mode with an explicit format, the way both CLIs wire it."""
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--format", fmt],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--format", fmt],
         input=json.dumps(payload, ensure_ascii=False),
         capture_output=True,
         text=True,
@@ -545,7 +546,7 @@ def test_the_stop_shape_stays_silent_on_clean_prose(fmt):
 def test_an_unknown_flag_never_exits_two():
     """Two is the deny code in the plain format, so no flag may produce it."""
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--bogus"],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--bogus"],
         input=json.dumps({"last_assistant_message": "All good, only commas."}),
         capture_output=True,
         text=True,
@@ -788,6 +789,49 @@ CODEX_PROJECT_WIRING = (
 )
 
 
+def hook_module():
+    """The hook loaded in this process, so a helper can be called on its own."""
+    spec = importlib.util.spec_from_file_location("no_ai_markers_check_inprocess", NO_AI_MARKERS_HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(CODEX_PROJECT_WIRING, id="project-wiring"),
+        pytest.param((REPO_ROOT / ".codex" / "config.toml").read_text(encoding="utf-8"), id="this-repository"),
+        pytest.param(CODEX_PROJECT_WIRING.replace('command = "', "command = '").replace(' codex"\n', " codex'\n"), id="literal-string"),
+        pytest.param(CODEX_PROJECT_WIRING.replace("--format codex\"\n", 'say \\"done\\" --format codex"  # a comment\n'), id="escaped-quotes-and-a-comment"),
+    ],
+)
+def test_without_tomllib_the_codex_hooks_read_line_by_line_match_what_tomllib_reads(text):
+    # Given a Codex configuration and the line reader a Python older than 3.11 falls back to
+    expected = {
+        event: [command for group in groups for handler in group["hooks"] for command in [handler.get("command")] if command]
+        for event, groups in tomllib.loads(text).get("hooks", {}).items()
+    }
+
+    # When the line reader reads it
+    read = hook_module()._toml_hooks_by_line(text)
+
+    # Then it finds every command of every event that tomllib finds
+    assert {event: [handler["command"] for group in groups for handler in group["hooks"] if "command" in handler] for event, groups in read.items()} == expected
+
+
+def test_without_tomllib_a_command_with_an_escape_json_does_not_know_leaves_only_its_handler_unread():
+    # Given two Stop handlers, the first with a TOML escape that JSON does not accept
+    text = '[[hooks.Stop.hooks]]\ncommand = "echo \\U0001F600"\n\n[[hooks.Stop.hooks]]\ncommand = "python3 hook.py"\n'
+
+    # When the line reader reads it
+    read = hook_module()._toml_hooks_by_line(text)
+
+    # Then the first handler has no command and the second is read as written
+    assert read == {"Stop": [{"hooks": [{}, {"command": "python3 hook.py"}]}]}
+
+
 def global_copy(tmp_path):
     """Install the hook the way docs/GLOBAL_SETUP.md does, under a home directory."""
     target = tmp_path / "home" / ".agents" / "hooks" / NO_AI_MARKERS_HOOK.name
@@ -816,7 +860,7 @@ def run_copy(script, fmt, payload, project_dir=None):
         env["CLAUDE_PROJECT_DIR"] = str(project_dir)
 
     result = run_bounded(
-        [sys.executable, str(script), "--format", fmt],
+        [HOOK_PYTHON, str(script), "--format", fmt],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -999,7 +1043,7 @@ FIX_IDS = [case[0] for case in FIX_CASES]
 def run_display(payload, env=None, script=NO_AI_MARKERS_HOOK):
     """Drive the MessageDisplay mode and return what Claude Code would show."""
     result = run_bounded(
-        [sys.executable, str(script), "--format", "claude", "--display"],
+        [HOOK_PYTHON, str(script), "--format", "claude", "--display"],
         input=json.dumps(payload, ensure_ascii=False),
         capture_output=True,
         text=True,
@@ -1059,7 +1103,7 @@ def test_the_fix_is_idempotent(name, text, fixed):
 
 def test_a_clean_batch_prints_nothing():
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--format", "claude", "--display"],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--format", "claude", "--display"],
         input=json.dumps(batch("Nothing to fix.\n")),
         capture_output=True,
         text=True,
@@ -1158,7 +1202,7 @@ def test_fence_state_belongs_to_one_message(tmp_path):
 )
 def test_the_display_fix_fails_open(payload):
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--format", "claude", "--display"],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--format", "claude", "--display"],
         input=payload,
         capture_output=True,
         text=True,
@@ -1192,7 +1236,7 @@ def test_a_global_display_copy_stays_silent_where_the_project_wires_it(tmp_path)
 
 def run_display_fixed(payload):
     result = run_bounded(
-        [sys.executable, str(NO_AI_MARKERS_HOOK), "--format", "claude", "--display-fixed"],
+        [HOOK_PYTHON, str(NO_AI_MARKERS_HOOK), "--format", "claude", "--display-fixed"],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -1356,7 +1400,7 @@ def copilot_message(content, tools=None):
 
 def run_copilot(payload, script=NO_AI_MARKERS_HOOK):
     result = run_bounded(
-        [sys.executable, str(script), "--format", "copilot"],
+        [HOOK_PYTHON, str(script), "--format", "copilot"],
         input=json.dumps(payload),
         capture_output=True,
         text=True,

@@ -13,10 +13,10 @@ This file stays in the agent-standards repo only. It is not shipped to consumer 
 
 ### Prerequisites
 
-Git for the checkout, Python 3 for the hooks, and Node only if you run OpenCode or Kilo Code, whose gate adapter is
-[.agents/plugin/hooks.js](../.agents/plugin/hooks.js). Every script in [.agents/hooks/](../.agents/hooks/) is Python,
-and every wiring discards a failed call so a broken hook can never break a session, so a missing interpreter reads as
-an allow rather than an error. Confirm one answers. PowerShell:
+Git for the checkout, Python 3.9 or newer for the hooks, and Node only if you run OpenCode or Kilo Code, whose gate
+adapter is [.agents/plugin/hooks.js](../.agents/plugin/hooks.js). Every script in [.agents/hooks/](../.agents/hooks/)
+is Python, and every wiring lets the call go ahead when its hook fails, so a missing or older interpreter reads as an
+allow rather than an error. Confirm one answers. PowerShell:
 
 ```powershell
 python --version
@@ -32,37 +32,32 @@ python3 --version
 
 ### Repairing the symlinks
 
-Three paths are symlinks, and all three are load-bearing:
+Two paths are symlinks, and both are load-bearing:
 
 | Link | Points at | Who breaks without it |
 | --- | --- | --- |
-| `.claude/skills` | `../.agents/skills` | Claude Code, which reads no other skills path |
 | `.opencode/agents` | `../.agents/agents` | OpenCode, which then has no subagents |
 | `.kilo/agents` | `../.agents/agents` | Kilo Code, same |
 
 Check what you actually have before repairing anything. PowerShell:
 
 ```powershell
-Get-Item .claude/skills, .opencode/agents, .kilo/agents | Select-Object Name, LinkType, Target
+Get-Item .opencode/agents, .kilo/agents | Select-Object Name, LinkType, Target
 ```
 
 Unix shell:
 
 ```bash
-ls -l .claude/skills .opencode/agents .kilo/agents
+ls -l .opencode/agents .kilo/agents
 ```
 
-A healthy result shows three links. A broken checkout leaves small text files containing the target path instead. If
+A healthy result shows two links. A broken checkout leaves small text files containing the target path instead. If
 that is what you see, delete them and recreate the links.
 
 #### Windows
 
 Enable Developer Mode first (Settings, System, For developers), or run the shell as Administrator. Then, from the
 project root:
-
-```powershell
-New-Item -ItemType SymbolicLink -Path .claude\skills -Target ..\.agents\skills
-```
 
 ```powershell
 New-Item -ItemType SymbolicLink -Path .opencode\agents -Target ..\.agents\agents
@@ -83,10 +78,6 @@ git config core.symlinks true
 From the project root:
 
 ```bash
-ln -s ../.agents/skills .claude/skills
-```
-
-```bash
 ln -s ../.agents/agents .opencode/agents
 ```
 
@@ -94,14 +85,13 @@ ln -s ../.agents/agents .opencode/agents
 ln -s ../.agents/agents .kilo/agents
 ```
 
-Inside this repository there is a shortcut for the two agent links, because the generator owns them:
+Inside this repository there is a shortcut for both links, because the generator owns them:
 
 ```bash
 python tools/gen_subagents.py
 ```
 
-That recreates `.opencode/agents` and `.kilo/agents` if they are missing or pointing at the wrong place. It does not
-touch `.claude/skills`, which has nothing to do with subagent generation.
+That recreates `.opencode/agents` and `.kilo/agents` if they are missing or pointing at the wrong place.
 
 ---
 
@@ -151,8 +141,8 @@ All five agents share the same instructions and the same skills. Pick whichever 
 #### Claude Code
 
 Reads [AGENTS.md](../AGENTS.md) natively on 2.1.277 and later, because the project has no `CLAUDE.md`. Add none, or
-Claude Code stops reading `AGENTS.md`. Skills come through the `.claude/skills` symlink, subagents from
-[.claude/agents/](../.claude/agents/), hooks from the eight hook plugins of the repository's own marketplace on GitHub, which
+Claude Code stops reading `AGENTS.md`. Subagents come from [.claude/agents/](../.claude/agents/), and the skills, hooks
+and the `context7` server from plugins of the repository's own marketplace on GitHub, which the generated
 [.claude/settings.json](../.claude/settings.json) switches on. Accept the workspace trust dialog, because Claude Code
 loads those plugins only in a trusted folder, and install them once in the clone, as "Claude Code plugins on a
 contributor's machine" in [CONTRIBUTING.md](../CONTRIBUTING.md) shows.

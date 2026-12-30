@@ -59,9 +59,11 @@ No agent gets an MCP server at user or global scope, and Claude Code gets no `mc
 
 ### Prerequisites
 
-You need `git`, and Python 3 for the hooks. Every script under `~/.config/agents/hooks/` is Python, and every wiring throws a
-failed call away so a broken hook can never break a session, so a missing interpreter does not error: it allows every
-call the gate was meant to block. Confirm one answers before you rely on any of it. PowerShell:
+You need `git`, and Python 3.9 or newer for the hooks, the version macOS ships as `/usr/bin/python3`. Every script under
+`~/.config/agents/hooks/` is Python. Each POSIX wiring takes the first `python3`, then the first `python`, on the path
+that starts and is 3.9 or newer, so the Windows Store alias that only prints "Python was not found" is passed over.
+Every wiring lets the call go ahead when its hook fails, so a missing or older interpreter does not error: it allows
+every call the gate was meant to block. Confirm one answers before you rely on any of it. PowerShell:
 
 ```powershell
 python --version
@@ -166,6 +168,18 @@ Unix shell:
 
 ```bash
 cp -R "$src/global/bin" ~/.config/agents/
+```
+
+Copy Robert C. Martin's measuring tools into `~/.config/agents/.metrics/tools`, where the `quality-loop` skill finds them two folders above its own folder and copies them into a project that lacks them. PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.config\agents\.metrics" | Out-Null; Copy-Item -Recurse -Force "$src\.metrics\tools" "$HOME\.config\agents\.metrics\"
+```
+
+Unix shell:
+
+```bash
+mkdir -p ~/.config/agents/.metrics && cp -R "$src/.metrics/tools" ~/.config/agents/.metrics/
 ```
 
 Delete what you do not want before you go on. A skill folder or a subagent file you remove now stays removed, because
@@ -298,7 +312,7 @@ The reply rules have one source, `.agents/instructions/reply-rules.md` of this r
 
 The block puts the rules in front of every agent that reads the shared `AGENTS.md`, which each section below links into its agent. That includes Kilo Code, Codex and Copilot, which loaded the rules from no file before. The cost is that a subagent reads them too, because these agents give a subagent the same instruction file. On Claude Code a subagent loads the same CLAUDE.md hierarchy as the main conversation, `~/.claude/CLAUDE.md` and the `AGENTS.md` it imports included, unless its definition sets `omitClaudeMd: true` ([sub-agents](https://code.claude.com/docs/en/sub-agents), "What loads at startup").
 
-A project loads its own copy through the `instructions` key of `opencode.json` on OpenCode 1.x and Kilo Code, and that key loads the rules into every agent, subagents included. On OpenCode 1.x and Kilo Code the plugin also adds the rules through the `experimental.chat.system.transform` hook, which hands it the system prompt of each model request as a list of strings, with the session it belongs to. It adds the project's `.agents/instructions/reply-rules.md`, or the global copy when the project has none, to a main-thread request that carries neither that file nor the block with the same text, and never to a subagent's. Measured in the source of OpenCode 1.19.6 and Kilo Code 7.9.0, `packages/opencode/src/session/llm/request.ts`, which calls that hook before every request. OpenCode 2.x before 2.0.30 ignores the `instructions` key, 2.x expands neither an `@path` line nor a markdown link in `AGENTS.md`, and it replaces the whole base prompt when an agent's `system` names a file, so the plugin adds the rules itself there: on every model request it pushes the project's `.agents/instructions/reply-rules.md`, or the global copy when the project has none, as one more system part, which keeps the built-in prompt, unless a system part already carries them, as the file or as the block. It skips a session whose `parentID` marks it as a subagent, and a session it cannot place still gets the rules. Measured with OpenCode 2.0.26. OpenCode 2.0.30 and later load the files the `instructions` key names into every session themselves, subagents included, so the plugin takes that copy out of a subagent's request and adds no second copy to a main-thread one. Measured with OpenCode 2.0.28 and 2.4.2 on 2026-11-26.
+A project loads its own copy through the `instructions` key of `opencode.json` on OpenCode 1.x and Kilo Code, and that key loads the rules into every agent, subagents included. On OpenCode 1.x and Kilo Code the plugin also adds the rules through the `experimental.chat.system.transform` hook, which hands it the system prompt of each model request as a list of strings, with the session it belongs to. It adds the project's `.agents/instructions/reply-rules.md`, or the global copy when the project has none, to a main-thread request that carries neither that file nor the block with the same text, and never to a subagent's. Measured in the source of OpenCode 1.19.6 and Kilo Code 7.9.0, `packages/opencode/src/session/llm/request.ts`, which calls that hook before every request. OpenCode 2.x before 2.0.30 ignores the `instructions` key, 2.x expands neither an `@path` line nor a markdown link in `AGENTS.md`, and it replaces the whole base prompt when an agent's `system` names a file, so the plugin adds the rules itself there: on every model request it pushes the project's `.agents/instructions/reply-rules.md`, or the global copy when the project has none, as one more system part, which keeps the built-in prompt, unless a system part already carries them, as the file or as the block. It skips a session whose `parentID` marks it as a subagent, and a session it cannot place still gets the rules. Measured with OpenCode 2.0.26. OpenCode 2.0.30 and later load the files the `instructions` key names into every session themselves, subagents included, so the plugin takes that copy out of a subagent's request, with the generated block of the shared `AGENTS.md` that 2.x also loads into every session, and adds no second copy to a main-thread one. Measured with OpenCode 2.0.28 and 2.4.2 on 2026-11-26.
 
 On Claude Code the block arrives through `~/.claude/CLAUDE.md`, which imports `AGENTS.md`. The output style is a second route that reaches the main conversation only, and it repeats the rules the block already gives, so the updater writes it only when you ask, as [the Claude Code section](#claude-code) shows. On Codex and Copilot the reminder each of them prints on every prompt points at the rules, and the block carries them.
 
@@ -581,7 +595,7 @@ With the user scope every one of them runs in every project on the machine, the 
 claude plugin install hook-preflight-gate@agent-standards --scope user
 ```
 
-Each hook plugin runs its script from the plugin's own folder in the Claude Code plugin cache, started in the project directory, so no command names a path under `~/.config/agents`. Every command is POSIX shell, because Claude Code passes a command hook "to a shell: `sh -c` on macOS and Linux, Git Bash on Windows, or PowerShell when Git Bash isn't installed" ([hooks docs](https://code.claude.com/docs/en/hooks)). On a Windows machine without Git Bash, PowerShell rejects these commands with a parse error and exits 1, which Claude Code treats as a non-blocking error, so every hook allows and nothing is gated. Install Git for Windows before relying on the gate there.
+Each hook plugin runs its script from the plugin's own folder in the Claude Code plugin cache, started in the project directory, so no command names a path under `~/.config/agents`. Every command is POSIX shell, because Claude Code passes a command hook "to a shell: `sh -c` on macOS and Linux, Git Bash on Windows, or PowerShell when Git Bash isn't installed" ([hooks docs](https://code.claude.com/docs/en/hooks)). On a Windows machine without Git Bash, Claude Code runs them in PowerShell, which rejects them with a parse error. Since Claude Code 2.1.299 such a failure blocks the call unless the hook sets `onFailure`, so every handler sets `"onFailure": "continue"`, the fix the hooks docs give for this case: "The call should go ahead when the hook fails: add `"onFailure": "continue"` to the hook" ([hooks docs](https://code.claude.com/docs/en/hooks#failed-hooks-on-windows-without-git-bash)). The field needs Claude Code 2.1.295 or later. The call then goes ahead with a `hook failed` notice, and nothing is gated, so install Git for Windows before relying on the gate there.
 
 Check the install. It lists every plugin with its version, `Scope: user` and its status:
 
@@ -806,7 +820,7 @@ look for `"agent_id"` on standard input and print nothing when they find it.
             "type": "command",
             "statusMessage": "Task list",
             "timeout": 10,
-            "command": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex 2>/dev/null || exit 0",
+            "command": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex 2>$null; exit 0"
           }
         ]
@@ -819,7 +833,7 @@ look for `"agent_id"` on standard input and print nothing when they find it.
             "type": "command",
             "statusMessage": "Formatting check",
             "timeout": 10,
-            "command": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format codex 2>/dev/null || exit 0",
+            "command": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E /home/you/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format codex 2>$null; exit 0"
           }
         ]
@@ -833,7 +847,7 @@ look for `"agent_id"` on standard input and print nothing when they find it.
             "type": "command",
             "statusMessage": "Preflight gate",
             "timeout": 10,
-            "command": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/preflight-gate/preflight_gate.py --format codex 2>/dev/null || exit 0",
+            "command": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/preflight-gate/preflight_gate.py --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E /home/you/.config/agents/hooks/preflight-gate/preflight_gate.py --format codex 2>$null; exit 0"
           }
         ]
@@ -1125,7 +1139,7 @@ script call and the `; exit 0` on every `powershell` one are what make a missing
       {
         "type": "command",
         "cwd": ".",
-        "bash": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot 2>/dev/null || exit 0",
+        "bash": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot 2>/dev/null || exit 0",
         "powershell": "python -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot 2>$null; exit 0"
       }
     ],
@@ -1140,7 +1154,7 @@ script call and the `; exit 0` on every `powershell` one are what make a missing
       {
         "type": "command",
         "cwd": ".",
-        "bash": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/copilot/prompt-reminder/prompt_reminder.py 2>/dev/null || exit 0",
+        "bash": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/copilot/prompt-reminder/prompt_reminder.py 2>/dev/null || exit 0",
         "powershell": "python -S -E /home/you/.config/agents/hooks/copilot/prompt-reminder/prompt_reminder.py 2>$null; exit 0"
       }
     ],
@@ -1149,7 +1163,7 @@ script call and the `; exit 0` on every `powershell` one are what make a missing
         "type": "command",
         "matcher": "bash|powershell|create|edit|apply_patch",
         "cwd": ".",
-        "bash": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/preflight-gate/preflight_gate.py --format copilot 2>/dev/null || exit 0",
+        "bash": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/preflight-gate/preflight_gate.py --format copilot 2>/dev/null || exit 0",
         "powershell": "python -S -E /home/you/.config/agents/hooks/preflight-gate/preflight_gate.py --format copilot 2>$null; exit 0"
       }
     ],
@@ -1157,7 +1171,7 @@ script call and the `; exit 0` on every `powershell` one are what make a missing
       {
         "type": "command",
         "cwd": ".",
-        "bash": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E /home/you/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format copilot 2>/dev/null || exit 0",
+        "bash": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format copilot 2>/dev/null || exit 0",
         "powershell": "python -S -E /home/you/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format copilot 2>$null; exit 0"
       }
     ]
@@ -1592,11 +1606,12 @@ sh ~/.config/agents/bin/update-global.sh
 ```
 
 The PowerShell version needs PowerShell 7.4 or later, which is `pwsh`, not the Windows PowerShell 5.1 that Windows
-ships. The Unix version runs in any POSIX `sh`, including Git Bash. Both do exactly the same thing.
+ships. The Unix version runs in any POSIX `sh`, including Git Bash. Both make the same changes and print the same
+report, and [tools/tests/test_update_global.py](https://github.com/Lukk17/agent-standards/blob/master/tools/tests/test_update_global.py) runs every case through both.
 
 What it changes:
 
-- The hook scripts in `~/.config/agents/hooks`, the plugin in `~/.config/agents/plugin`, the reply rules in `~/.config/agents/instructions`, and the updater itself in `~/.config/agents/bin`
+- The hook scripts in `~/.config/agents/hooks`, the plugin in `~/.config/agents/plugin`, the reply rules in `~/.config/agents/instructions`, the `quality-loop` skill's tools in `~/.config/agents/.metrics/tools`, and the updater itself in `~/.config/agents/bin`
   are refreshed in full, including a file upstream added since your last update. OpenCode and Kilo Code name the
   plugin by path, so this reaches both.
 - Every skill folder you already have in `~/.config/agents/skills` is refreshed file by file, when upstream still ships a
@@ -1609,7 +1624,7 @@ What it changes:
   removed. When the recorded commit is missing or unknown, nothing is removed and the summary says so.
 - A skill folder or a subagent file that upstream stopped shipping altogether stays in place and is reported as
   `keep`. One that never came from upstream is reported as `skip` and left alone.
-- A hook file upstream moved or removed stays in place when your own wiring, `~/.config/codex/hooks.json`, `~/.config/codex/config.toml`, a hook file in `~/.config/copilot/hooks` or `~/.copilot/hooks`, or a `hooks` block an older install left in `~/.claude/settings.json`, still names it. It is reported as `keep (still wired)`, and a `WARNING` line at the end says that hook stays on the old copy until you take the new wiring in.
+- A hook file upstream moved or removed stays in place when your own wiring, `~/.config/codex/hooks.json`, `~/.config/codex/config.toml`, a hook file in `~/.config/copilot/hooks` or `~/.copilot/hooks`, or a `hooks` block an older install left in `~/.claude/settings.json`, still names it. It is reported as `keep (still wired)`, and a `WARNING` line at the end says that hook stays on the old copy until you take the new wiring in. When the file is one the OpenCode and Kilo Code plugin runs, a `.py` file directly in `~/.config/agents/hooks` or one folder down, outside `claude/` and `copilot/`, the line also says that those two agents run it on every tool call, beside the new hooks, because their plugin runs every such script and no wiring file names it. The kept file is listed in `~/.config/agents/.upstream-kept`, so every later update looks at it again, whatever commit it records, and removes it once no wiring names it.
 - A skill upstream renamed, such as `security-review`, now `application-security-review`, moves to its new name.
 - The reply rules copies are generated again from the one source, `.agents/instructions/reply-rules.md` of the new commit: the claude.ai profile text `~/.config/agents/instructions/claude-ai-profile.md`, and the block between the reply rules markers in `~/.config/agents/AGENTS.md`, which carries the rules without their title line. The first run on a file that has no block yet saves it as `AGENTS.md.bak-` and the date and time, then puts the block in place of the old sections `### No AI tells` and `### Plain, common words` after a yes, or at the end of the file with a line naming those sections when the answer is no or the run has no terminal. A later run replaces only the text between the markers, with the file's own line endings. A file that does not hold exactly one begin marker above one end marker is left alone with a line that says so, and a missing `AGENTS.md` gets no block.
 - The Claude Code output style `~/.claude/output-styles/reply-rules.md` is written with `--output-style` or `-OutputStyle`, after a yes to the question an interactive run asks, or when the file is already there. Otherwise a line names the flag that writes it.

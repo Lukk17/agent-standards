@@ -25,9 +25,9 @@ pulled. The remote is read-only: its push URL is set to an invalid address, so y
 
 #### Step 0, prerequisites
 
-Git pulls the files. Python 3 runs the hooks: every script in [.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks) is Python, and
-every wiring throws a failed call away so a broken hook can never break a session, which means a missing interpreter
-reads as an allow. The gate is then wired and disarmed, silently. Check it before you rely on it. PowerShell:
+Git pulls the files. Python 3.9 or newer runs the hooks: every script in [.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks) is Python, and
+every wiring lets the call go ahead when its hook fails, which means a missing or older interpreter reads as an
+allow. The gate is then wired and disarmed, silently. Check it before you rely on it. PowerShell:
 
 ```powershell
 python --version

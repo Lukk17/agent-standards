@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from tests.conftest import HOOKS_DIR, SYNC_SKILL_LINKS_HOOK
+from tests.conftest import HOOKS_DIR, HOOK_PYTHON, SYNC_SKILL_LINKS_HOOK
 from tests.process_tree import run_bounded
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the hook does nothing on Windows by design")
@@ -52,7 +52,7 @@ def run(home, stdin="", codex_home=None):
         environment["CODEX_HOME"] = str(codex_home)
 
     result = run_bounded(
-        [sys.executable, "-S", "-E", str(SYNC_SKILL_LINKS_HOOK)],
+        [HOOK_PYTHON, "-S", "-E", str(SYNC_SKILL_LINKS_HOOK)],
         input=stdin,
         capture_output=True,
         text=True,

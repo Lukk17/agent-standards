@@ -453,7 +453,7 @@ codex_hooks() {
             "type": "command",
             "statusMessage": "Task list",
             "timeout": 10,
-            "command": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E @TASKS@ --event sessionstart --format codex 2>/dev/null || exit 0",
+            "command": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E @TASKS@ --event sessionstart --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E @TASKS@ --event sessionstart --format codex 2>$null; exit 0"
           }
         ]
@@ -466,7 +466,7 @@ codex_hooks() {
             "type": "command",
             "statusMessage": "Formatting check",
             "timeout": 10,
-            "command": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E @MARKERS@ --format codex 2>/dev/null || exit 0",
+            "command": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E @MARKERS@ --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E @MARKERS@ --format codex 2>$null; exit 0"
           }
         ]
@@ -480,7 +480,7 @@ codex_hooks() {
             "type": "command",
             "statusMessage": "Preflight gate",
             "timeout": 10,
-            "command": "PY=$(command -v python3 || command -v python) && \"$PY\" -S -E @GATE@ --format codex 2>/dev/null || exit 0",
+            "command": "PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E @GATE@ --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E @GATE@ --format codex 2>$null; exit 0"
           }
         ]

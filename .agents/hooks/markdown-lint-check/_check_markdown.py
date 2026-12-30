@@ -109,6 +109,7 @@ the front matter check reports a warning and stands down while every other
 check carries on, because a broken lint must never be the reason an edit goes
 unchecked.
 """
+from __future__ import annotations
 
 import os
 import re

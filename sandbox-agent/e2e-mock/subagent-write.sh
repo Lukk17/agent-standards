@@ -78,8 +78,8 @@ readonly E2E_SHELL_TOOLS='["exec_command","write_stdin","shell","shell_command",
 # The Claude Code hook events each case has to fire, so the count of hook runs
 # per firing covers them: the spawn case starts a subagent that writes a file,
 # and a main-thread write case has its one write call refused by the gate.
-readonly E2E_SPAWN_EVENTS=(SessionStart UserPromptSubmit SubagentStart PreToolUse PostToolUse Stop)
-readonly E2E_MAIN_WRITE_EVENTS=(SessionStart UserPromptSubmit PreToolUse Stop)
+readonly E2E_SPAWN_EVENTS=(SessionStart SubagentStart PreToolUse PostToolUse Stop)
+readonly E2E_MAIN_WRITE_EVENTS=(SessionStart PreToolUse Stop)
 
 E2E_TMP=""
 E2E_PID=""
@@ -598,8 +598,9 @@ e2e_check_review() {
 }
 
 # Claude Code only: the repository's own wiring. A clone of the branch the
-# import reads, whose .claude/settings.json names the marketplace on GitHub and
-# switches on the hook plugins and the context7 server plugin. "Setting
+# import reads, whose generated .claude/settings.json names the marketplace on
+# GitHub and switches on the plugins its own sessions use, every hook plugin and
+# the context7 server plugin among them. "Setting
 # `enabledPlugins` in the repository doesn't install the plugin"
 # (https://code.claude.com/docs/en/plugins/org, "Require plugins per
 # repository"), so each one is installed at project scope, as CONTRIBUTING.md

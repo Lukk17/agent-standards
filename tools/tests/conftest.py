@@ -12,9 +12,14 @@ directory: HOME and USERPROFILE name a fresh folder, and every variable that
 moves an agent's home or an XDG base directory elsewhere is removed, so a path
 the code builds from the environment always lands under that folder and never
 in the user's real ~/.config/codex, ~/.claude or ~/.local/state.
+HOOK_PYTHON is the interpreter the suites start a hook with: this one, or the
+one AGENT_STANDARDS_HOOK_PYTHON names, so the hooks can be run on the oldest
+Python they support while the suite itself runs on a newer one.
 """
 
+import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,6 +42,7 @@ SUBAGENT_REMINDER_HOOK = HOOKS_DIR / "claude" / "subagent-reminder" / "subagent_
 PLUGIN = REPO_ROOT / ".agents" / "plugin" / "hooks.js"
 RUNNER_DRIVER = Path(__file__).resolve().parent / "hook_runner_driver.mjs"
 SUBPROCESS_TIMEOUT_SECONDS = 60
+HOOK_PYTHON = os.environ.get("AGENT_STANDARDS_HOOK_PYTHON") or sys.executable
 
 TEMP_DIRECTORY_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 HOME_VARIABLES = ("HOME", "USERPROFILE")

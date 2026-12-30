@@ -14,11 +14,12 @@ Three categories, and mixing them up is the one mistake that breaks a rebuild.
 | Category | Paths | How to change it |
 | --- | --- | --- |
 | Canonical | `subagents/*.md`, `.agents/skills/*/SKILL.md` and their `references/**/*.md`, `.agents/hooks/<hook>/*.py`, one folder per hook, `.agents/hooks/claude/<hook>/*.py`, `.agents/hooks/copilot/<hook>/*.py`, `.agents/plugin/hooks.js`, `.agents/plugin/index.js`, `docs/*.md` | edit directly |
-| Canonical config | `opencode.json`, `.opencode/opencode.json`, `.opencode/opencode.json.v1`, `.codex/config.toml`, `.vscode/mcp.json`, `.github/mcp.json`, `.claude/settings.json`, `.github/hooks/preflight.json` | edit directly, keep the server set of the four files, the pinned versions and the gate wording in sync, never add a root `.mcp.json`, and keep `.claude/settings.json` on the GitHub marketplace with the hook plugins and `mcp-context7` switched on |
+| Canonical config | `opencode.json`, `.opencode/opencode.json`, `.opencode/opencode.json.v1`, `.codex/config.toml`, `.vscode/mcp.json`, `.github/mcp.json`, `.github/hooks/preflight.json` | edit directly, keep the server set of the four files, the pinned versions and the gate wording in sync, and never add a root `.mcp.json` |
 | Generated | `.claude/agents/<name>/<name>.md`, `.agents/agents/*.md`, `.codex/agents/*.toml`, `.github/agents/*.agent.md` | never hand-edit, run `python tools/gen_subagents.py` |
-| Canonical, this repo only | `tools/plugins.yaml`, the plugin map: the hook, server and bundle versions, the Claude Code wiring of every hook, every server block on its pinned version, and the one bundle each skill and subagent sits in | edit directly, then run `python tools/gen_plugins.py`, never shipped |
+| Canonical, this repo only | `tools/plugins.yaml`, the plugin map: the hook, server and bundle versions, the Claude Code wiring of every hook, every server block on its pinned version, the one bundle each skill and subagent sits in, and the plugins this repository's own sessions switch on | edit directly, then run `python tools/gen_plugins.py`, never shipped |
 | Generated, this repo only | `.claude-plugin/marketplace.json`, one plugin per skill, subagent, Claude Code hook and MCP server, plus the bundles, each pointing at files already in the repository | never hand-edit, run `python tools/gen_plugins.py`. CI fails a stale copy, and the `Plugins` workflow validates it, test-installs from it and tags each new plugin version on `master`. Never shipped by an import, users add it as a marketplace |
-| Symlink | `.opencode/agents`, `.kilo/agents`, `.claude/skills` | never edit through the link, fix the link itself |
+| Generated, this repo only | `.claude/settings.json`, which names the marketplace on GitHub and switches on at project scope the skill, hook and server plugins this repository's own sessions use | never hand-edit, run `python tools/gen_plugins.py`, which CI checks. Never shipped |
+| Symlink | `.opencode/agents`, `.kilo/agents` | never edit through the link, fix the link itself |
 | Canonical, global install only | `global/bin/update-global.sh`, `global/bin/update-global.ps1` | edit both together, verified by `tools/tests/test_update_global.py`, shipped to `~/.config/agents/bin` by the global install and never by a project import |
 | Vendored | `.metrics/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt`: Robert C. Martin's tools copied unchanged at pinned commits | never hand-edit, only `tools/update_quality_tools.py` changes them. Shipped by the import |
 | Canonical | `.metrics/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `README.md`, `.gitattributes`: the wrapper that builds the tools' environments and runs them | edit directly, verified by `tools/tests/test_quality_loop_*.py`. Shipped by the import |
@@ -28,9 +29,8 @@ Three categories, and mixing them up is the one mistake that breaks a rebuild.
 
 A skill is a directory, not a file. `SKILL.md` is the manifest and stays short: standard front matter (`name`, `description`, and optionally `license` or `compatibility`) per the open [Agent Skills specification](https://agentskills.io/specification), a description of at most 220 characters written as the phrases that should trigger it, the technology-neutral rules, and a routing table into `references/`, where the depth sits in one file per technology. The whole manifest stays at or under 4,500 characters, and the rules are under "Adding a new skill" in [CONTRIBUTING.md](../CONTRIBUTING.md). A family that used to be many sibling skills is one hub with a `references/` file per topic, which is how the eighteen Flutter skills became `dart-flutter-patterns` and the two Next.js ones became `nextjs-app-router-patterns`.
 
-The generator owns two of the three symlinks. `.opencode/agents` and `.kilo/agents` both point at `../.agents/agents`,
-and `python tools/gen_subagents.py` recreates them if they go missing. `.claude/skills` points at `../.agents/skills`
-and is maintained separately, because it has nothing to do with subagent generation.
+The generator owns both symlinks. `.opencode/agents` and `.kilo/agents` both point at `../.agents/agents`,
+and `python tools/gen_subagents.py` recreates them if they go missing.
 
 Config files are real files, not templates. The only remaining `.example` in the repo is
 [AGENTS.md.example](../AGENTS.md.example), which consumers rename to `AGENTS.md`.
@@ -94,8 +94,7 @@ agent-standards/
   sandbox-agent/                 # Containerised sandbox that runs those specs, this repo only
   openspec/schemas/e2e-runbooks/ # Vendored companion schema, reference copy, this repo runs no OpenSpec workflow
   .claude/
-    settings.json                # names the repository's own marketplace on GitHub, switches on its eight hook plugins and mcp-context7, wires no hook itself
-    skills -> ../.agents/skills  # SYMLINK, the only way Claude Code sees the canonical skills
+    settings.json                # GENERATED, names the repository's own marketplace on GitHub, switches on the plugins this repository's sessions use, wires no hook itself
     agents/                      # GENERATED, Claude-format subagents, <name>/<name>.md, one folder each
     workflows/skill-audit.js     # CANONICAL, read-only skill audit, a saved Claude Code workflow
   .claude-plugin/
@@ -182,7 +181,7 @@ The short version. The full per-surface matrix, including hook enforcement and t
 
 | Agent | Instructions | Skills | Subagents | MCP |
 | --- | --- | --- | --- | --- |
-| Claude Code | `AGENTS.md` natively, while no `CLAUDE.md` exists | the skill plugins of the marketplace, and the `.claude/skills` symlink in this repository | the `agent-<name>` plugins, and `.claude/agents/` in this repository | every server, `context7` included, as an `mcp-<server>` plugin |
+| Claude Code | `AGENTS.md` natively, while no `CLAUDE.md` exists | the skill plugins of the marketplace, in this repository too | the `agent-<name>` plugins, and `.claude/agents/` in this repository | every server, `context7` included, as an `mcp-<server>` plugin |
 | OpenCode | `AGENTS.md` natively | `.agents/skills/` natively | `.opencode/agents` symlink | `opencode.json` |
 | Kilo Code | `AGENTS.md` natively | `.agents/skills/` natively | `.kilo/agents` symlink | `opencode.json` |
 | Codex | `AGENTS.md` natively | `.agents/skills/` natively | `.codex/agents/` | `.codex/config.toml` |

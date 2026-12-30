@@ -11,12 +11,11 @@ import json
 import os
 import shutil
 import stat
-import sys
 from pathlib import Path
 
 import pytest
 
-from tests.conftest import REPO_ROOT, TASK_LIST_SYNC_HOOK
+from tests.conftest import HOOK_PYTHON, REPO_ROOT, TASK_LIST_SYNC_HOOK
 from tests.process_tree import run_bounded
 
 TASK_LIST = "tasks.md"
@@ -32,7 +31,7 @@ def project(tmp_path):
 
 def run(project, event, fmt="claude", payload=None):
     result = run_bounded(
-        [sys.executable, str(TASK_LIST_SYNC_HOOK), "--event", event, "--format", fmt],
+        [HOOK_PYTHON, str(TASK_LIST_SYNC_HOOK), "--event", event, "--format", fmt],
         input=json.dumps(payload if payload is not None else {}),
         capture_output=True,
         text=True,
@@ -304,7 +303,7 @@ def test_a_task_list_that_is_not_a_regular_file_is_left_alone(project):
 
     # When
     result = run_bounded(
-        [sys.executable, str(TASK_LIST_SYNC_HOOK), "--event", "taskcreated", "--format", "claude"],
+        [HOOK_PYTHON, str(TASK_LIST_SYNC_HOOK), "--event", "taskcreated", "--format", "claude"],
         input=json.dumps(task("task-001", "Implement auth")),
         capture_output=True,
         text=True,
@@ -495,7 +494,7 @@ def test_an_inapplicable_invocation_allows_in_silence(project, argv):
 
     # When
     result = run_bounded(
-        [sys.executable, str(TASK_LIST_SYNC_HOOK), *argv],
+        [HOOK_PYTHON, str(TASK_LIST_SYNC_HOOK), *argv],
         input=json.dumps({}),
         capture_output=True,
         text=True,
@@ -514,7 +513,7 @@ def test_an_inapplicable_invocation_allows_in_silence(project, argv):
 )
 def test_a_malformed_payload_allows(project, raw):
     result = run_bounded(
-        [sys.executable, str(TASK_LIST_SYNC_HOOK), "--event", "taskcreated", "--format", "claude"],
+        [HOOK_PYTHON, str(TASK_LIST_SYNC_HOOK), "--event", "taskcreated", "--format", "claude"],
         input=raw,
         capture_output=True,
         text=True,
@@ -552,7 +551,7 @@ def run_user_level_copy(installed, home, cwd, state_home=None):
         env["XDG_STATE_HOME"] = state_home
 
     return run_bounded(
-        [sys.executable, str(installed), "--event", "taskcreated", "--format", "claude"],
+        [HOOK_PYTHON, str(installed), "--event", "taskcreated", "--format", "claude"],
         input=json.dumps(task("task-001", "Global task")),
         capture_output=True,
         text=True,
@@ -681,7 +680,7 @@ def run_project_copy(installed, project, cwd):
     env.update({"HOME": str(project.parent / "home"), "USERPROFILE": str(project.parent / "home")})
 
     return run_bounded(
-        [sys.executable, str(installed), "--event", "taskcreated", "--format", "claude"],
+        [HOOK_PYTHON, str(installed), "--event", "taskcreated", "--format", "claude"],
         input=json.dumps(task("task-001", "Project task")),
         capture_output=True,
         text=True,
@@ -868,7 +867,7 @@ def run_plugin_copy(installed, home, project, plugin_root=True):
         env["CLAUDE_PLUGIN_ROOT"] = str(installed.parent)
 
     return run_bounded(
-        [sys.executable, str(installed), "--event", "taskcreated", "--format", "claude"],
+        [HOOK_PYTHON, str(installed), "--event", "taskcreated", "--format", "claude"],
         input=json.dumps({**task("task-001", "Plugin task"), "hook_event_name": "TaskCreated"}),
         capture_output=True,
         text=True,

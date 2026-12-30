@@ -41,9 +41,9 @@ section, then commit when you are happy.
 
 ### Prerequisites
 
-Git for the checkouts, and Python 3 for the hooks this refresh pulls. Every script in
-[.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks) is Python, and every wiring discards a failed call so a broken hook can never
-break a session, which means a missing interpreter reads as an allow: the gate refreshes fine and enforces nothing.
+Git for the checkouts, and Python 3.9 or newer for the hooks this refresh pulls. Every script in
+[.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks) is Python, and every wiring lets the call go ahead when its hook fails,
+which means a missing or older interpreter reads as an allow: the gate refreshes fine and enforces nothing.
 Confirm one answers. PowerShell:
 
 ```powershell
@@ -255,6 +255,18 @@ The `security-review` skill is now `application-security-review`. If you have th
 if [ -d .agents/skills/security-review ]; then git checkout agent-standards/master -- .agents/skills/application-security-review && git rm -r -q --ignore-unmatch -- .agents/skills/security-review && rm -rf -- .agents/skills/security-review; fi
 ```
 
+Upstream no longer ships the link `.agents/skills/quality-loop/tools`, because Windows checks a link out as a plain text file. The skill now finds its tools in `.metrics/tools` at the project root. Remove the link from git before the skills are pulled, because pulling a folder never deletes a file in it. The command does nothing when there is no link.
+
+```bash
+git rm -q --ignore-unmatch -- .agents/skills/quality-loop/tools
+```
+
+`git rm` leaves the link when git does not track it. Delete it.
+
+```bash
+git clean -f -d -x -q -- .agents/skills/quality-loop/tools
+```
+
 Pull the upstream copy of every skill you currently have. Skills missing upstream are skipped silently.
 
 ```bash
@@ -355,6 +367,18 @@ The `security-review` skill is now `application-security-review`. If you have th
 if (Test-Path .agents/skills/security-review) { git checkout agent-standards/master -- .agents/skills/application-security-review; if ($LASTEXITCODE -eq 0) { git rm -r -q --ignore-unmatch -- .agents/skills/security-review; Remove-Item -Recurse -Force -LiteralPath .agents/skills/security-review -ErrorAction SilentlyContinue } }
 ```
 
+Upstream no longer ships the link `.agents/skills/quality-loop/tools`, because Windows checks a link out as a plain text file. The skill now finds its tools in `.metrics/tools` at the project root. Remove the link from git before the skills are pulled, because pulling a folder never deletes a file in it. The command does nothing when there is no link.
+
+```powershell
+git rm -q --ignore-unmatch -- .agents/skills/quality-loop/tools
+```
+
+`git rm` leaves the link when git does not track it. Delete it.
+
+```powershell
+git clean -f -d -x -q -- .agents/skills/quality-loop/tools
+```
+
 Pull the upstream copy of every skill you currently have.
 
 ```powershell
@@ -450,16 +474,16 @@ git rm -q --ignore-unmatch -- .opencode/skills/quality-loop/tools
 git clean -f -d -x -q -- .opencode/skills/quality-loop/tools
 ```
 
-Copy upstream's `.agents` folders into `.opencode`, renaming every path on the way. Upstream's Claude Code hooks stay out, because OpenCode never runs them. So does the link `.agents/skills/quality-loop/tools`, which only the Claude Code plugin needs, because in this layout the skill runs its tools from `.metrics/tools` at the project root. PowerShell:
+Copy upstream's `.agents` folders into `.opencode`, renaming every path on the way. Upstream's Claude Code hooks stay out, because OpenCode never runs them. PowerShell:
 
 ```powershell
-python -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude','.agents/skills/quality-loop/tools');s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
+python -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude',);s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
 ```
 
 Unix shell:
 
 ```bash
-python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude','.agents/skills/quality-loop/tools');s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
+python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude',);s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
 ```
 
 Pull the files whose paths stay the same. `.metrics/tools` comes too, and you commit it in the project like the rest: the quality-loop skill runs the tools as `.metrics/tools/run` from the project root and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
@@ -507,7 +531,7 @@ Nothing in this list is refreshed. Each one is either derived or yours.
 - The symlinks, `.opencode/agents` and `.kilo/agents`, and `.claude/skills` where an older import left it. They point at
   [.agents/skills/](https://github.com/Lukk17/agent-standards/tree/master/.agents/skills) and [.agents/agents/](https://github.com/Lukk17/agent-standards/tree/master/.agents/agents), so they update the moment those
   directories do. Pulling the link itself would only risk turning it into a file.
-- Your `.claude/settings.json`, which is yours alone. A project-scope plugin install writes the marketplace and the plugins into it, and it is also where your project permissions live. Never take upstream's copy: it switches on upstream's own plugin set, the hook plugins and `mcp-context7` only, and holds none of your permissions.
+- Your `.claude/settings.json`, which is yours alone. A project-scope plugin install writes the marketplace and the plugins into it, and it is also where your project permissions live. Never take upstream's copy: it switches on upstream's own plugin set, the one work on agent-standards itself needs, and holds none of your permissions.
 - [opencode.json](../opencode.json) and [.codex/config.toml](../.codex/config.toml). Both carry your MCP servers
   next to a piece of gate wiring: `opencode.json` declares the plugin path, `.codex/config.toml` holds the Codex hook
   tables inline.

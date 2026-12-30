@@ -21,7 +21,7 @@ import tomllib
 import pytest
 
 from tests import claude_wiring_support as wiring
-from tests.conftest import GATE_RULES, HOOKS_DIR, PREFLIGHT_GATE, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS, copy_gate
+from tests.conftest import GATE_RULES, HOOKS_DIR, HOOK_PYTHON, PREFLIGHT_GATE, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS, copy_gate
 from tests.process_tree import run_bounded
 
 WIRING_FLAGS = ("-S", "-E")
@@ -86,7 +86,7 @@ def start(payload, fmt, script=STARTER, cwd=REPO_ROOT, flags=WIRING_FLAGS):
         subprocess.TimeoutExpired: when the gate is still running after the timeout.
     """
     result = run_bounded(
-        [sys.executable, *flags, str(script), "--format", fmt],
+        [HOOK_PYTHON, *flags, str(script), "--format", fmt],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -269,7 +269,7 @@ def test_the_starter_reads_the_format_for_its_warning_the_way_the_rules_read_it(
 
     # When it starts with the given arguments
     result = run_bounded(
-        [sys.executable, *WIRING_FLAGS, str(starter), *arguments],
+        [HOOK_PYTHON, *WIRING_FLAGS, str(starter), *arguments],
         input=json.dumps(WRITE),
         capture_output=True,
         text=True,
@@ -345,7 +345,7 @@ def test_a_starter_started_with_no_stderr_still_allows_on_broken_rules(tmp_path)
 
     # When the starter runs with its stderr file descriptor closed
     result = run_bounded(
-        [SHELL, "-c", 'exec "$0" -S -E "$1" --format claude 2>&-', sys.executable, str(starter)],
+        [SHELL, "-c", 'exec "$0" -S -E "$1" --format claude 2>&-', HOOK_PYTHON, str(starter)],
         input=json.dumps(WRITE),
         capture_output=True,
         text=True,
@@ -365,7 +365,7 @@ def test_a_claude_starter_started_with_no_stdout_still_allows_on_broken_rules(tm
 
     # When the starter runs on the claude format with its stdout file descriptor closed
     result = run_bounded(
-        [SHELL, "-c", 'exec "$0" -S -E "$1" --format claude >&-', sys.executable, str(starter)],
+        [SHELL, "-c", 'exec "$0" -S -E "$1" --format claude >&-', HOOK_PYTHON, str(starter)],
         input=json.dumps(WRITE),
         capture_output=True,
         text=True,

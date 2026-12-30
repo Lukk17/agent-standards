@@ -48,13 +48,13 @@ The gate is enforcing, not advisory. One shared rule in
   there rather than chasing it.
 
 Each agent wires the starter, and the hooks beside it, to its own hook surface. Before you touch any wiring, read
-"Wiring details per surface" in [docs/agent-compatibility.md](docs/agent-compatibility.md). On Claude Code the hooks
-are plugins of the `agent-standards` marketplace on GitHub, installed once per clone at project scope, so a session runs the installed copies until `claude plugin update` refreshes them, and
+"Wiring details per surface" in [docs/agent-compatibility.md](docs/agent-compatibility.md). On Claude Code the hooks,
+and the skills this repository's own work needs, are plugins of the `agent-standards` marketplace on GitHub, installed once per clone at project scope, so a session runs the installed copies until `claude plugin update` refreshes them, and
 `claude --plugin-dir` runs the working tree's for one session, as "Claude Code plugins on a contributor's machine" in [CONTRIBUTING.md](CONTRIBUTING.md) shows.
 
 | Agent | Wiring | Gate matcher |
 | --- | --- | --- |
-| Claude Code | the eight `hook-<name>` plugins, wired in [tools/plugins.yaml](tools/plugins.yaml) and switched on from the repository's own marketplace on GitHub by [.claude/settings.json](.claude/settings.json), which wires no hook itself | `^(Edit\|Write\|MultiEdit\|NotebookEdit\|Bash\|PowerShell\|WebFetch\|WebSearch)$` |
+| Claude Code | the eight `hook-<name>` plugins, wired in [tools/plugins.yaml](tools/plugins.yaml) and switched on from the repository's own marketplace on GitHub by the generated [.claude/settings.json](.claude/settings.json), which wires no hook itself | `^(Edit\|Write\|MultiEdit\|NotebookEdit\|Bash\|PowerShell\|WebFetch\|WebSearch)$` |
 | Codex | inline `[[hooks.*]]` tables in [.codex/config.toml](.codex/config.toml) | `^(Bash\|shell\|apply_patch\|Edit\|Write\|NotebookEdit)$` |
 | OpenCode 1.x and 2.x, Kilo Code | [.agents/plugin/hooks.js](.agents/plugin/hooks.js), one default export `{ id, server, setup }`, declared by its directory `./.agents/plugin` in the `plugin` array of [opencode.json](opencode.json), or its copy in `.opencode/plugins/agent-standards/`, which OpenCode 2.x finds with no declaration | none, every tool call |
 | GitHub Copilot | [.github/hooks/preflight.json](.github/hooks/preflight.json) | `bash\|powershell\|create\|edit\|apply_patch` |
@@ -82,13 +82,12 @@ script and must never be hand-edited, and some are symlinks the generator create
 | `.agents/plugin/hooks.js`, `.agents/plugin/index.js` | canonical | edit directly, `index.js` only re-exports |
 | `AGENTS.md.example`, `docs/*.md` | canonical | edit directly |
 | `tools/*.py`, `tools/tests/*.py`, `tools/pyproject.toml` | canonical | edit directly, then run the pytest suite |
-| `tools/plugins.yaml`, and `.claude-plugin/marketplace.json` generated from it | canonical plugin map (hook, server and bundle versions, each hook's Claude Code wiring, every skill and subagent in one bundle), and the generated marketplace: one plugin per skill, subagent, hook and server, plus the bundles | edit the map, never the marketplace, then run `python tools/gen_plugins.py` |
+| `tools/plugins.yaml`, and `.claude-plugin/marketplace.json` and `.claude/settings.json` generated from it | canonical plugin map (hook, server and bundle versions, each hook's Claude Code wiring, every skill and subagent in one bundle, the plugins this repository's own sessions switch on), the generated marketplace: one plugin per skill, subagent, hook and server, plus the bundles, and this repository's own settings | edit the map, never the generated files, then run `python tools/gen_plugins.py` |
 | `.claude/agents/<name>/<name>.md` | generated (Claude front matter with a `skills` key, one folder per agent) | never hand-edit, run the generator |
 | `.agents/agents/*.md` | generated (OpenCode format) | never hand-edit, run the generator |
 | `.codex/agents/*.toml` | generated (Codex TOML) | never hand-edit, run the generator |
 | `.github/agents/*.agent.md` | generated (Copilot `*.agent.md`) | never hand-edit, run the generator |
 | `.opencode/agents`, `.kilo/agents` | symlinks to `../.agents/agents` | created and repaired by the generator |
-| `.claude/skills` | symlink to `../.agents/skills` | never edit through the link |
 | `.metrics/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt` | vendored: Robert C. Martin's tools copied unchanged at the commits `VERSIONS` pins | never hand-edit, only `tools/update_quality_tools.py` changes them |
 | `.metrics/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `.gitattributes` | canonical: the wrapper that builds the tools' environments and runs them | edit directly, then run the pytest suite |
 

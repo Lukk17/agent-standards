@@ -8,17 +8,27 @@ from __future__ import annotations
 
 import pathlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 MAP_FILE = pathlib.PurePosixPath("tools/plugins.yaml")
 MARKETPLACE_FILE = pathlib.PurePosixPath(".claude-plugin/marketplace.json")
+PROJECT_SETTINGS_FILE = pathlib.PurePosixPath(".claude/settings.json")
 SKILLS_DIR = pathlib.PurePosixPath(".agents/skills")
 HOOKS_DIR = pathlib.PurePosixPath(".agents/hooks")
 SUBAGENTS_DIR = pathlib.PurePosixPath("subagents")
 CLAUDE_AGENTS_DIR = pathlib.PurePosixPath(".claude/agents")
 
 ENTRY_ONLY_SOURCE = "./.claude-plugin"
+# The marketplace root, the source of a skill plugin that ships files from outside its own folder.
+ROOT_SOURCE = "./"
+# What Claude Code loads from a plugin root on its own, the standard layout of
+# https://code.claude.com/docs/en/plugins/manifest-reference, plus settings.json. None of it may sit at the repository
+# root while a skill plugin ships from there, because that plugin would then load it as well.
+ROOT_DISCOVERED = (
+    ".claude-plugin/plugin.json", "skills", "commands", "agents", "hooks", ".mcp.json", ".lsp.json", "output-styles",
+    "workflows", "themes", "monitors", "bin", "settings.json",
+)
 AGENT_PREFIX = "agent-"
 HOOK_PREFIX = "hook-"
 MCP_PREFIX = "mcp-"
@@ -49,6 +59,21 @@ PLUGIN_SCRIPT = re.compile(r'"\$\{CLAUDE_PLUGIN_ROOT\}"/([A-Za-z0-9_]+\.py)')
 # A script named by its path in a project, which a plugin copied into the plugin cache does not have.
 PROJECT_SCRIPT = re.compile(rf"\.agents/hooks/{HOOK_FOLDER}/[A-Za-z0-9_]+\.py")
 COMMAND_HANDLER = "command"
+# Every handler lets the action go ahead when its hook fails. Claude Code 2.1.299 and later block a failed PreToolUse
+# hook on Windows without Git Bash when the field is unset, and the field has existed since 2.1.295.
+FAILURE_FIELD = "onFailure"
+FAIL_OPEN = "continue"
+# The oldest Python every hook runs on: /usr/bin/python3 on macOS is 3.9.
+PYTHON_FLOOR = (3, 9)
+# How every POSIX hook command picks its interpreter: python3, then python, at every absolute PATH folder in order, the
+# first that starts and is at least PYTHON_FLOOR. A Windows Store alias that only prints "Python was not found" and an
+# older Python are passed over for the next match, and an empty or relative entry, which the project folder resolves,
+# is never tried.
+PYTHON_PICK = (
+    'PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c '
+    f'"import sys; sys.exit(sys.version_info < ({PYTHON_FLOOR[0]}, {PYTHON_FLOOR[1]}))" >/dev/null 2>&1 '
+    '&& printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E '
+)
 
 MARKETPLACE_KEYS = frozenset({"name", "description", "owner", "repository", "homepage", "license"})
 AUTHOR_KEYS = ("name", "email", "url")
@@ -113,6 +138,8 @@ class PluginMap:
     hooks: tuple[Hook, ...]
     servers: tuple[Server, ...]
     bundles: tuple[Bundle, ...]
+    skill_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    repository_plugins: tuple[str, ...] = ()
 
     def bundle(self, name: str) -> Bundle | None:
         return next((bundle for bundle in self.bundles if bundle.name == name), None)
@@ -180,6 +207,8 @@ def _block(value: object, where: str) -> dict[str, object]:
 def _handler(value: object, where: str) -> dict[str, object]:
     if not isinstance(value, dict) or value.get("type") != COMMAND_HANDLER or not isinstance(value.get("command"), str) or not value["command"].strip():
         raise PluginMapError(f"{where} takes handlers of type '{COMMAND_HANDLER}' with a 'command' only")
+    if value.get(FAILURE_FIELD) != FAIL_OPEN:
+        raise PluginMapError(f"{where} needs '{FAILURE_FIELD}: {FAIL_OPEN}' on every handler, so a hook that fails never blocks the action")
     return value
 
 
@@ -197,6 +226,30 @@ def _wiring(value: object, where: str) -> dict[str, list[dict[str, object]]]:
             for handler in group["hooks"]:
                 _handler(handler, at)
     return value
+
+
+def skill_files_of(raw: object, path: pathlib.Path) -> dict[str, tuple[str, ...]]:
+    """The 'skill_files' mapping: a skill name to the repository paths outside its folder it ships.
+
+    Each path is relative to the repository root, written with forward
+    slashes, and never climbs out of it.
+    """
+    value = raw.get("skill_files") if isinstance(raw, dict) else None
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise PluginMapError(f"{path} 'skill_files' must map a skill name to a list of paths")
+    found: dict[str, tuple[str, ...]] = {}
+    for skill, paths in value.items():
+        names = _names(paths, f"{path} 'skill_files' of {skill!r}")
+        for name in names:
+            parts = pathlib.PurePosixPath(name).parts
+            if not parts or name.startswith("/") or "\\" in name or ".." in parts or "." in parts:
+                raise PluginMapError(f"{path} 'skill_files' of {skill!r} names {name!r}, which is not a plain path inside the repository")
+        if not names:
+            raise PluginMapError(f"{path} 'skill_files' of {skill!r} lists no path")
+        found[str(skill)] = names
+    return found
 
 
 def _entries(raw: object, key: str, allowed: frozenset[str], path: pathlib.Path) -> list[tuple[dict, str]]:
@@ -268,7 +321,8 @@ def parse_map(raw: object, path: pathlib.Path) -> PluginMap:
         )
         for item, where in _entries(raw, "bundles", BUNDLE_KEYS, path)
     )
-    return PluginMap(market, hooks, servers, bundles)
+    repository = _names(raw.get("repository_plugins"), f"{path} 'repository_plugins'")
+    return PluginMap(market, hooks, servers, bundles, skill_files_of(raw, path), repository)
 
 
 def load_map(path: pathlib.Path) -> PluginMap:

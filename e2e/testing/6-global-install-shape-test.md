@@ -588,7 +588,7 @@ Every Codex POSIX command resolves the interpreter the same way the project wiri
 by absolute path.
 
 ```bash
-jq -e '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(command -v python3 || command -v python)") and contains("\"$PY\" -S -E /"))' "$HOME/.config/codex/hooks.json"
+jq -e '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))' "$HOME/.config/codex/hooks.json"
 ```
 
 Expect exit 0.
@@ -650,7 +650,7 @@ Every Copilot bash command resolves the interpreter the same way the project wir
 script by absolute path.
 
 ```bash
-jq -e '[.hooks[][] | (.bash // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(command -v python3 || command -v python)") and contains("\"$PY\" -S -E /"))' "$HOME/.config/copilot/hooks/preflight.json"
+jq -e '[.hooks[][] | (.bash // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))' "$HOME/.config/copilot/hooks/preflight.json"
 ```
 
 Expect exit 0.

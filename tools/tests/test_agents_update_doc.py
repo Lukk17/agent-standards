@@ -185,7 +185,6 @@ def test_the_rename_step_leaves_a_project_without_the_old_skill_alone(project):
 README = REPO_ROOT / "README.md"
 OPENCODE_COPY = "tarfile"
 OPENCODE_CONFIG = "'.opencode/opencode.json','w'"
-QUALITY_LOOP_TOOLS_LINK = ".agents/skills/quality-loop/tools"
 OPENCODE_QUALITY_LOOP_TOOLS = ".opencode/skills/quality-loop/tools"
 OPENCODE_UPSTREAM = {
     ".agents/skills/kept/SKILL.md": "skill\n",
@@ -212,7 +211,6 @@ def opencode_project(tmp_path) -> Path:
     upstream = tmp_path / "upstream"
     for relative, text in OPENCODE_UPSTREAM.items():
         write(upstream, relative, text)
-    (upstream / QUALITY_LOOP_TOOLS_LINK).symlink_to("../../../.metrics/tools")
     git(upstream.parent, "init", "--quiet", "--initial-branch=master", str(upstream))
     git(upstream, "add", "--all")
     git(upstream, "commit", "--quiet", "-m", "current layout")
@@ -227,11 +225,11 @@ def opencode_project(tmp_path) -> Path:
     return root
 
 
-def test_the_opencode_layout_copy_puts_every_upstream_folder_under_opencode_and_leaves_out_the_claude_hooks_and_the_tools_link(opencode_project):
+def test_the_opencode_layout_copy_puts_every_upstream_folder_under_opencode_and_leaves_out_the_claude_hooks(opencode_project):
     # When the refresh's folder copy runs
     run(opencode_project, bash_block(OPENCODE_COPY))
 
-    # Then every file sits at its .opencode path, the quality-loop skill's own files and a hook whose name only starts with claude included, with no .agents folder, no Claude Code hook and no tools link
+    # Then every file sits at its .opencode path, the quality-loop skill's own files and a hook whose name only starts with claude included, with no .agents folder and no Claude Code hook
     copied = sorted(path.relative_to(opencode_project).as_posix() for path in (opencode_project / ".opencode").rglob("*") if path.is_file() or path.is_symlink())
     assert copied == [
         ".opencode/agents/pro.md",
@@ -374,6 +372,50 @@ def test_the_opencode_layout_refresh_removes_the_tools_link_an_earlier_copy_left
     assert not os.path.lexists(link)
     assert git(opencode_project, "ls-files", "--", OPENCODE_QUALITY_LOOP_TOOLS) == ""
     assert (opencode_project / ".opencode" / "skills" / "quality-loop" / "SKILL.md").read_text(encoding="utf-8") == "loop\n"
+
+
+AGENTS_QUALITY_LOOP_TOOLS = ".agents/skills/quality-loop/tools"
+AGENTS_TOOLS_LINK_STEPS = (
+    f"git rm -q --ignore-unmatch -- {AGENTS_QUALITY_LOOP_TOOLS}",
+    f"git clean -f -d -x -q -- {AGENTS_QUALITY_LOOP_TOOLS}",
+)
+AGENTS_SKILL_PULL = "for d in .agents/skills/*/; do"
+
+
+@pytest.mark.parametrize("step", AGENTS_TOOLS_LINK_STEPS)
+def test_the_guide_gives_both_shells_the_same_tools_link_removal(step):
+    # Given the Unix shell step
+    unix = bash_block(step)
+
+    # When
+    powershell = fenced_block(GUIDE, "powershell", step)
+
+    # Then PowerShell runs the same command, and it comes before the skills are pulled
+    assert unix == powershell == step
+    text = GUIDE.read_text(encoding="utf-8")
+    assert text.index(step) < text.index(AGENTS_SKILL_PULL)
+
+
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
+def test_the_refresh_removes_the_tools_link_an_earlier_import_left_in_the_skill(opencode_project, tracked):
+    # Given a project that imported the quality-loop skill with its old tools link
+    project = opencode_project
+    git(project, "checkout", "--quiet", "agent-standards/master", "--", ".agents/skills/quality-loop")
+    link = project / AGENTS_QUALITY_LOOP_TOOLS
+    link.symlink_to("../../../.metrics/tools")
+    if tracked:
+        git(project, "add", "--all")
+        git(project, "commit", "--quiet", "-m", "import with the tools link")
+
+    # When the removal steps and the skill pull run
+    for step in AGENTS_TOOLS_LINK_STEPS:
+        run(project, bash_block(step))
+    run(project, bash_block(AGENTS_SKILL_PULL))
+
+    # Then the link is gone from the folder and the index, and the skill's own files are in place
+    assert not os.path.lexists(link)
+    assert git(project, "ls-files", "--", AGENTS_QUALITY_LOOP_TOOLS) == ""
+    assert (project / ".agents" / "skills" / "quality-loop" / "SKILL.md").read_text(encoding="utf-8") == "loop\n"
 
 
 @pytest.mark.parametrize("step", OPENCODE_TOOLS_LINK_STEPS)

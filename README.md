@@ -40,11 +40,13 @@ portable across the supported agents rather than tied to one tool.
 Four things. The first two matter in every project, the last two depend on your platform and on which agents you run.
 
 - Git. The import is a selective checkout from a second remote, so nothing else installs the files.
-- Python 3 on your path, under either name. Every hook in [.agents/hooks/](.agents/hooks/) is a Python script, and
-  every wiring throws away a failed call so a broken gate can never break a session. Each POSIX wiring resolves
-  `python3` first and falls back to `python`, which is the name the python.org installer puts on a Windows path, so
-  either name is enough. With neither on the path the gate reads as an allow, which means it is silently off
-  rather than loudly broken. Check before you trust it.
+- Python 3.9 or newer on your path, as `python3` or `python`. Every hook in [.agents/hooks/](.agents/hooks/) is a Python
+  script. Each POSIX wiring takes the first `python3`, then the first `python`, on your path that starts and is 3.9 or
+  newer, so the Windows Store alias that only prints "Python was not found" and an older Python are passed over, and
+  either name is enough. Every wiring lets the call go ahead when its hook fails, so with no usable Python the gate
+  reads as an allow, which means it is silently off rather than loudly broken. Check before you trust it. On Windows,
+  Claude Code runs its hooks in Git Bash, so install Git for Windows: without it the hooks run in PowerShell, fail, and
+  allow every call.
 - Windows only: Developer Mode (Settings, System, For developers) plus git told to honour symlinks. The import holds
   symlinks, and without both git writes each one out as a text file holding its target path.
 - Node, only if you run OpenCode or Kilo Code. Their gate adapter is
@@ -62,7 +64,7 @@ Unix shell:
 python3 --version
 ```
 
-If that prints nothing, install Python 3 before you go on, or the gate will allow every call it was meant to block.
+If that prints nothing or a version older than 3.9, install a current Python before you go on, or the gate will allow every call it was meant to block.
 
 ---
 
@@ -439,16 +441,16 @@ Remove the link. The command does nothing when there is no link. PowerShell or U
 git rm -q --ignore-unmatch -- .opencode/agents
 ```
 
-Copy the folders into `.opencode`, renaming every path on the way. Upstream's Claude Code hooks stay out, because OpenCode never runs them. So does the link `.agents/skills/quality-loop/tools`, which only the Claude Code plugin needs, because in this layout the skill runs its tools from `.metrics/tools` at the project root. PowerShell:
+Copy the folders into `.opencode`, renaming every path on the way. Upstream's Claude Code hooks stay out, because OpenCode never runs them. PowerShell:
 
 ```powershell
-python -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude','.agents/skills/quality-loop/tools');s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
+python -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude',);s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
 ```
 
 Unix shell:
 
 ```bash
-python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude','.agents/skills/quality-loop/tools');s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
+python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude',);s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
 ```
 
 Pull the files whose paths stay the same. `.metrics/tools` comes too, and you commit it in the project like the rest: the quality-loop skill runs the tools as `.metrics/tools/run` from the project root and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
@@ -843,25 +845,23 @@ graph LR
       SU[subagents/<br/>canonical sources]
       GEN[tools/gen_subagents.py]
       SU --> GEN
+      MP[.claude-plugin/marketplace.json<br/>one plugin per item]
     end
     AS -->|git checkout production-ready dirs only| P[Your project]
     P --> SK[.agents/skills/]
     P --> OA[.agents/agents/<br/>generated, OpenCode format]
-    P --> CA[.claude/agents/<br/>generated]
     P --> CXA[.codex/agents/<br/>generated TOML]
     P --> GH[.github/agents/<br/>generated .agent.md]
     P --> AG[AGENTS.md]
-    SK -.symlink.-> CL[.claude/skills]
     OA -.symlink.-> OCL[.opencode/agents]
     OA -.symlink.-> KIL[.kilo/agents]
-    CL --> Claude[Claude Code]
+    MP -->|claude plugin install| Claude[Claude Code]
     SK --> OpenCode[OpenCode]
     SK --> Kilo[Kilo Code]
     SK --> Codex[Codex]
     SK --> Copilot[GitHub Copilot]
     OCL --> OpenCode
     KIL --> Kilo
-    CA --> Claude
     CXA --> Codex
     GH --> Copilot
     AG --> OpenCode
@@ -873,8 +873,8 @@ graph LR
     classDef src fill:#ede0ff,stroke:#7c3aed,color:#1a1033
     classDef consumer fill:#fff7e0,stroke:#d97706,color:#1a1033
     classDef tool fill:#e0f2fe,stroke:#0284c7,color:#1a1033
-    class AS,ASK,SU,GEN src
-    class P,SK,CA,OA,CXA,GH,AG,CL,OCL,KIL consumer
+    class AS,ASK,SU,GEN,MP src
+    class P,SK,OA,CXA,GH,AG,OCL,KIL consumer
     class Claude,Kilo,OpenCode,Codex,Copilot tool
 ```
 
@@ -912,7 +912,7 @@ sequenceDiagram
 ```
 
 A missing interpreter, an unreadable script, or an unparseable payload all resolve to allow, so the arrow that says
-deny is the only one that stops anything. That is why Python 3 is a prerequisite rather than an optional extra.
+deny is the only one that stops anything. That is why Python 3.9 or newer is a prerequisite rather than an optional extra.
 
 ---
 
@@ -952,8 +952,10 @@ including what each hook surface can actually block, lives in
   `permissionMode: plan` on Claude Code for the read-only agents, sets `effort` on Claude Code from each source's
   difficulty `level`, and refuses a source that names a `model`, so no
   generated agent pins one and each runs on the user's subagent default or the session's model.
-- [.claude/](.claude/): Claude Code's own folder, with a `skills` symlink, a generated `agents/` tree, and
-  `settings.json`, which holds only `extraKnownMarketplaces` and `enabledPlugins` and wires no hook. The hook plugins
+- [.claude/](.claude/): Claude Code's own folder, with a generated `agents/` tree and a generated `settings.json`,
+  which holds only `extraKnownMarketplaces` and `enabledPlugins` and wires no hook. It switches on, from this
+  repository's own marketplace, the plugins the `repository_plugins` key of [tools/plugins.yaml](tools/plugins.yaml)
+  names, so this repository's sessions take their skills, hooks and servers like a consumer's. The hook plugins
   render from [tools/plugins.yaml](tools/plugins.yaml), and the skill and subagent plugins from these files. A consumer project installs the plugins and does not check the folder out. It holds no `CLAUDE.md`, because any `CLAUDE.md` stops Claude Code reading `AGENTS.md`.
 - [.metrics/tools/](.metrics/tools/): the quality loop's three measuring tools by Robert C. Martin (Uncle Bob),
   [crapper](https://github.com/unclebob/crapper), [dryer](https://github.com/unclebob/dryer) and
@@ -1086,8 +1088,8 @@ The per-agent update commands earlier in this README work differently: they chec
 `.agents/skills` and `.agents/agents`, so they also bring in skills and subagents your
 project did not have yet. Claude Code's plugins update through the marketplace, as [Claude Code plugins](#claude-code-plugins) shows, and not through this document.
 
-Files intentionally NOT touched by the update: the three symlinks (`.claude/skills`, `.opencode/agents`,
-`.kilo/agents`, all of which follow their canonical directories anyway), `AGENTS.md.example`, the consumer's
+Files intentionally NOT touched by the update: the two symlinks (`.opencode/agents` and
+`.kilo/agents`, both of which follow their canonical directory anyway), `AGENTS.md.example`, the consumer's
 customised `AGENTS.md`, your `.claude/settings.json`, and the four configuration files (`opencode.json`,
 `.vscode/mcp.json`, `.github/mcp.json`, `.codex/config.toml`). Two of those four hold gate
 wiring next to something of yours, so a checkout would take your MCP servers with it.

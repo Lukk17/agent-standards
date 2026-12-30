@@ -438,8 +438,10 @@ verify_claude() {
       '[.hooks.SessionStart[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/background_subagent_reminder.py"))' "the plugin wiring"
     assert_json_at "a subagent is told to do its task itself when it starts, by its reminder hook" "$CLAUDE_WIRING" \
       '[.hooks.SubagentStart[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/subagent_reminder.py"))' "the plugin wiring"
-    assert_json_at "every hook Claude Code calls starts in the project, resolves python3 first and falls back to python, on -S -E, and forces a zero exit" "$CLAUDE_WIRING" \
-      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(command -v python3 || command -v python) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0")))' "the plugin wiring"
+    assert_json_at "every hook Claude Code calls starts in the project, picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E, and forces a zero exit" "$CLAUDE_WIRING" \
+      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0")))' "the plugin wiring"
+    assert_json_at "every hook Claude Code calls lets the call go ahead when it fails, on Windows without Git Bash as well" "$CLAUDE_WIRING" \
+      '[.hooks[][].hooks[]] | ((length > 0) and all(.onFailure == "continue"))' "the plugin wiring"
     assert_json_at "no hook names a script by a project path, which the plugin cache does not have" "$CLAUDE_WIRING" \
       '[.hooks[][].hooks[].command] | any(contains(".agents/hooks/")) | not' "the plugin wiring"
     assert_json_at "the formatting check is wired into Stop" "$CLAUDE_WIRING" \
@@ -479,8 +481,8 @@ verify_codex() {
   assert_toml "the gate text is injected on every prompt" ".codex/config.toml" \
     '[.hooks.UserPromptSubmit[].hooks[].command] | any(contains("Before code work, name the skills"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
-  assert_toml "every POSIX hook command Codex calls resolves python3 first and falls back to python, on -S -E" ".codex/config.toml" \
-    '[.hooks[][].hooks[] | (.command // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("PY=$(command -v python3 || command -v python)") and contains("\"$PY\" -S -E")))'
+  assert_toml "every POSIX hook command Codex calls picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E" ".codex/config.toml" \
+    '[.hooks[][].hooks[] | (.command // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E")))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
   assert_toml "every Windows hook command Codex calls moves to the project root in PowerShell and stays on python, the only name a python.org install provides" ".codex/config.toml" \
     '[.hooks[][].hooks[] | (.commandWindows // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E .agents/hooks/")))'
@@ -629,8 +631,8 @@ verify_copilot() {
   assert_json "the gate is scoped to the tools that can write" ".github/hooks/preflight.json" \
     '[.hooks.preToolUse[].matcher] | any(type == "string" and test("bash") and test("powershell") and test("create") and test("edit") and test("apply_patch"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
-  assert_json "every bash hook Copilot calls resolves python3 first and falls back to python, on -S -E" ".github/hooks/preflight.json" \
-    '[.hooks[][] | (.bash // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("PY=$(command -v python3 || command -v python)") and contains("\"$PY\" -S -E")))'
+  assert_json "every bash hook Copilot calls picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E" ".github/hooks/preflight.json" \
+    '[.hooks[][] | (.bash // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E")))'
   assert_json "every PowerShell hook Copilot calls stays on python, the only name a python.org install provides" ".github/hooks/preflight.json" \
     '[.hooks[][] | (.powershell // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("python -S -E")))'
   assert_json "MCP servers are present in the file Copilot in VS Code reads" ".vscode/mcp.json" \

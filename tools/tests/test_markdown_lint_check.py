@@ -10,11 +10,10 @@ made against a tree the test controls.
 
 import json
 import shutil
-import sys
 
 import pytest
 
-from tests.conftest import MARKDOWN_LINT_HOOK, MARKDOWN_LINT_RULES
+from tests.conftest import HOOK_PYTHON, MARKDOWN_LINT_HOOK, MARKDOWN_LINT_RULES
 from tests.process_tree import run_bounded
 
 EM_DASH = "\u2014"
@@ -46,7 +45,7 @@ def write(project, relative, body):
 
 def run(project, payload, fmt="claude"):
     result = run_bounded(
-        [sys.executable, str(MARKDOWN_LINT_HOOK), "--format", fmt],
+        [HOOK_PYTHON, str(MARKDOWN_LINT_HOOK), "--format", fmt],
         input=payload if isinstance(payload, str) else json.dumps(payload),
         capture_output=True,
         text=True,
@@ -177,7 +176,7 @@ def test_no_format_flag_at_all_reports_nothing(project):
     path = write(project, "docs/GUIDE.md", DIRTY)
 
     result = run_bounded(
-        [sys.executable, str(MARKDOWN_LINT_HOOK)],
+        [HOOK_PYTHON, str(MARKDOWN_LINT_HOOK)],
         input=json.dumps(edit(path)),
         capture_output=True,
         text=True,
@@ -256,7 +255,7 @@ def run_copy(hook, project, payload, env=None):
     environment = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT")}
     environment.update(env or {})
     result = run_bounded(
-        [sys.executable, str(hook), "--format", "claude"],
+        [HOOK_PYTHON, str(hook), "--format", "claude"],
         input=json.dumps(payload),
         capture_output=True,
         text=True,

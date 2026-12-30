@@ -723,8 +723,8 @@ verify_install_shape() {
   assert_json "Codex's user hooks put the task list back at the start of a session, by absolute path" ".config/codex/hooks.json" \
     '[.hooks.SessionStart[].hooks[].command] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
-  assert_json "Codex's user hooks resolve python3 first and fall back to python on every POSIX command, calling the script by absolute path" ".config/codex/hooks.json" \
-    '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(command -v python3 || command -v python)") and contains("\"$PY\" -S -E /"))'
+  assert_json "Codex's user hooks pick the first python3, then python, on PATH that runs and is 3.9 or newer, on every POSIX command, calling the script by absolute path" ".config/codex/hooks.json" \
+    '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
   assert_json "Codex's user hooks move every Windows script call to the project root in PowerShell and leave it on python, the only name a python.org install puts on the path" ".config/codex/hooks.json" \
     '[.hooks[][].hooks[] | (.commandWindows // empty) | select(contains(".py"))] | length > 0 and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E /"))'
@@ -741,8 +741,8 @@ verify_install_shape() {
   assert_json "Copilot's user hooks check the reply formatting on agentStop, by absolute path" ".config/copilot/hooks/preflight.json" \
     '[.hooks.agentStop[].bash] | any(contains("/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format copilot"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
-  assert_json "Copilot's user hooks resolve python3 first and fall back to python on every bash command, calling the script by absolute path" ".config/copilot/hooks/preflight.json" \
-    '[.hooks[][] | (.bash // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(command -v python3 || command -v python)") and contains("\"$PY\" -S -E /"))'
+  assert_json "Copilot's user hooks pick the first python3, then python, on PATH that runs and is 3.9 or newer, on every bash command, calling the script by absolute path" ".config/copilot/hooks/preflight.json" \
+    '[.hooks[][] | (.bash // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))'
   assert_json "Copilot's user hooks leave every PowerShell command on python, the only name a python.org install puts on the path" ".config/copilot/hooks/preflight.json" \
     '[.hooks[][] | (.powershell // empty) | select(contains(".py"))] | length > 0 and all(startswith("python -S -E /"))'
   assert_file_lacks "no project-relative hook call survived the rewrite" \
@@ -799,8 +799,10 @@ verify_claude_plugins() {
       '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude") and endswith("; exit 0"))' "the plugin wiring"
     assert_json_at "the gate matcher covers every writing tool, the PowerShell tool and both web tools" "$CLAUDE_WIRING" \
       '[.hooks.PreToolUse[].matcher] | any(type == "string" and test("Edit") and test("Write") and test("MultiEdit") and test("NotebookEdit") and test("Bash") and test("PowerShell") and test("WebFetch") and test("WebSearch"))' "the plugin wiring"
-    assert_json_at "every hook Claude Code calls starts in the project, resolves python3 first and falls back to python, on -S -E, and forces a zero exit" "$CLAUDE_WIRING" \
-      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(command -v python3 || command -v python) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0")))' "the plugin wiring"
+    assert_json_at "every hook Claude Code calls starts in the project, picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E, and forces a zero exit" "$CLAUDE_WIRING" \
+      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0")))' "the plugin wiring"
+    assert_json_at "every hook Claude Code calls lets the call go ahead when it fails, on Windows without Git Bash as well" "$CLAUDE_WIRING" \
+      '[.hooks[][].hooks[]] | ((length > 0) and all(.onFailure == "continue"))' "the plugin wiring"
     assert_json_at "no hook names a script in the shared folder, which Claude Code no longer reads" "$CLAUDE_WIRING" \
       '[.hooks[][].hooks[].command] | any(contains(".config/agents/hooks/") or contains(".agents/hooks/")) | not' "the plugin wiring"
     assert_json_at "the markdown lint runs after an edit in every project, because hooks-all has the user scope" "$CLAUDE_WIRING" \
@@ -837,6 +839,19 @@ assert_output_lacks() {
 
   if grep -qF -- "$needle" "$CLI_OUTPUT"; then
     fail "${label} ($(one_line "$(grep -m1 -F -- "$needle" "$CLI_OUTPUT")"))"
+  else
+    pass "${label}"
+  fi
+}
+
+# Passes when no line of the captured updater output holds the needle, apart
+# from lines that hold the allowed text.
+assert_output_lacks_besides() {
+  local label="$1" needle="$2" allowed="$3" found=""
+
+  found="$(grep -F -- "$needle" "$CLI_OUTPUT" | grep -vF -- "$allowed" | head -n 1)" || found=""
+  if [[ -n "$found" ]]; then
+    fail "${label} ($(one_line "$found"))"
   else
     pass "${label}"
   fi
@@ -950,7 +965,11 @@ verify_update() {
   assert_output_line "the update named the Codex wiring as changed upstream" "  .codex/config.toml"
   assert_output_lacks "the update did not name the Claude Code settings, which carry no wiring of the install" ".claude/settings.json"
   # shellcheck disable=SC2088  # the updater prints the path with a literal tilde
-  assert_output_lacks "the update reported no file under ~/.claude" "~/.claude/"
+  assert_output_line "the update named the optional Claude Code output style it did not write" \
+    "Output style: ~/.claude/output-styles/reply-rules.md was not written. Run again with --output-style to write it."
+  # shellcheck disable=SC2088  # the updater prints the path with a literal tilde
+  assert_output_lacks_besides "the update reported no other file under ~/.claude" "~/.claude/" "Output style: ~/.claude/output-styles/"
+  assert_absent "the update wrote no Claude Code output style without --output-style" ".claude/output-styles"
   assert_output_lacks "the update found nothing of an older Claude Code install to move" "Claude Code:"
   assert_absent "the update wrote no skill link for Claude Code" ".claude/skills"
   assert_absent "the update wrote no subagent copy for Claude Code, though upstream changed its agent tree" ".claude/agents"

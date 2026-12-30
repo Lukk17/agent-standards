@@ -6,12 +6,11 @@ text in the payload, never the file on disk, so no test writes a file.
 """
 
 import json
-import sys
 
 import pytest
 
 from tests import claude_wiring_support as wiring
-from tests.conftest import REPO_ROOT, STANDARDS_ADVISORY_HOOK
+from tests.conftest import HOOK_PYTHON, REPO_ROOT, STANDARDS_ADVISORY_HOOK
 from tests.process_tree import run_bounded
 
 FULL_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -19,7 +18,7 @@ FULL_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 def run(payload, fmt="claude"):
     result = run_bounded(
-        [sys.executable, "-S", "-E", str(STANDARDS_ADVISORY_HOOK), "--format", fmt],
+        [HOOK_PYTHON, "-S", "-E", str(STANDARDS_ADVISORY_HOOK), "--format", fmt],
         input=payload if isinstance(payload, str) else json.dumps(payload),
         capture_output=True,
         text=True,
@@ -216,7 +215,7 @@ def test_a_format_other_than_claude_reports_nothing(fmt):
 
 def test_no_format_flag_at_all_reports_nothing():
     result = run_bounded(
-        [sys.executable, str(STANDARDS_ADVISORY_HOOK)],
+        [HOOK_PYTHON, str(STANDARDS_ADVISORY_HOOK)],
         input=json.dumps(write("Dockerfile", "FROM node:latest\n")),
         capture_output=True,
         text=True,
@@ -281,7 +280,7 @@ def run_plugin_copy(tmp_path, wired):
     payload = {**write("ci.yml", "uses: actions/checkout@v5\n"), "hook_event_name": "PostToolUse"}
     environment = {**os.environ, "CLAUDE_PROJECT_DIR": str(project), "CLAUDE_PLUGIN_ROOT": str(folder), "CLAUDE_CONFIG_DIR": str(tmp_path / "config")}
     result = run_bounded(
-        [sys.executable, "-S", "-E", str(hook), "--format", "claude"],
+        [HOOK_PYTHON, "-S", "-E", str(hook), "--format", "claude"],
         input=json.dumps(payload),
         capture_output=True,
         text=True,

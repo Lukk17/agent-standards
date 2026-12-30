@@ -82,9 +82,9 @@ It also readies the project without asking:
 
 `.metrics/tools/run` missing means the project has the skill but not the tools. Get them before anything else, in this order:
 
-1. Installed as a Claude Code plugin, this skill's own folder holds them under `tools/`. Copy that folder to `.metrics/tools/` in the project. With a POSIX shell, from the project root: `mkdir -p .metrics && cp -R "<this skill's folder>/tools" .metrics/tools`. With PowerShell: `New-Item -ItemType Directory -Force .metrics; Copy-Item -Recurse "<this skill's folder>\tools" .metrics\tools`.
+1. This skill carries them in a `.metrics/tools` folder above its own folder, the one that holds this `SKILL.md`: three folders up as a Claude Code plugin, `<this skill's folder>/../../../.metrics/tools`, and two folders up in the global install under `~/.config/agents`, `<this skill's folder>/../../.metrics/tools`. Copy the first of the two that holds `run` to `.metrics/tools/` in the project. With a POSIX shell, from the project root: `mkdir -p .metrics && cp -R "<this skill's folder>/../../../.metrics/tools" .metrics/tools`. With PowerShell: `New-Item -ItemType Directory -Force .metrics; Copy-Item -Recurse "<this skill's folder>\..\..\..\.metrics\tools" .metrics\tools`. Use `../..` in place of `../../..` for the global install.
 2. A project that imports agent-standards with git takes them from its `agent-standards` remote: `git checkout agent-standards/master -- .metrics/tools`.
-3. Neither works: stop and return the question to the caller. Never fetch the tools from anywhere else or write a substitute.
+3. None of these works: stop and return the question to the caller. Never fetch the tools from anywhere else or write a substitute.
 
 ---
 

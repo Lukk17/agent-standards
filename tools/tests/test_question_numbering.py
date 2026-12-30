@@ -5,11 +5,10 @@ Driven as a subprocess with --format plain and the envelope JSON on stdin.
 
 import json
 import subprocess
-import sys
 
 import pytest
 
-from tests.conftest import HOOKS_DIR, REPO_ROOT
+from tests.conftest import HOOKS_DIR, HOOK_PYTHON, REPO_ROOT
 from tests.process_tree import run_bounded
 
 HOOK = HOOKS_DIR / "question-numbering-check" / "question_numbering_check.py"
@@ -17,7 +16,7 @@ HOOK = HOOKS_DIR / "question-numbering-check" / "question_numbering_check.py"
 
 def run(stdin: bytes) -> subprocess.CompletedProcess:
     return run_bounded(
-        [sys.executable, "-S", "-E", str(HOOK), "--format", "plain"],
+        [HOOK_PYTHON, "-S", "-E", str(HOOK), "--format", "plain"],
         input=stdin,
         capture_output=True,
         check=False,

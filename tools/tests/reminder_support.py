@@ -10,7 +10,6 @@ import shutil
 
 import subprocess
 
-import sys
 
 import tomllib
 
@@ -18,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import BACKGROUND_SUBAGENT_REMINDER_HOOK, HOOKS_DIR, PROMPT_REMINDER_HOOK, REPO_ROOT, SUBAGENT_REMINDER_HOOK
+from tests.conftest import BACKGROUND_SUBAGENT_REMINDER_HOOK, HOOKS_DIR, HOOK_PYTHON, PROMPT_REMINDER_HOOK, REPO_ROOT, SUBAGENT_REMINDER_HOOK
 
 from tests.process_tree import run_bounded
 
@@ -130,7 +129,7 @@ def plugin_reminder(_relative: str, tmp_path) -> list[str]:
 
 def run(stdin: bytes) -> subprocess.CompletedProcess:
     return run_bounded(
-        [sys.executable, "-S", "-E", str(PROMPT_REMINDER_HOOK)],
+        [HOOK_PYTHON, "-S", "-E", str(PROMPT_REMINDER_HOOK)],
         input=stdin,
         capture_output=True,
         check=False,

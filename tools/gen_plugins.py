@@ -5,6 +5,7 @@ Source of truth:  tools/plugins.yaml               hooks with their wiring, serv
                   .agents/skills/<name>/SKILL.md    one skill plugin each, version in metadata.version
                   subagents/<name>.md               one agent-<name> plugin each, version in version
 Generated:        .claude-plugin/marketplace.json   committed, checked by --check in CI
+                  .claude/settings.json             the same, never shipped to a consumer
 
 Every plugin points at files that already sit in the repository, so no plugin
 file is ever copied into it:
@@ -37,9 +38,18 @@ cached copy until that string changes
 (https://code.claude.com/docs/en/plugins/loading, "How Claude Code computes the
 version"), which is why tools/check_versions.py makes every change raise it.
 
+The repository's own .claude/settings.json is rendered from the same map: it
+names the marketplace by its GitHub repository, the source a consumer install
+records, and switches on at project scope every plugin with files that the
+names in repository_plugins pull in, so this repository's own sessions take
+their skills, subagents, hooks and servers from the marketplace like a
+consumer's (https://code.claude.com/docs/en/settings, "enabledPlugins" and
+"extraKnownMarketplaces"). A contributor tests an edit before release with
+claude --plugin-dir on the working copy, as CONTRIBUTING.md shows.
+
 Usage:
-  python tools/gen_plugins.py            write .claude-plugin/marketplace.json
-  python tools/gen_plugins.py --check    exit 1 when the committed file is stale
+  python tools/gen_plugins.py            write both files
+  python tools/gen_plugins.py --check    exit 1 when a committed file is stale
 """
 from __future__ import annotations
 
@@ -51,13 +61,13 @@ import sys
 import yaml
 
 import gen_subagents
-from plugin_map_rules import check_map, dependency_closure, dependency_graph, find_cycle, plugin_names, shared_skills
+from plugin_map_rules import check_map, dependency_closure, dependency_graph, find_cycle, plugin_names, repository_plugins, shared_skills
 from plugin_model import (  # noqa: F401, the names tools/check_versions.py and the tests read from here
     AGENT_CATEGORY, AGENT_PREFIX, ALL, AUTHOR_KEYS, Agent, BUNDLE, BUNDLE_CATEGORIES, BUNDLE_KEYS, Bundle, CLAUDE_AGENTS_DIR,
     CORE, DEVELOPMENT, DOMAIN_CATEGORIES, ENTRY_ONLY_SOURCE, GITHUB_REPOSITORY, HOOKS_ALL,
     HOOKS_DIR, HOOK_CATEGORY, HOOK_FOLDER, HOOK_KEYS, HOOK_PREFIX, HOST, Hook, KEBAB, MAP_FILE,
-    MARKETPLACE_FILE, MARKETPLACE_KEYS, MCP_ALL, MCP_CATEGORY, MCP_PREFIX, PLUGIN_SCRIPT, PROJECT_SCRIPT,
-    PROJECT_START, PluginMap, PluginMapError, SEMVER, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
+    MARKETPLACE_FILE, MARKETPLACE_KEYS, PROJECT_SETTINGS_FILE, MCP_ALL, MCP_CATEGORY, MCP_PREFIX, PLUGIN_SCRIPT, PROJECT_SCRIPT,
+    PROJECT_START, PYTHON_FLOOR, PYTHON_PICK, FAILURE_FIELD, FAIL_OPEN, PluginMap, PluginMapError, ROOT_DISCOVERED, ROOT_SOURCE, SEMVER, skill_files_of, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
     Skill, Sources,
     load_map, parse_map, _version,
 )
@@ -66,7 +76,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 __all__ = [
     "check_map", "dependency_closure", "dependency_graph", "entries", "find_cycle", "load_sources",
-    "marketplace", "owned_paths", "plugin_names", "render_text", "shared_skills",
+    "marketplace", "owned_paths", "plugin_names", "project_settings", "render_text", "repository_plugins", "shared_skills",
 ]
 
 
@@ -171,15 +181,24 @@ def agent_entry(agent: Agent, market: dict[str, object], bundle: str | None) -> 
     return entry
 
 
-def skill_entry(skill: Skill, market: dict[str, object], bundle: str | None) -> dict[str, object]:
-    return {
+def skill_entry(skill: Skill, market: dict[str, object], bundle: str | None, files: tuple[str, ...] = ()) -> dict[str, object]:
+    """One skill's entry. A skill that ships files from outside its folder ships from the marketplace root.
+
+    Claude Code copies a plugin's source folder into its cache and nothing
+    outside it, so such a skill's source is the root, and its 'skills' list
+    loads that one skill and nothing else from it.
+    """
+    entry: dict[str, object] = {
         "name": skill.name,
-        "source": _source(SKILLS_DIR / skill.name),
+        "source": ROOT_SOURCE if files else _source(SKILLS_DIR / skill.name),
         "version": skill.version,
         "description": skill.description,
         "category": SKILL_CATEGORY,
         **listing(market, SKILL_CATEGORY, bundle, skill.name),
     }
+    if files:
+        entry["skills"] = [_source(SKILLS_DIR / skill.name)]
+    return entry
 
 
 def hook_entry(hook: Hook, market: dict[str, object]) -> dict[str, object]:
@@ -220,7 +239,7 @@ def entries(sources: Sources) -> list[dict[str, object]]:
     return [
         *(bundle_entry(bundle, market) for bundle in plugin_map.bundles),
         *(agent_entry(agent, market, agent_bundle.get(agent.name)) for agent in sources.agents.values()),
-        *(skill_entry(skill, market, skill_bundle.get(skill.name)) for skill in sources.skills.values()),
+        *(skill_entry(skill, market, skill_bundle.get(skill.name), plugin_map.skill_files.get(skill.name, ())) for skill in sources.skills.values()),
         *(hook_entry(hook, market) for hook in plugin_map.hooks),
         *(server_entry(server, market) for server in plugin_map.servers),
     ]
@@ -242,16 +261,22 @@ def marketplace(sources: Sources) -> dict[str, object]:
     return document
 
 
-def owned_paths(entry: dict[str, object]) -> list[pathlib.PurePosixPath]:
+def owned_paths(entry: dict[str, object], skill_files: dict[str, tuple[str, ...]] | None = None) -> list[pathlib.PurePosixPath]:
     """The repository paths whose content an entry ships, besides the entry itself.
 
     A skill, an agent and a hook ship their source folder, and an agent also
-    the canonical file its folder is generated from. A server and a bundle
-    point at the marketplace folder and ship nothing but their entry.
+    the canonical file its folder is generated from. A skill that ships from
+    the marketplace root owns the skill folders its entry lists and the paths
+    skill_files of the plugin map names for it, never the whole root. A server
+    and a bundle point at the marketplace folder and ship nothing but their
+    entry.
     """
     source = str(entry["source"])
     if source == ENTRY_ONLY_SOURCE:
         return []
+    if source == ROOT_SOURCE:
+        listed = [pathlib.PurePosixPath(str(path).removeprefix("./")) for path in entry.get("skills") or ()]
+        return listed + [pathlib.PurePosixPath(path) for path in (skill_files or {}).get(str(entry["name"]), ())]
     paths = [pathlib.PurePosixPath(source.removeprefix("./"))]
     if entry.get("category") == AGENT_CATEGORY:
         paths.append(SUBAGENTS_DIR / (str(entry["name"]).removeprefix(AGENT_PREFIX) + ".md"))
@@ -262,26 +287,45 @@ def render_text(document: dict[str, object]) -> str:
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
+def project_settings(sources: Sources) -> dict[str, object]:
+    """This repository's own .claude/settings.json: its marketplace on GitHub and the plugins its sessions switch on."""
+    market = sources.plugin_map.marketplace
+    repository = str(market["repository"]).removeprefix("https://github.com/").rstrip("/")
+    return {
+        "enabledPlugins": {f"{name}@{market['name']}": True for name in repository_plugins(sources)},
+        "extraKnownMarketplaces": {str(market["name"]): {"source": {"source": "github", "repo": repository}}},
+    }
+
+
+def rendered(sources: Sources) -> dict[pathlib.PurePosixPath, str]:
+    """Every file the generator writes, by its path in the repository, after checking the map.
+
+    Raises:
+        PluginMapError: the map breaks one of its rules.
+    """
+    return {MARKETPLACE_FILE: render_text(marketplace(sources)), PROJECT_SETTINGS_FILE: render_text(project_settings(sources))}
+
+
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     check = "--check" in args
-    target = ROOT / MARKETPLACE_FILE
     try:
-        document = marketplace(load_sources(ROOT))
+        files = rendered(load_sources(ROOT))
     except PluginMapError as exc:
         sys.exit(f"ERROR {exc}")
-    text = render_text(document)
-    count = len(document["plugins"])
-    current = target.read_text(encoding="utf-8") if target.is_file() else None
+    count = len(json.loads(files[MARKETPLACE_FILE])["plugins"])
+    enabled = len(json.loads(files[PROJECT_SETTINGS_FILE])["enabledPlugins"])
+    stale = [path for path, text in files.items() if not (ROOT / path).is_file() or (ROOT / path).read_text(encoding="utf-8") != text]
     if check:
-        if current != text:
-            sys.exit(f"STALE: {MARKETPLACE_FILE} does not match its sources. Run `python tools/gen_plugins.py` and commit")
-        print(f"ok: {MARKETPLACE_FILE} lists {count} plugins and is up to date")
+        if stale:
+            sys.exit(f"STALE: {', '.join(map(str, stale))} does not match its sources. Run `python tools/gen_plugins.py` and commit")
+        print(f"ok: {MARKETPLACE_FILE} lists {count} plugins, {PROJECT_SETTINGS_FILE} switches on {enabled}, and both are up to date")
         return
-    if current != text:
+    for path in stale:
+        target = ROOT / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-    print(f"done: {count} plugins -> {MARKETPLACE_FILE}")
+        target.write_text(files[path], encoding="utf-8")
+    print(f"done: {count} plugins -> {MARKETPLACE_FILE}, {enabled} switched on -> {PROJECT_SETTINGS_FILE}")
 
 
 if __name__ == "__main__":

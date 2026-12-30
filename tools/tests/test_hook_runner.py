@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import (
+    HOOK_PYTHON,
     GATE_RULES,
     MARKDOWN_LINT_HOOK,
     NO_AI_MARKERS_HOOK,
@@ -35,7 +36,8 @@ from tests.conftest import (
 from tests.process_tree import run_bounded
 from tests.reminder_support import CLAUDE_MARKER, MARKER, canonical_subagent_reminder
 
-NODE = shutil.which("node")
+# The JavaScript runtime that loads the plugin: Node, or the one AGENT_STANDARDS_JS_RUNTIME names, such as Bun, which OpenCode runs plugins on.
+NODE = os.environ.get("AGENT_STANDARDS_JS_RUNTIME") or shutil.which("node")
 
 SHIPPED_HOOKS = (PREFLIGHT_GATE, NO_AI_MARKERS_HOOK, TASK_LIST_SYNC_HOOK, MARKDOWN_LINT_HOOK)
 
@@ -180,6 +182,24 @@ def isolated_home(root):
     return home
 
 
+def run_driver(job):
+    """Run the plugin driver on one job, with the runtime started in the job's home, as OpenCode starts in the user's.
+
+    Bun reads the home directory once at start, so setting HOME inside the
+    driver moves it for Node only.
+    """
+    home = {"HOME": job["home"], "USERPROFILE": job["home"]} if "home" in job else {}
+
+    return run_bounded(
+        [NODE, str(RUNNER_DRIVER)],
+        input=json.dumps(job),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, **home},
+    )
+
+
 def drive(root, steps, sessions=None, wrapped=False, path=None, home=None, directory=None, worktree=None):
     """Run the scripted steps against one plugin instance and return results.
 
@@ -201,13 +221,7 @@ def drive(root, steps, sessions=None, wrapped=False, path=None, home=None, direc
         **({} if worktree is None else {"worktree": str(worktree)}),
     }
 
-    result = run_bounded(
-        [NODE, str(RUNNER_DRIVER)],
-        input=json.dumps(job),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+    result = run_driver(job)
 
     assert result.returncode == 0, result.stderr
 
@@ -1047,7 +1061,7 @@ def test_python_exits_two_when_it_cannot_open_a_script(tmp_path):
 
     # When
     result = run_bounded(
-        [sys.executable, str(missing)], capture_output=True, text=True
+        [HOOK_PYTHON, str(missing)], capture_output=True, text=True
     )
 
     # Then
@@ -1547,7 +1561,7 @@ def test_a_reporting_hook_exits_zero_on_the_plain_format(tmp_path, hook):
 
     # When
     result = run_bounded(
-        [sys.executable, "-S", "-E", str(hook), "--format", "plain"],
+        [HOOK_PYTHON, "-S", "-E", str(hook), "--format", "plain"],
         input=json.dumps(envelope),
         capture_output=True,
         text=True,
@@ -2168,7 +2182,7 @@ def interpreter_dir(tmp_path, python3=None, python=None, name="bin"):
 
     for program, kind in (("python3", python3), ("python", python)):
         if kind == "real":
-            (directory / program).symlink_to(sys.executable)
+            (directory / program).symlink_to(HOOK_PYTHON)
         elif kind == "stub":
             stub = directory / program
             stub.write_text("#!/bin/sh\necho 'Python was not found'\nexit 9009\n", encoding="utf-8")
@@ -2212,7 +2226,7 @@ def test_a_broken_python3_early_on_path_gives_way_to_a_working_python3_later_on_
 
 PLANTED_INTERPRETER = """#!/bin/sh
 echo ran >> {marker}
-printf ok
+printf '%s\\n%s' "$0" 50921712
 """
 
 
@@ -2330,11 +2344,105 @@ def test_on_posix_only_absolute_path_folders_outside_the_project_are_searched():
     ]
 
 
+PROBE_ROOT = r"C:\Work\Proj"
+
+
+def interpreter_from_probe(candidate, status, stdout, platform):
+    """What the runner's pure probe reader makes of one probe answer, for a project at PROBE_ROOT."""
+    script = (
+        "const m = await import(process.argv[1]); const a = JSON.parse(process.argv[2]);"
+        "process.stdout.write(JSON.stringify(m.interpreterFromProbe(a.candidate, {status: a.status, stdout: a.stdout}, a.platform, a.root)))"
+    )
+    inputs = json.dumps({"candidate": candidate, "status": status, "stdout": stdout, "platform": platform, "root": PROBE_ROOT})
+    result = run_bounded([NODE, "--input-type=module", "-e", script, PLUGIN.as_uri(), inputs], capture_output=True, text=True, encoding="utf-8")
+
+    assert result.returncode == 0, result.stderr
+
+    return json.loads(result.stdout)
+
+
+FLOOR = str(0x030900F0)
+OLDER = str(0x030812F0)
+
+
+@pytest.mark.parametrize(
+    ("candidate", "status", "stdout", "platform", "expected"),
+    [
+        pytest.param("/usr/bin/python3", 0, "/usr/bin/python3.9\n" + FLOOR, "darwin", "/usr/bin/python3", id="the-floor-runs-as-found"),
+        pytest.param("/usr/bin/python3", 0, "/usr/bin/python3.8\n" + OLDER, "linux", None, id="older-than-the-floor"),
+        pytest.param("/usr/bin/python", 0, "", "linux", None, id="no-answer"),
+        pytest.param("/usr/bin/python", 0, "ok", "linux", None, id="an-answer-without-a-version"),
+        pytest.param(r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\python3.exe", 9009, "Python was not found", "win32", None, id="store-alias-with-no-python"),
+        pytest.param(r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\python3.exe", 0, "C:\\x\\python.exe\n" + FLOOR, "win32", r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\python3.exe", id="store-alias-in-front-of-a-python"),
+        pytest.param(r"C:\Users\u\.pyenv\pyenv-win\shims\python.bat", 0, "C:\\Users\\u\\.pyenv\\pyenv-win\\versions\\3.12.4\\python.exe\r\n" + FLOOR, "win32", r"C:\Users\u\.pyenv\pyenv-win\versions\3.12.4\python.exe", id="pyenv-win-shim-runs-the-python-it-names"),
+        pytest.param(r"C:\tools\python.cmd", 0, "python.exe\n" + FLOOR, "win32", None, id="shim-naming-a-relative-python"),
+        pytest.param(r"C:\tools\python.cmd", 0, "C:\\tools\\other.cmd\n" + FLOOR, "win32", None, id="shim-naming-another-shim"),
+        pytest.param(r"C:\tools\python.cmd", 0, "c:\\work\\PROJ\\.venv\\Scripts\\python.exe\n" + FLOOR, "win32", None, id="shim-naming-a-python-inside-the-project"),
+        pytest.param(r"C:\tools\python.cmd", 0, "C:\\Work\\Proj2\\python.exe\n" + FLOOR, "win32", r"C:\Work\Proj2\python.exe", id="shim-naming-a-python-in-a-sibling-folder"),
+        pytest.param(r"C:\tools\python.bat", 0, "pyenv: using 3.12.4\r\n\r\nC:\\py\\python.exe\r\n" + FLOOR + "\r\n\r\n", "win32", r"C:\py\python.exe", id="shim-printing-its-own-lines-first"),
+    ],
+)
+def test_the_probe_answer_decides_the_interpreter(candidate, status, stdout, platform, expected):
+    assert interpreter_from_probe(candidate, status, stdout, platform) == expected
+
+
+OLD_INTERPRETER = """#!/bin/sh
+case "$*" in *hexversion*) printf '%s\\n%s' "$0" {older} ; exit 0 ;; esac
+echo ran >> {marker}
+""".replace("{older}", OLDER)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the interpreter stub is a POSIX shell script")
+def test_a_python3_older_than_the_floor_gives_way_to_a_python_that_is_new_enough(tmp_path):
+    # Given a python3 older than the floor first on PATH and a real python behind it
+    old = tmp_path / "old"
+    old.mkdir()
+    marker = tmp_path / "old-ran.txt"
+    stub = old / "python3"
+    stub.write_text(OLD_INTERPRETER.replace("{marker}", json.dumps(str(marker))), encoding="utf-8")
+    stub.chmod(0o755)
+    real = interpreter_dir(tmp_path, python="real")
+
+    # When the gate decides a main-thread source edit
+    allowed = gate_decision_with_path(tmp_path, os.pathsep.join([str(old), str(real)]))
+
+    # Then the new enough python ran the gate and the old one never ran a hook
+    assert allowed is False
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the link stands in for an entry stat cannot follow")
+def test_an_entry_stat_cannot_follow_is_still_tried_and_skipped_when_it_does_not_run(tmp_path):
+    # Given a python3 that stat cannot follow, the way it cannot follow a Windows app execution alias, before a real python
+    front = tmp_path / "front"
+    front.mkdir()
+    (front / "python3").symlink_to(front / "python3")
+    real = interpreter_dir(tmp_path, python="real")
+
+    # When & Then the gate still runs on the python behind it
+    assert gate_decision_with_path(tmp_path, os.pathsep.join([str(front), str(real)])) is False
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the python.org Windows layout names only python.exe")
 def test_the_runner_falls_back_to_python_on_windows(tmp_path):
-    path = os.pathsep.join([os.path.dirname(sys.executable), os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")])
+    path = os.pathsep.join([os.path.dirname(HOOK_PYTHON), os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")])
 
     assert gate_decision_with_path(tmp_path, path) is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a .bat shim runs only through cmd.exe on Windows")
+def test_a_real_bat_shim_alone_on_path_runs_the_gate(tmp_path):
+    # Given a python.bat that starts the hook Python with every argument it gets, the way pyenv-win's shim does, alone on PATH
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    (shims / "python.bat").write_text(f'@"{HOOK_PYTHON}" %*\r\n', encoding="utf-8")
+    system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+
+    # When the gate decides a main-thread source edit
+    allowed = gate_decision_with_path(tmp_path, os.pathsep.join([str(shims), system]))
+
+    # Then the probe reached Python through the shim with its code as one argument, and the gate denied the edit
+    assert allowed is False
 
 
 def test_the_runner_allows_when_no_interpreter_answers(tmp_path):
@@ -2352,13 +2460,7 @@ def drive_with_plugin(root, plugin, steps, sessions=None, wrapped=False, home=No
         "home": str(home if home is not None else isolated_home(root)),
     }
 
-    result = run_bounded(
-        [NODE, str(RUNNER_DRIVER)],
-        input=json.dumps(job),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+    result = run_driver(job)
 
     assert result.returncode == 0, result.stderr
 
@@ -2585,7 +2687,7 @@ def test_opencode_2_global_plugin_started_in_home_does_not_stand_down_for_a_link
     }
 
     # When
-    result = run_bounded([NODE, str(RUNNER_DRIVER)], input=json.dumps(job), capture_output=True, text=True, encoding="utf-8")
+    result = run_driver(job)
 
     # Then
     assert result.returncode == 0, result.stderr
@@ -2631,13 +2733,7 @@ def drive_v2(root, steps, sessions=None, home=None):
         "steps": steps,
         "home": str(home if home is not None else isolated_home(root)),
     }
-    result = run_bounded(
-        [NODE, str(RUNNER_DRIVER)],
-        input=json.dumps(job),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+    result = run_driver(job)
 
     assert result.returncode == 0, result.stderr
 
@@ -2834,6 +2930,54 @@ def with_subagent_text(options):
     text = canonical_subagent_reminder()
 
     return {**options, "claudeCodeInstructions": f"{instructions}\n\n{text}" if instructions else text}
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_opencode_2_takes_the_generated_block_of_the_shared_agents_md_out_of_a_subagent_request(tmp_path, line_break):
+    # Given a subagent request whose shared AGENTS.md, which 2.x loaded itself, holds the generated reply rules block
+    home, _ = global_reply_rules(tmp_path)
+    block = line_break.join([RULES_BEGIN, "Global rules.", RULES_END])
+    agents = f"Instructions from: /home/you/.config/opencode/AGENTS.md\n# Global rules{line_break}{block}{line_break}Own line.\n"
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents)]
+
+    # When a subagent session's request passes the context hook
+    results = drive_v2(tmp_path, [{"kind": "context", "sessionID": CHILD_SESSION, "system": system}], home=home)
+
+    # Then the block is gone from the text and from the per-source copy, the rest of AGENTS.md stays, and the subagent text follows
+    kept = f"Instructions from: /home/you/.config/opencode/AGENTS.md\n# Global rules{line_break}Own line.\n"
+    assert results[0]["system"] == [
+        {"type": "text", "text": "Base prompt."},
+        instructions_part(kept),
+        {"type": "text", "text": canonical_subagent_reminder()},
+    ]
+
+
+def test_opencode_2_takes_the_generated_block_out_of_a_subagent_s_claude_agent_instructions(tmp_path):
+    # Given a subagent request on the Claude Agent provider whose option holds the shared AGENTS.md with the block
+    home, _ = global_reply_rules(tmp_path)
+    agents = "Instructions from: /home/you/.config/opencode/AGENTS.md\n# Global rules\n" + "\n".join([RULES_BEGIN, "Global rules.", RULES_END]) + "\n"
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents)]
+
+    # When
+    results = drive_v2(tmp_path, [{"kind": "context", "sessionID": CHILD_SESSION, "system": system, "options": claude_agent_options(system)}], home=home)
+
+    # Then the option keeps the rest of AGENTS.md and ends with the subagent text
+    rest = "Instructions from: /home/you/.config/opencode/AGENTS.md\n# Global rules\n"
+    assert results[0]["options"] == {"claudeCodeAgent": "", "claudeCodeInstructions": rest + "\n\n" + canonical_subagent_reminder()}
+
+
+def test_opencode_2_keeps_the_generated_block_in_a_main_session_request(tmp_path):
+    # Given a main-thread request whose shared AGENTS.md holds the block with the picked rules
+    home, _ = global_reply_rules(tmp_path)
+    agents = "Instructions from: /home/you/.config/opencode/AGENTS.md\n" + "\n".join([RULES_BEGIN, "Global rules.", RULES_END]) + "\n"
+    system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents)]
+
+    # When
+    results = drive_v2(tmp_path, [{"kind": "context", "sessionID": ROOT_SESSION, "system": system}], home=home)
+
+    # Then the block stays and no second copy of the rules is added
+    assert results[0]["system"][:2] == system
+    assert not any("Instructions from:" in part["text"] and "reply-rules.md" in part["text"].splitlines()[0] for part in results[0]["system"][2:])
 
 
 def test_opencode_2_takes_the_reply_rules_out_of_a_subagent_s_claude_agent_instructions(tmp_path):
@@ -3386,7 +3530,7 @@ def drive_v2_with_plugin(project, plugin, steps):
         "steps": steps,
         "home": str(isolated_home(project)),
     }
-    result = run_bounded([NODE, str(RUNNER_DRIVER)], input=json.dumps(job), capture_output=True, text=True, encoding="utf-8")
+    result = run_driver(job)
 
     assert result.returncode == 0, result.stderr
 
@@ -3477,7 +3621,7 @@ def test_opencode_2_global_copy_stands_down_when_the_project_ships_its_own(tmp_p
         "home": str(isolated_home(project)),
     }
 
-    result = run_bounded([NODE, str(RUNNER_DRIVER)], input=json.dumps(job), capture_output=True, text=True, encoding="utf-8")
+    result = run_driver(job)
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == [{"ok": True, "keys": []}, {"ok": True}]

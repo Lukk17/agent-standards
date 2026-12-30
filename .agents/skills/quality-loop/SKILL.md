@@ -2,7 +2,7 @@
 name: quality-loop
 description: 'Measure-and-fix loop: CRAP scores, duplicate pairs, surviving mutants, worst first. Use when the user says "run the quality loop" or "measure the CRAP scores". Not for new feature tests, use `tdd-workflow`.'
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Quality Loop

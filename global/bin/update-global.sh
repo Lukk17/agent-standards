@@ -3,8 +3,9 @@
 # Script: update-global.sh
 # Description: Updates the global agent-standards install in a home directory
 #              from the committed state of the repository. The install lives in
-#              ~/.config/agents. The hook scripts, the plugin, the reply rules and
-#              this updater are refreshed in full. Only the skills and subagents already installed
+#              ~/.config/agents. The hook scripts, the plugin, the reply rules,
+#              the quality-loop skill's tools in .metrics/tools and this updater
+#              are refreshed in full. Only the skills and subagents already installed
 #              are refreshed, and none is ever added. A file is removed only when
 #              the previously installed commit shipped it and the new one no
 #              longer does. Afterwards the skill links in ~/.config/codex/skills
@@ -18,6 +19,9 @@
 #              AGENTS_BACKUP_DIR is set, or a folder is given at the prompt, it
 #              first copies the two things it writes outside the upstream copies,
 #              ~/.config/agents/AGENTS.md and ~/.claude/output-styles, there.
+#              A file removed upstream that a hook wiring still names is kept,
+#              listed in ~/.config/agents/.upstream-kept, and removed by the
+#              first later run that finds it no longer wired.
 #              Nothing else under ~/.claude is written: Claude Code takes its skills, subagents and hooks as
 #              plugins, and an install made before them is only named, with a
 #              pointer to its migration.
@@ -45,7 +49,7 @@ LC_ALL=C
 export LC_ALL
 
 readonly UPSTREAM_URL='https://github.com/Lukk17/agent-standards.git'
-readonly UPSTREAM_PATHS='.agents/hooks .agents/plugin .agents/instructions global/bin .agents/skills .agents/agents .codex/agents .github/agents'
+readonly UPSTREAM_PATHS='.agents/hooks .agents/plugin .agents/instructions global/bin .metrics/tools .agents/skills .agents/agents .codex/agents .github/agents'
 readonly WIRING_FILES='.codex/config.toml .github/hooks/preflight.json docs/GLOBAL_SETUP.md'
 readonly INSTALL_DIR='.config/agents'
 readonly CODEX_HOME_DIR='.config/codex'
@@ -59,6 +63,13 @@ readonly RENAMED_SKILLS='security-review:application-security-review'
 readonly LIVE_WIRING_FILES=".claude/settings.json $CODEX_HOME_DIR/hooks.json $CODEX_HOME_DIR/config.toml"
 readonly LIVE_WIRING_DIRS=".config/copilot/hooks .copilot/hooks"
 readonly SKILL_LINK_HOOK='hooks/claude/sync-skill-links/sync_skill_links.py'
+# The home-relative files kept because a wiring still named them, one per line,
+# so a later run removes each once nothing names it, whatever commit it records.
+readonly KEPT_FILE="$INSTALL_DIR/.upstream-kept"
+# Folders of the hooks directory the OpenCode and Kilo Code plugin never runs a script from.
+readonly RUNNER_SKIPPED_FOLDERS='claude copilot'
+# Scripts that plugin never starts as a hook, because a hook imports them.
+readonly RUNNER_IMPORTED_SCRIPTS='gate_rules.py'
 readonly WIRING_ADVICE='Take it in with the one-line command that writes the hook file of Codex or Copilot, under "Per-agent setup" in docs/GLOBAL_SETUP.md, run against a new temporary copy.'
 readonly CLAUDE_HOME_DIR='.claude'
 readonly CLAUDE_HOOK_MARKER='.config/agents/hooks/'
@@ -89,6 +100,7 @@ commit=''
 old_commit=''
 old_known=0
 old_list=''
+kept_list=''
 
 count_update=0
 count_add=0
@@ -200,6 +212,19 @@ load_previous_commit() {
   fi
 }
 
+# The files an earlier run kept as still wired, from ~/.config/agents/.upstream-kept.
+# A line with a "." or ".." segment, a leading "/" or a backslash is skipped,
+# because it could name a file outside the folder the run prunes.
+load_kept() {
+  kept_list=$workspace/kept.list
+  : >"$kept_list"
+  : >"$workspace/kept.next"
+
+  if [ -f "$home_dir/$KEPT_FILE" ]; then
+    tr -d '\r' <"$home_dir/$KEPT_FILE" | awk 'NF && !/\\/ && !/^\// && !/(^|\/)\.\.?(\/|$)/' >"$kept_list"
+  fi
+}
+
 shipped_before() {
   [ "$old_known" -eq 1 ] && grep -qxF -- "$1" "$old_list"
 }
@@ -248,6 +273,37 @@ remove_empty_parents() {
   done
 }
 
+# True when the OpenCode and Kilo Code plugin starts the home-relative file $1
+# as a hook: a .py file directly in the hooks folder or one folder down, outside
+# the folders and names it skips. That plugin is wired by no file naming it.
+runner_runs() {
+  case $1 in
+    "$INSTALL_DIR/hooks/"*.py) ;;
+    *) return 1 ;;
+  esac
+
+  runner_rel=${1#"$INSTALL_DIR/hooks/"}
+  runner_name=${runner_rel##*/}
+
+  case $runner_rel in
+    */*/*) return 1 ;;
+    */*)
+      runner_folder=${runner_rel%%/*}
+      case $runner_folder in .*) return 1 ;; esac
+      for skipped_folder in $RUNNER_SKIPPED_FOLDERS; do
+        [ "$runner_folder" = "$skipped_folder" ] && return 1
+      done
+      ;;
+  esac
+
+  case $runner_name in _*|.*) return 1 ;; esac
+  for imported_script in $RUNNER_IMPORTED_SCRIPTS; do
+    [ "$runner_name" = "$imported_script" ] && return 1
+  done
+
+  return 0
+}
+
 # True when a live wiring file names the home-relative path $1, with forward
 # slashes, with backslashes, or with the doubled backslashes of a JSON or TOML
 # string on Windows.
@@ -270,10 +326,19 @@ still_wired() {
   return 1
 }
 
+# Removes each file under the home folder $2 that the previous commit shipped
+# under the upstream folder $1, or an earlier run kept, and that upstream no
+# longer ships, unless a live wiring still names it, which keeps it for the
+# next run to look at again.
 prune() {
-  [ "$old_known" -eq 1 ] || return 0
+  : >"$workspace/prune.list"
 
-  awk -v prefix="$1/" 'index($0, prefix) == 1 { print substr($0, length(prefix) + 1) }' "$old_list" >"$workspace/prune.list"
+  if [ "$old_known" -eq 1 ]; then
+    awk -v prefix="$1/" 'index($0, prefix) == 1 { print substr($0, length(prefix) + 1) }' "$old_list" >>"$workspace/prune.list"
+  fi
+
+  awk -v prefix="$2/" 'index($0, prefix) == 1 { print substr($0, length(prefix) + 1) }' "$kept_list" >>"$workspace/prune.list"
+  sort -u -o "$workspace/prune.list" "$workspace/prune.list"
 
   while IFS= read -r prune_rel; do
     [ -e "$tree/$1/$prune_rel" ] && continue
@@ -283,6 +348,7 @@ prune() {
       report keep "$2/$prune_rel" ' (still wired)'
       count_keep=$((count_keep + 1))
       still_wired_list="$still_wired_list $2/$prune_rel"
+      printf '%s\n' "$2/$prune_rel" >>"$workspace/kept.next"
       continue
     fi
 
@@ -313,6 +379,7 @@ update_tooling() {
   mirror .agents/plugin "$INSTALL_DIR/plugin"
   mirror .agents/instructions "$INSTALL_DIR/instructions"
   mirror global/bin "$INSTALL_DIR/bin"
+  mirror .metrics/tools "$INSTALL_DIR/.metrics/tools"
 }
 
 is_reserved_skill() {
@@ -693,6 +760,12 @@ record_commit() {
 
   printf '%s\n' "$commit" >"$home_dir/$INSTALL_DIR/.upstream-commit"
   printf 'Recorded %s in ~/%s/.upstream-commit.\n' "$commit" "$INSTALL_DIR"
+
+  if [ -s "$workspace/kept.next" ]; then
+    cp "$workspace/kept.next" "$home_dir/$KEPT_FILE"
+  else
+    rm -f -- "$home_dir/$KEPT_FILE"
+  fi
 }
 
 sync_skill_links() {
@@ -702,10 +775,25 @@ sync_skill_links() {
     return 0
   fi
 
-  python_command=$(command -v python3 || command -v python || true)
+  python_command=$(
+    IFS=:
+    set -f
+    for python_name in python3 python; do
+      for python_dir in $PATH; do
+        case $python_dir in
+          (/*) ;;
+          (*) continue ;;
+        esac
+        if "$python_dir/$python_name" -S -E -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+          printf '%s' "$python_dir/$python_name"
+          exit 0
+        fi
+      done
+    done
+  ) || python_command=''
 
   if [ -z "$python_command" ]; then
-    printf 'Skill links: no python3 or python found, so no skill link was refreshed.\n'
+    printf 'Skill links: no python3 or python of version 3.9 or newer runs here, so no skill link was refreshed.\n'
     return 0
   fi
 
@@ -763,8 +851,10 @@ report_totals() {
 
 report_still_wired() {
   for wired_path in $still_wired_list; do
-    printf 'WARNING: ~/%s is still run by your hook wiring, so it was kept, and that hook stays on this old copy until you rewire it. %s\n' \
-      "$wired_path" "$WIRING_ADVICE"
+    runner_note=''
+    runner_runs "$wired_path" && runner_note=' OpenCode and Kilo Code also run it as a hook on every tool call while it is there, beside the new hooks.'
+    printf 'WARNING: ~/%s is still run by your hook wiring, so it was kept, and that hook stays on this old copy until you rewire it.%s The next update removes it once no wiring names it. %s\n' \
+      "$wired_path" "$runner_note" "$WIRING_ADVICE"
   done
 }
 
@@ -786,6 +876,7 @@ main() {
   open_source
   extract_commit
   load_previous_commit
+  load_kept
 
   if [ "$dry_run" -eq 1 ]; then
     printf 'agent-standards global update, dry run\n'

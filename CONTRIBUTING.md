@@ -113,7 +113,7 @@ Confirm the generated subagent trees still match their canonical sources:
 python tools/gen_subagents.py --check
 ```
 
-Confirm the committed plugin marketplace still matches the plugin map and the items it lists:
+Confirm the committed plugin marketplace and the repository's own `.claude/settings.json` still match the plugin map and the items they list:
 
 ```bash
 python tools/gen_plugins.py --check
@@ -163,7 +163,7 @@ Every skill, subagent, Claude Code hook and MCP server is its own plugin in [.cl
 
 | Item | Where its version lives | What counts as a change |
 | --- | --- | --- |
-| Skill | `metadata.version` in its `SKILL.md` | any file in its folder, a file reached through a link in it included, such as `quality-loop/tools` |
+| Skill | `metadata.version` in its `SKILL.md` | any file in its folder, and any file under a path `skill_files` in `tools/plugins.yaml` names for it, such as `.metrics/tools` for `quality-loop` |
 | Subagent | `version` in `subagents/<name>.md` | the canonical file, its generated `.claude/agents/<name>/` folder, or the skills it preloads |
 | Hook | `version` of its entry under `hooks` in [tools/plugins.yaml](tools/plugins.yaml) | any file in its folder under `.agents/hooks/`, or its `wiring` in the same entry |
 | MCP server | `version` of its entry under `servers` in the same map | its `block` there, a new pin included, or its description |
@@ -181,8 +181,7 @@ python tools/check_tags.py
 
 ### Cloning on Windows
 
-The repo ships symlinks: `.claude/skills` points at `.agents/skills`, and `.opencode/agents` and `.kilo/agents` both
-point at `.agents/agents`. Git only creates them when it is allowed to. Turn on Windows Developer Mode and set the
+The repo ships two symlinks: `.opencode/agents` and `.kilo/agents` both point at `.agents/agents`. Git only creates them when it is allowed to. Turn on Windows Developer Mode and set the
 option below, otherwise Git writes each link out as a plain text file holding its target path and every agent that
 follows the link finds nothing.
 
@@ -309,6 +308,7 @@ Every new skill and subagent also joins exactly one bundle in the map, in the sa
 3. A skill no subagent preloads goes into the domain it serves, or into a host group when it administers a machine or a personal tool. A host group carries `category: host`.
 4. A new server gets its own entry in the `servers` list, with a `block` that names one exact release, and joins the `dependencies` of `mcp-all`. The generator refuses a block that says `@latest`, names no version, runs an untagged image or pulls on every start, and [tools/tests/test_mcp_pins.py](tools/tests/test_mcp_pins.py) holds the four full MCP files and the documents to the same version. A new hook the Claude Code wiring runs gets its own entry in the `hooks` list, named for its folder, and joins `hooks-all`. A new domain carries `category: development` and joins the `dependencies` of `all`, which installs `core` and the development domains and never a host group, a server or a hook.
 5. Add no bundle for a single subagent with no skill of its own. Put that subagent into the nearest domain instead.
+6. When this repository's own work needs a new skill, name it, its bundle or a subagent that preloads it in `repository_plugins` at the top of the map. The generator writes `.claude/settings.json` from that key, and refuses a name that is no plugin or a list that leaves out a hook.
 
 `check_map` in [tools/plugin_map_rules.py](tools/plugin_map_rules.py) enforces the mechanical half of these rules, and [tools/tests/test_gen_plugins.py](tools/tests/test_gen_plugins.py) holds one failing map for each. Which domain a subagent works in, which domain or host group a skill serves, and rule 5 are conventions no test can check, so review them by hand. After a change, regenerate the marketplace and commit it with the change:
 
@@ -324,7 +324,7 @@ A consumer installs a plugin at project scope, or with the user scope for every 
 
 ### Claude Code plugins on a contributor's machine
 
-This repository's own [.claude/settings.json](.claude/settings.json) names the marketplace `agent-standards` by its GitHub repository, the source every consumer install records, and switches on the eight hook plugins and `mcp-context7`. Claude Code keeps one record per marketplace name for the whole machine: "There is one `known_marketplaces.json` per user, so a marketplace you add in one project is available in every project" ([plugin loading](https://code.claude.com/docs/en/plugins/loading), "Check which stage a plugin reached"). A folder source here would replace the GitHub one in every project on your machine, so this repository uses GitHub too.
+This repository's own [.claude/settings.json](.claude/settings.json) names the marketplace `agent-standards` by its GitHub repository, the source every consumer install records, and switches on at project scope every hook plugin, `mcp-context7`, and the skills of the owners [AGENTS.md](AGENTS.md) names, with the skills their subagents preload. `python tools/gen_plugins.py` writes it from the `repository_plugins` key of [tools/plugins.yaml](tools/plugins.yaml), so change that key, never the file. It switches on no subagent plugin, because Claude Code already loads the generated [.claude/agents/](.claude/agents/) tree as project agents, and a plugin copy would list each one twice. This repository holds no `.claude/skills` folder or link, so every skill comes from a plugin and none is listed twice. Claude Code keeps one record per marketplace name for the whole machine: "There is one `known_marketplaces.json` per user, so a marketplace you add in one project is available in every project" ([plugin loading](https://code.claude.com/docs/en/plugins/loading), "Check which stage a plugin reached"). A folder source here would replace the GitHub one in every project on your machine, so this repository uses GitHub too.
 
 The settings switch the plugins on but do not install them: "Setting `enabledPlugins` in the repository doesn't install the plugin. Once the marketplace is registered, ask each contributor to run `claude plugin install <name>@<marketplace> --scope project`." ([plugins for an organization](https://code.claude.com/docs/en/plugins/org), "Require plugins per repository"). A clone runs no hook, the gate included, until you install them. Accept the workspace trust dialog once, then install every plugin the settings switch on, from the repository root. Unix shell:
 
@@ -338,7 +338,7 @@ PowerShell:
 (Get-Content .claude/settings.json -Raw | ConvertFrom-Json).enabledPlugins.PSObject.Properties | Where-Object Value | ForEach-Object { claude plugin install $_.Name --scope project }
 ```
 
-Check them, in either shell. Each of the nine shows `Scope: project` and `Status: ✔ enabled`:
+Check them, in either shell. Each plugin the settings switch on shows `Scope: project` and `Status: ✔ enabled`:
 
 ```bash
 claude plugin list
@@ -394,7 +394,21 @@ claude --plugin-dir $HOME/.cache/agent-standards-hook-plugins
 
 Measured with Claude Code 2.1.332 on 2026-12-10 in this repository: the `init` event of a `claude -p` run with that option listed `hook-preflight-gate@inline` at the working tree's version 1.2.0, and the seven other hooks the same way, in place of the installed `@agent-standards` copies, of which the gate was 1.1.0 from GitHub. `claude plugin list` still shows the installed rows as enabled, because "that row reflects your settings" (same page). Run `/reload-plugins` in the session after the next copy, or start a new one.
 
-[.claude/skills](.claude/skills) links the working copy of every skill into this repository's own sessions. On a machine that also installed plugins from the upstream marketplace with the user scope, a skill you also installed as a plugin with the user scope is listed twice here, once from the link and once under its plugin name, because Claude Code loads a plugin skill and a skill of the same name in a skills folder side by side ([skills docs, "Resolve skills that share a name"](https://code.claude.com/docs/en/skills)). This follows from that rule and was not measured in a session.
+The skills work the same way: each session runs the installed copy from GitHub `master`, because Claude Code copies a GitHub marketplace's plugins into its cache: "Every other marketplace plugin: Claude Code copies the plugin into `cache/<marketplace>/<plugin>/<version>/` at install and loads that copy" ([plugin loading](https://code.claude.com/docs/en/plugins/loading), "In-place and copied plugins"). To try an edited skill before release, start the session with `--plugin-dir` on its folder in the working copy. A skill folder needs no copy, because "A plugin with `SKILL.md` at its root, no `skills/`, and no `skills` key loads as a single skill", and it takes the folder's name, which is the name of its plugin ([plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference), "Standard layout" and "Manifest file"). Unix shell, for the `bash` skill:
+
+```bash
+claude --plugin-dir .agents/skills/bash
+```
+
+PowerShell:
+
+```powershell
+claude --plugin-dir .agents/skills/bash
+```
+
+Pass `--plugin-dir` once per skill you edited, each with its own folder. Measured on Claude Code 2.1.351: `--plugin-dir .agents/skills/bash` logged `Plugin "bash" from --plugin-dir overrides installed version` and `/context` listed `bash:bash` once, while `--plugin-dir .agents/skills` loaded none, because a folder of plugins needs a manifest in each child ("no manifest in agentic-engineering, ..."). Once the change is released with its raised version, refresh the marketplace and update the plugins as shown above, and the installed copies carry it.
+
+A linked worktree takes its project skills from the main checkout, not from its own folder: measured on Claude Code 2.1.351, a session in a worktree logged `Loading skills from: ... project=[<main checkout>/.claude/skills]`. Update the main checkout once this change is on `master`, or a worktree session still lists every skill twice, once from the old link there and once from its plugin.
 
 ---
 

@@ -26,13 +26,25 @@
 #   and a bundle whose subagents preload a core skill depends on core.
 # - Every hook entry is named for its folder under .agents/hooks/ and carries
 #   its wiring, the hooks its plugin installs: event, then matcher groups, then
-#   command handlers. Each command starts with cd "${CLAUDE_PROJECT_DIR}" and
-#   runs exactly one script, which its folder holds, from
-#   "${CLAUDE_PLUGIN_ROOT}"/, and names no script by a project path.
+#   command handlers. Every handler sets onFailure: continue. Each command
+#   starts with cd "${CLAUDE_PROJECT_DIR}" and the interpreter pick
+#   PYTHON_PICK of tools/plugin_model.py, runs exactly one script, which its
+#   folder holds, from "${CLAUDE_PLUGIN_ROOT}"/, and names no script by a
+#   project path.
 # - Every server entry carries its block, the mcpServers entry its plugin
 #   installs, and a block that starts a local server names one exact release:
 #   no latest, no missing version, no untagged image, no pull on every start.
 # - No two server entries share a name.
+# - Every skill_files entry names a skill, and each of its paths is a file or a
+#   folder of this repository outside .agents/skills/. Such a skill ships from
+#   the marketplace root, so its plugin cache holds those paths at the same
+#   place relative to the skill's folder as this repository does. While any
+#   skill ships from the root, the root holds none of ROOT_DISCOVERED of
+#   tools/plugin_model.py, the entries Claude Code loads from a plugin root on
+#   its own, such as hooks/, agents/, .mcp.json or settings.json.
+# - Every repository_plugins name is a plugin of the marketplace, and together
+#   they switch on every hook plugin, so this repository's own sessions run the
+#   gate like a consumer's.
 # - The bundle category is development, host or bundle. mcp-all depends on
 #   every server plugin, hooks-all on every hook plugin, and all installs core
 #   and every development bundle, nothing else.
@@ -50,9 +62,26 @@ marketplace:
   homepage: https://github.com/Lukk17/agent-standards#readme
   license: MIT
 
+# Repository paths outside a skill's folder that its plugin ships with it, each
+# relative to the repository root. quality-loop runs Robert C. Martin's tools
+# from .metrics/tools, three folders above its own SKILL.md.
+skill_files:
+  quality-loop: [.metrics/tools]
+
+# The plugins this repository's own Claude Code sessions switch on, rendered by
+# tools/gen_plugins.py into .claude/settings.json at project scope with the
+# GitHub source of the marketplace above. A bundle stands for its members and
+# a subagent for the skills it preloads. No bundle is written, because it
+# ships no file, and no subagent plugin, because Claude Code already loads
+# every subagent of this repository's .claude/agents tree as a project agent.
+# AGENTS.md names the owners of the work here: agent-engineer with
+# the authoring skills, markdown-writer, python-patterns, bash, powershell and
+# code-reviewer, so the list is their bundles, every hook and context7.
+repository_plugins: [core, agent-tooling, review-and-security, windows-and-mac, hooks-all, mcp-context7]
+
 hooks:
   - name: preflight-gate
-    version: 1.2.0
+    version: 1.2.1
     description: The preflight gate on PreToolUse. The main thread may not write project files, run scripts or browse, and a subagent with no skills or a read-only one is held to its definition.
     wiring:
       PreToolUse:
@@ -60,55 +89,63 @@ hooks:
           hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_gate.py --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_gate.py --format claude ; exit 0'
 
   - name: task-list-sync
-    version: 1.2.0
+    version: 1.2.1
     description: Mirrors the session task list into tasks.md at the project root, puts it back in context after a compaction, and stops a turn that leaves tasks open.
     wiring:
       SessionStart:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event sessionstart --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event sessionstart --format claude ; exit 0'
       PreCompact:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event precompact --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event precompact --format claude ; exit 0'
       TaskCreated:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event taskcreated --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event taskcreated --format claude ; exit 0'
       TaskCompleted:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event taskcompleted --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event taskcompleted --format claude ; exit 0'
       Stop:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event stop --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event stop --format claude ; exit 0'
 
   - name: no-ai-markers-check
-    version: 1.1.0
+    version: 1.1.1
     description: Checks a finished reply for em dashes, en dashes and other machine-writing markers, and shows the corrected text.
     wiring:
       Stop:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/no_ai_markers_check.py --format claude --display-fixed ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/no_ai_markers_check.py --format claude --display-fixed ; exit 0'
       MessageDisplay:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/no_ai_markers_check.py --format claude --display ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/no_ai_markers_check.py --format claude --display ; exit 0'
 
   - name: markdown-lint-check
-    version: 2.1.0
+    version: 2.1.1
     description: Lints a markdown file in the lint scope right after an edit and hands the violations back to the model.
     wiring:
       PostToolUse:
@@ -116,11 +153,12 @@ hooks:
           hooks:
             - type: command
               timeout: 15
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/markdown_lint_check.py --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/markdown_lint_check.py --format claude ; exit 0'
 
   - name: standards-advisory-check
     folder: claude/standards-advisory-check
-    version: 1.0.1
+    version: 1.0.2
     description: Warns after an edit about an action on a moving tag, an image on latest, a JPA query string or a divider banner in a test.
     wiring:
       PostToolUse:
@@ -128,40 +166,44 @@ hooks:
           hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/standards_advisory_check.py --format claude ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/standards_advisory_check.py --format claude ; exit 0'
 
   - name: preflight-reminder
     folder: claude/preflight-reminder
-    version: 2.0.0
+    version: 2.0.1
     description: The short PREFLIGHT reminder at session start, naming the owning skills and subagents first, delegating by default, answering questions first, and pointing at the reply rules.
     wiring:
       SessionStart:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_reminder.py ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_reminder.py ; exit 0'
 
   - name: background-subagent-reminder
     folder: claude/background-subagent-reminder
-    version: 1.1.0
+    version: 1.1.1
     description: The session-start note to compare a background subagent with how long its task should take when it reports or the user asks.
     wiring:
       SessionStart:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/background_subagent_reminder.py ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/background_subagent_reminder.py ; exit 0'
 
   - name: subagent-reminder
     folder: claude/subagent-reminder
-    version: 1.0.1
+    version: 1.0.2
     description: The reminder a subagent gets when it starts, that it does the delegated work itself and reports what it changed.
     wiring:
       SubagentStart:
         - hooks:
             - type: command
               timeout: 10
-              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(command -v python3 || command -v python) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/subagent_reminder.py ; exit 0'
+              onFailure: continue
+              command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/subagent_reminder.py ; exit 0'
 
 servers:
   - name: context7
@@ -470,7 +512,7 @@ bundles:
       - agent-tooling
 
   - name: hooks-all
-    version: 1.0.1
+    version: 1.0.2
     category: bundle
     description: Every Claude Code hook plugin in one install.
     dependencies:

@@ -12,11 +12,11 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 
 import pytest
 
 from tests.conftest import (
+    HOOK_PYTHON,
     BACKGROUND_SUBAGENT_REMINDER_HOOK,
     GATE_FILES,
     MARKDOWN_LINT_HOOK,
@@ -98,7 +98,7 @@ def stood_down(tmp_path, copy, project, event="PostToolUse", tool="Write", plugi
         CLAUDE_CONFIG_DIR=str(config or tmp_path / "config"),
     )
     result = subprocess.run(
-        [sys.executable, str(copy), "--format", "claude"], input=json.dumps(payload), capture_output=True, text=True,
+        [HOOK_PYTHON, str(copy), "--format", "claude"], input=json.dumps(payload), capture_output=True, text=True,
         cwd=project, env=environment, timeout=60,
     )
     assert result.returncode == 0, result.stderr

@@ -53,7 +53,7 @@
 
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -67,7 +67,17 @@ const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 // A drive letter with a separator, or a UNC path. `\x` and `C:x` are relative
 // to the current drive or to that drive's current folder.
 const WINDOWS_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/
-const PROBE = ["-c", "import sys; sys.stdout.write('ok')"]
+// The probe prints the interpreter's own path and its version on two lines. Its
+// code holds one space, so the cmd.exe line a shim runs through quotes it, and
+// it holds no quote and no character cmd.exe reads inside quotes, so it reaches
+// Python unchanged through a .bat or .cmd shim such as pyenv-win's.
+const PROBE_CODE = "import sys;sys.stdout.write(sys.executable+chr(10)+str(sys.hexversion))"
+const PROBE = ["-c", PROBE_CODE]
+// Python 3.9.0, the oldest Python the hooks run on, as sys.hexversion counts.
+// /usr/bin/python3 on macOS is 3.9.
+const PYTHON_FLOOR_HEXVERSION = 0x030900f0
+// A batch file, which Node spawns only through cmd.exe.
+const SHIM = /\.(?:bat|cmd)$/i
 // -S skips site initialisation and -E ignores the PYTHON* environment, which
 // takes a measurable slice off the interpreter start the runner pays on every
 // tool call. Every hook here is stdlib only, so neither flag costs it anything.
@@ -285,7 +295,7 @@ const discover = (root) => {
 // most calls after the first, which skipped the gate without a trace.
 const run = (python, root, hook, input) => execute(python, [...PYTHON_FLAGS, hook.path, "--format", "plain"], root, input)
 
-const execute = (command, args, root, input) =>
+const execute = (command, args, root, input, verbatim = false) =>
   new Promise((resolve) => {
     let child = null
     let stdout = ""
@@ -306,6 +316,7 @@ const execute = (command, args, root, input) =>
         cwd: root,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
+        windowsVerbatimArguments: verbatim,
       })
     } catch {
       finish(null)
@@ -393,10 +404,68 @@ const isFile = (path) => {
   }
 }
 
-// The first interpreter path that runs the probe and prints its answer, or
-// null when none does, which runs no hook and so allows. Only an interpreter
-// that answered is kept for the life of the plugin, so a probe that failed
-// under load is tried again on the next call.
+// Whether anything sits at `path` that is not a folder. The entry is read
+// without following it, because a Windows app execution alias, the way the
+// Store's Python is reached, is a reparse point that stat cannot follow. That
+// it runs is decided by running it.
+const present = (path) => {
+  try {
+    return !lstatSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// cmd.exe by its absolute path, because a bare name is looked for in the
+// working folder, the project root, first.
+const commandProcessor = () => {
+  const named = environment("COMSPEC")
+
+  if (named && WINDOWS_ABSOLUTE.test(named)) return named
+
+  return win32.join(environment("SYSTEMROOT") || "C:\\Windows", "System32", "cmd.exe")
+}
+
+// The probe's answer as the interpreter to run hooks with, or null when it is
+// no answer from a Python at least as new as the floor. The answer is read from
+// its last two lines that hold anything, because a shim may print its own lines
+// first. A shim answers with the interpreter it starts, which then runs every
+// hook directly, unless that interpreter sits inside the project root, which
+// the project could have planted.
+export const interpreterFromProbe = (candidate, result, platform = process.platform, root = null) => {
+  if (result?.status !== 0 || typeof result.stdout !== "string") return null
+
+  const lines = result.stdout.split("\n").map((line) => line.trim()).filter((line) => line)
+  const [executable = "", version = ""] = lines.slice(-2)
+
+  if (!/^\d+$/.test(version) || Number(version) < PYTHON_FLOOR_HEXVERSION) return null
+
+  if (!(platform === "win32" && SHIM.test(candidate))) return candidate
+
+  if (!WINDOWS_ABSOLUTE.test(executable) || SHIM.test(executable)) return null
+
+  const project = typeof root === "string" && root ? win32.resolve(root) : null
+
+  return project && within(win32, project, executable) ? null : executable
+}
+
+// The probe of one candidate: run directly, or through cmd.exe for a shim,
+// which Node refuses to spawn on its own. The candidate comes from an absolute
+// PATH folder outside the project, and the quoted probe code holds no
+// character cmd.exe reads inside quotes, so the command line carries nothing a
+// project controls and Python gets the code as one argument.
+const probe = (candidate, root) => {
+  if (!(process.platform === "win32" && SHIM.test(candidate))) return execute(candidate, [...PYTHON_FLAGS, ...PROBE], root, "")
+
+  const line = ['"' + candidate + '"', ...PYTHON_FLAGS, "-c", '"' + PROBE_CODE + '"'].join(" ")
+
+  return execute(commandProcessor(), ["/d", "/s", "/c", '"' + line + '"'], root, "", true)
+}
+
+// The first interpreter that runs the probe and answers it, or null when none
+// does, which runs no hook and so allows. Only an interpreter that answered is
+// kept for the life of the plugin, so a probe that failed under load is tried
+// again on the next call.
 let interpreter = null
 
 const candidatesFor = (root) => {
@@ -406,7 +475,7 @@ const candidatesFor = (root) => {
       path: environment("PATH"),
       pathext: environment("PATHEXT"),
       root,
-    }).filter(isFile)
+    }).filter(present)
   } catch {
     return []
   }
@@ -415,13 +484,11 @@ const candidatesFor = (root) => {
 const resolvePython = async (root) => {
   if (interpreter) return interpreter
 
-  const candidates = candidatesFor(root)
+  for (const candidate of candidatesFor(root)) {
+    const found = interpreterFromProbe(candidate, await probe(candidate, root), process.platform, root)
 
-  for (const candidate of candidates) {
-    const result = await execute(candidate, [...PYTHON_FLAGS, ...PROBE], root, "")
-
-    if (result?.status === 0 && result.stdout === "ok") {
-      interpreter = candidate
+    if (found) {
+      interpreter = found
 
       return interpreter
     }
@@ -1086,13 +1153,45 @@ const holdsRulesBlock = (text, content) => {
   )
 }
 
+// `text` with every generated block of the shared AGENTS.md taken out, whatever
+// rules it holds: from a RULES_BEGIN at the start of a line to the end of the
+// RULES_END line after it. A begin marker with no end marker after it is left.
+const withoutRulesBlocks = (text) => {
+  let rest = text
+  let from = 0
+
+  for (;;) {
+    const start = rest.indexOf(RULES_BEGIN, from)
+
+    if (start < 0) return rest
+
+    const close = rest.indexOf(RULES_END, start + RULES_BEGIN.length)
+
+    if (close < 0) return rest
+
+    if (start > 0 && rest[start - 1] !== "\n") {
+      from = start + RULES_BEGIN.length
+      continue
+    }
+
+    let end = close + RULES_END.length
+
+    if (rest.startsWith("\r\n", end)) end += 2
+    else if (rest.startsWith("\n", end)) end += 1
+
+    rest = rest.slice(0, start) + rest.slice(end)
+    from = start
+  }
+}
+
 // The reply rules as this plugin knows them: `text`, the file replyRules
 // picks under a RULES_HEADER line, null when there is none or it is empty,
 // `found`, whether a text holds a copy of that file, under its own header,
 // joined to what follows by `joiner`, or as the generated block of the shared
 // AGENTS.md, `strip`, which takes out
 // every copy of the project's files and of the global install's, each under any
-// reply rules path, and `others.strip`, which takes out every copy whose
+// reply rules path, and every generated block of the shared AGENTS.md, and
+// `others.strip`, which takes out every copy under a reply rules path whose
 // content is not the picked file's. An empty file is never a copy.
 const replyRulesMatcher = (root) => {
   const path = replyRules(root)
@@ -1111,7 +1210,7 @@ const replyRulesMatcher = (root) => {
     found: (text, joiner) =>
       typeof text === "string" &&
       (replyRulesSpans(text, picked, joiner).length > 0 || (own !== null && holdsRulesBlock(text, own))),
-    strip: stripper(contents),
+    strip: (text) => withoutRulesBlocks(stripper(contents)(text)),
     others: { strip: stripper(others) },
   }
 }
@@ -1220,7 +1319,8 @@ const pushOnce = (system, text) => {
 // too, when the request has that option. A session placed as a
 // subagent gets SUBAGENT_TEXT alone, no reply rules, because nobody reads its
 // reply style and the rules cost tokens on every request: the text goes in
-// first, then a copy 2.x loaded itself is taken out of its system parts and
+// first, then a copy 2.x loaded itself, the generated block of the shared
+// AGENTS.md included, is taken out of its system parts and
 // out of the option, and the text goes at the end of the option. A root
 // session loses every other copy 2.x loaded, in both places, then gets the
 // picked reply rules in each place that does not carry them yet, then the

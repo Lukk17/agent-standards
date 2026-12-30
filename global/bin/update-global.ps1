@@ -3,7 +3,8 @@
 .SYNOPSIS
     Updates the global agent-standards install in a home directory from the committed state of the repository.
 .DESCRIPTION
-    The install lives in ~/.config/agents. The hook scripts, the plugin, the reply rules and this updater are refreshed in full. Only
+    The install lives in ~/.config/agents. The hook scripts, the plugin, the reply rules, the quality-loop skill's tools in
+    .metrics/tools and this updater are refreshed in full. Only
     the skills and subagents already installed are refreshed, and none is ever added. A file is removed only when the
     previously installed commit shipped it and the new one no longer does. Afterwards the skill links in
     ~/.config/codex/skills of that home are brought in step. From the one source of the reply rules it generates the
@@ -11,7 +12,9 @@
     -OutputStyle, on a yes, or when the file is there already, the Claude Code output style. The first time it adds
     the block it saves AGENTS.md as AGENTS.md.bak-<time>, and it takes out the old writing sections only after a yes.
     When AGENTS_BACKUP_DIR is set, or a folder is given at the prompt, it first copies the two things it writes outside
-    the upstream copies, ~/.config/agents/AGENTS.md and ~/.claude/output-styles, there. Nothing else under ~/.claude is written: Claude Code takes its skills, subagents and hooks as
+    the upstream copies, ~/.config/agents/AGENTS.md and ~/.claude/output-styles, there. A file removed upstream that a
+    hook wiring still names is kept, listed in ~/.config/agents/.upstream-kept, and removed by the first later run that
+    finds it no longer wired. Nothing else under ~/.claude is written: Claude Code takes its skills, subagents and hooks as
     plugins, and an install made before them is only named, with a pointer to its migration. Exits 1 when no install
     is found, the install predates ~/.config/agents, a git step fails, or the backup could not be written, 2 when a
     required command is missing.
@@ -38,7 +41,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-$UpstreamPaths = @('.agents/hooks', '.agents/plugin', '.agents/instructions', 'global/bin', '.agents/skills', '.agents/agents', '.codex/agents', '.github/agents')
+$UpstreamPaths = @('.agents/hooks', '.agents/plugin', '.agents/instructions', 'global/bin', '.metrics/tools', '.agents/skills', '.agents/agents', '.codex/agents', '.github/agents')
 $WiringFiles = @('.codex/config.toml', '.github/hooks/preflight.json', 'docs/GLOBAL_SETUP.md')
 $InstallDir = '.config/agents'
 $CodexHomeDir = '.config/codex'
@@ -57,6 +60,14 @@ $LiveWiringFiles = @('.claude/settings.json', "$CodexHomeDir/hooks.json", "$Code
 $LiveWiringDirs = @('.config/copilot/hooks', '.copilot/hooks')
 $script:StillWired = [Collections.Generic.List[string]]::new()
 $SkillLinkHook = 'hooks/claude/sync-skill-links/sync_skill_links.py'
+# The home-relative files kept because a wiring still named them, one per line,
+# so a later run removes each once nothing names it, whatever commit it records.
+$KeptFile = "$InstallDir/.upstream-kept"
+$script:KeptNext = [Collections.Generic.List[string]]::new()
+# Folders of the hooks directory the OpenCode and Kilo Code plugin never runs a script from.
+$RunnerSkippedFolders = @('claude', 'copilot')
+# Scripts that plugin never starts as a hook, because a hook imports them.
+$RunnerImportedScripts = @('gate_rules.py')
 $WiringAdvice = 'Take it in with the one-line command that writes the hook file of Codex or Copilot, under "Per-agent setup" in docs/GLOBAL_SETUP.md, run against a new temporary copy.'
 $ClaudeHomeDir = '.claude'
 $ClaudeHookMarker = '.config/agents/hooks/'
@@ -196,22 +207,66 @@ function Test-StillWired([string]$Relative) {
     return $false
 }
 
+# True when the OpenCode and Kilo Code plugin starts the home-relative file as a
+# hook: a .py file directly in the hooks folder or one folder down, outside the
+# folders and names it skips. That plugin is wired by no file naming it.
+function Test-RunnerRun([string]$Relative) {
+    $prefix = "$InstallDir/hooks/"
+    if (-not $Relative.StartsWith($prefix, [StringComparison]::Ordinal) -or -not $Relative.EndsWith('.py', [StringComparison]::Ordinal)) {
+        return $false
+    }
+    $parts = $Relative.Substring($prefix.Length).Split('/')
+    if ($parts.Count -gt 2) {
+        return $false
+    }
+    if ($parts.Count -eq 2 -and ($parts[0].StartsWith('.') -or $RunnerSkippedFolders -ccontains $parts[0])) {
+        return $false
+    }
+    $name = $parts[-1]
+    return -not ($name.StartsWith('_') -or $name.StartsWith('.') -or $RunnerImportedScripts -ccontains $name)
+}
+
+# Whether a line of ~/.config/agents/.upstream-kept may name a file to prune: a
+# line with a "." or ".." segment, a leading "/" or a backslash could name a
+# file outside the folder the run prunes, so it is skipped.
+function Test-KeptEntry([string]$Path) {
+    if ($Path.StartsWith('/') -or $Path.Contains('\')) {
+        return $false
+    }
+    foreach ($segment in $Path.Split('/')) {
+        if ($segment -eq '.' -or $segment -eq '..') {
+            return $false
+        }
+    }
+    return $true
+}
+
+# Removes each file under the home folder that the previous commit shipped under
+# the upstream folder, or an earlier run kept, and that upstream no longer ships,
+# unless a live wiring still names it, which keeps it for the next run to look at
+# again.
 function Sync-Tree([string]$UpstreamPrefix, [string]$HomePrefix) {
     $upstreamRoot = Join-Relative $script:Tree $UpstreamPrefix
     foreach ($relative in (Get-RelativeFileList $upstreamRoot)) {
         Copy-UpstreamFile (Join-Relative $upstreamRoot $relative) "$HomePrefix/$relative"
     }
 
-    if (-not $script:PreviousKnown) {
-        return
-    }
-    $prefix = "$UpstreamPrefix/"
-    $homeRoot = Join-Relative $HomeDir $HomePrefix
-    foreach ($path in $script:PreviousFiles) {
-        if (-not $path.StartsWith($prefix, [StringComparison]::Ordinal)) {
-            continue
+    $candidates = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+    if ($script:PreviousKnown) {
+        $prefix = "$UpstreamPrefix/"
+        foreach ($path in $script:PreviousFiles) {
+            if ($path.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                [void]$candidates.Add($path.Substring($prefix.Length))
+            }
         }
-        $relative = $path.Substring($prefix.Length)
+    }
+    foreach ($path in $script:KeptFiles) {
+        if ($path.StartsWith("$HomePrefix/", [StringComparison]::Ordinal)) {
+            [void]$candidates.Add($path.Substring($HomePrefix.Length + 1))
+        }
+    }
+    $homeRoot = Join-Relative $HomeDir $HomePrefix
+    foreach ($relative in $candidates) {
         $target = Join-Relative $homeRoot $relative
         if ((Test-Path -LiteralPath (Join-Relative $upstreamRoot $relative)) -or -not (Test-Path -LiteralPath $target -PathType Leaf)) {
             continue
@@ -219,6 +274,7 @@ function Sync-Tree([string]$UpstreamPrefix, [string]$HomePrefix) {
         if (Test-StillWired "$HomePrefix/$relative") {
             Write-Action -Verb 'keep' -Relative "$HomePrefix/$relative" -Note ' (still wired)'
             $script:StillWired.Add("$HomePrefix/$relative")
+            $script:KeptNext.Add("$HomePrefix/$relative")
             continue
         }
         Write-Action -Verb 'remove' -Relative "$HomePrefix/$relative"
@@ -642,6 +698,13 @@ function Write-CommitRecord {
     }
     [IO.File]::WriteAllText((Join-Relative $HomeDir "$InstallDir/.upstream-commit"), "$($script:Commit)`n")
     "Recorded $($script:Commit) in ~/$InstallDir/.upstream-commit."
+    $kept = Join-Relative $HomeDir $KeptFile
+    if ($script:KeptNext.Count -gt 0) {
+        [IO.File]::WriteAllText($kept, (($script:KeptNext | ForEach-Object { "$_`n" }) -join ''))
+    }
+    elseif (Test-Path -LiteralPath $kept -PathType Leaf) {
+        Remove-Item -LiteralPath $kept -Force
+    }
 }
 
 function Sync-SkillLink {
@@ -649,9 +712,38 @@ function Sync-SkillLink {
     if ($DryRun -or -not (Test-Path -LiteralPath $hook -PathType Leaf)) {
         return
     }
-    $python = @('python3', 'python' | ForEach-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } | Select-Object -First 1)
-    if ($python.Count -eq 0) {
-        'Skill links: no python3 or python found, so no skill link was refreshed.'
+    $comparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $folders = [Collections.Generic.HashSet[string]]::new($comparer)
+    foreach ($entry in ($env:PATH -split [IO.Path]::PathSeparator)) {
+        $folder = $entry.Trim('"')
+        if ($folder -and [IO.Path]::IsPathFullyQualified($folder)) {
+            [void]$folders.Add([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($folder)))
+        }
+    }
+    $python = $null
+    foreach ($name in 'python3', 'python') {
+        foreach ($found in @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
+            if (-not $folders.Contains([IO.Path]::GetDirectoryName($found.Source))) {
+                continue
+            }
+            try {
+                $PSNativeCommandUseErrorActionPreference = $false
+                & $found.Source -S -E -c 'import sys; sys.exit(sys.version_info < (3, 9))' *> $null
+            }
+            catch {
+                continue
+            }
+            if ($LASTEXITCODE -eq 0) {
+                $python = $found.Source
+                break
+            }
+        }
+        if ($python) {
+            break
+        }
+    }
+    if (-not $python) {
+        'Skill links: no python3 or python of version 3.9 or newer runs here, so no skill link was refreshed.'
         return
     }
     $previousHome = $env:HOME
@@ -662,7 +754,7 @@ function Sync-SkillLink {
         $env:USERPROFILE = $HomeDir
         $env:CODEX_HOME = Join-Relative $HomeDir $CodexHomeDir
         $PSNativeCommandUseErrorActionPreference = $false
-        $null | & $python[0].Source -S -E $hook | Out-Null
+        $null | & $python -S -E $hook | Out-Null
     }
     finally {
         $env:HOME = $previousHome
@@ -798,6 +890,11 @@ try {
         $script:PreviousKnown = $true
     }
     $script:PreviousSet = [Collections.Generic.HashSet[string]]::new($script:PreviousFiles, [StringComparer]::Ordinal)
+    $script:KeptFiles = [string[]]@()
+    $keptRecord = Join-Relative $HomeDir $KeptFile
+    if (Test-Path -LiteralPath $keptRecord -PathType Leaf) {
+        $script:KeptFiles = @([IO.File]::ReadAllLines($keptRecord) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and (Test-KeptEntry $_) })
+    }
 
     if ($DryRun) { 'agent-standards global update, dry run' } else { 'agent-standards global update' }
     "Source: $Source at $($script:Commit)"
@@ -808,6 +905,7 @@ try {
     Sync-Tree '.agents/plugin' "$InstallDir/plugin"
     Sync-Tree '.agents/instructions' "$InstallDir/instructions"
     Sync-Tree 'global/bin' "$InstallDir/bin"
+    Sync-Tree '.metrics/tools' "$InstallDir/.metrics/tools"
     Sync-InstalledSkill
     Sync-InstalledSubagent
     Update-ReplyRule
@@ -816,7 +914,8 @@ try {
     Sync-SkillLink
     Write-ClaudeLeftover
     foreach ($wired in $script:StillWired) {
-        "WARNING: ~/$wired is still run by your hook wiring, so it was kept, and that hook stays on this old copy until you rewire it. $WiringAdvice"
+        $runnerNote = if (Test-RunnerRun $wired) { ' OpenCode and Kilo Code also run it as a hook on every tool call while it is there, beside the new hooks.' } else { '' }
+        "WARNING: ~/$wired is still run by your hook wiring, so it was kept, and that hook stays on this old copy until you rewire it.$runnerNote The next update removes it once no wiring names it. $WiringAdvice"
     }
     Write-Summary
 }

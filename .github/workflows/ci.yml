@@ -94,6 +94,146 @@ jobs:
         working-directory: tools
         run: python -m pytest
 
+  hooks-on-every-os:
+    name: hooks-on-every-os (${{ matrix.os }}, hook Python ${{ matrix.hook-python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        hook-python: ["3.9", "3.14"]
+    env:
+      # The suites that start a hook, the OpenCode and Kilo Code plugin, an updater or a wiring, the same list on every system.
+      HOOK_TESTS: >-
+        tests/test_preflight_gate.py tests/test_gate_starter.py tests/test_hook_runner.py tests/test_task_list_sync.py
+        tests/test_no_ai_markers.py tests/test_markdown_lint_check.py tests/test_standards_advisory_check.py
+        tests/test_question_numbering.py tests/test_sync_skill_links.py tests/test_plugin_copy.py tests/test_claude_wiring.py
+        tests/test_claude_hook_shells.py tests/test_codex_wiring.py tests/test_interpreter_pick.py tests/test_hook_python_floor.py
+        tests/test_claude_hooks_once.py tests/test_reminder_claude.py tests/test_reminder_codex.py tests/test_reminder_copilot.py
+        tests/test_reminder_copilot_wiring.py tests/test_reminder_plugin.py tests/test_update_global.py
+        tests/test_update_global_reply_rules.py tests/test_reply_rules_copies.py
+      PLUGIN_TESTS: tests/test_hook_runner.py tests/test_reminder_plugin.py
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout with the previous commit, which the updater runs below take as the installed one
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Set up the Python that starts every hook
+        id: hook-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.hook-python }}
+
+      - name: Set up the Python the test suite runs on
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: tools/pyproject.toml
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Set up Bun, which OpenCode runs its plugins on
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+
+      - name: Pin pip to a version that supports dependency groups
+        run: python -m pip install --upgrade "pip==26.2.1"
+
+      - name: Install the pinned test dependencies
+        run: pip install ./tools --group ./tools/pyproject.toml:dev
+
+      - name: Run the hook, plugin, updater and wiring suites with the hook Python
+        working-directory: tools
+        env:
+          AGENT_STANDARDS_HOOK_PYTHON: ${{ steps.hook-python.outputs.python-path }}
+        run: |
+          "$AGENT_STANDARDS_HOOK_PYTHON" --version
+          # shellcheck disable=SC2086  # HOOK_TESTS is a space-separated list of test files
+          python -m pytest -p no:cacheprovider -rs $HOOK_TESTS
+
+      - name: Run the OpenCode and Kilo Code plugin suites on Bun
+        working-directory: tools
+        env:
+          AGENT_STANDARDS_HOOK_PYTHON: ${{ steps.hook-python.outputs.python-path }}
+        run: |
+          AGENT_STANDARDS_JS_RUNTIME=$(command -v bun)
+          export AGENT_STANDARDS_JS_RUNTIME
+          "$AGENT_STANDARDS_JS_RUNTIME" --version
+          # shellcheck disable=SC2086  # PLUGIN_TESTS is a space-separated list of test files
+          python -m pytest -p no:cacheprovider -rs $PLUGIN_TESTS
+
+      - name: On macOS, run the hooks with the system's /usr/bin/python3
+        if: runner.os == 'macOS' && matrix.hook-python == '3.9'
+        working-directory: tools
+        env:
+          AGENT_STANDARDS_HOOK_PYTHON: /usr/bin/python3
+        run: |
+          /usr/bin/python3 --version
+          # shellcheck disable=SC2086  # HOOK_TESTS is a space-separated list of test files
+          python -m pytest -p no:cacheprovider -rs $HOOK_TESTS
+
+      - name: On macOS, run the shell updater suites in /bin/bash 3.2 with only the system's BSD tools on the path
+        if: runner.os == 'macOS' && matrix.hook-python == '3.9'
+        working-directory: tools
+        env:
+          AGENT_STANDARDS_UPDATER_SHELL: /bin/bash
+          AGENT_STANDARDS_HOOK_PYTHON: /usr/bin/python3
+        run: |
+          /bin/bash --version | head -n 1
+          suite=$(python -c "import sys; print(sys.executable)")
+          PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$suite" -m pytest -p no:cacheprovider -rs tests/test_update_global.py tests/test_update_global_reply_rules.py
+
+      - name: On Linux and macOS, run the shell updater end to end into a temporary home
+        if: runner.os != 'Windows'
+        run: |
+          updater_shell='sh'
+          system_path=$PATH
+          if [ "$RUNNER_OS" = macOS ]; then updater_shell=/bin/bash; system_path="/usr/bin:/bin:/usr/sbin:/sbin"; fi
+          home="$RUNNER_TEMP/updater-home"
+          mkdir -p "$home/.config/agents/.metrics"
+          for d in skills agents hooks plugin instructions; do cp -R ".agents/$d" "$home/.config/agents/"; done
+          cp -R global/bin "$home/.config/agents/"
+          cp -R .metrics/tools "$home/.config/agents/.metrics/"
+          git rev-parse HEAD~1 > "$home/.config/agents/.upstream-commit"
+          for run in first second; do
+            PATH="$system_path" HOME="$home" "$updater_shell" global/bin/update-global.sh --source "$GITHUB_WORKSPACE" --home-dir "$home" > "$RUNNER_TEMP/$run.txt"
+            cat "$RUNNER_TEMP/$run.txt"
+          done
+          grep -qx "Recorded $(git rev-parse HEAD) in ~/.config/agents/.upstream-commit." "$RUNNER_TEMP/second.txt"
+          test -f "$home/.config/agents/.metrics/tools/run"
+
+      - name: On Windows, run the PowerShell updater end to end into a temporary home
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $homeDir = Join-Path $env:RUNNER_TEMP 'updater-home'
+          $agents = Join-Path $homeDir '.config\agents'
+          New-Item -ItemType Directory -Force (Join-Path $agents '.metrics') | Out-Null
+          foreach ($d in 'skills', 'agents', 'hooks', 'plugin', 'instructions') { Copy-Item -Recurse -Force ".agents\$d" "$agents\" }
+          Copy-Item -Recurse -Force global\bin "$agents\"
+          Copy-Item -Recurse -Force .metrics\tools (Join-Path $agents '.metrics\')
+          git rev-parse HEAD~1 | Set-Content (Join-Path $agents '.upstream-commit')
+          foreach ($run in 'first', 'second') {
+            $out = pwsh -NoProfile -NonInteractive -File global\bin\update-global.ps1 -Source $env:GITHUB_WORKSPACE -HomeDir $homeDir
+            if ($LASTEXITCODE -ne 0) { throw "the $run update exited $LASTEXITCODE" }
+            $out
+          }
+          $head = git rev-parse HEAD
+          if ($out -notcontains "Recorded $head in ~/.config/agents/.upstream-commit.") { throw 'the second update did not record the new commit' }
+          if (-not (Test-Path (Join-Path $agents '.metrics\tools\run'))) { throw 'the quality-loop tools were not installed' }
+
   sandbox:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

@@ -68,6 +68,7 @@ exits 2 on a usage error and 2 is the deny code in the plain format.
 
 Every failure path allows: a broken hook must never break a session.
 """
+from __future__ import annotations
 
 import json
 import os
@@ -650,13 +651,66 @@ def _wires_this_check(hooks: object, event: str) -> bool:
     return False
 
 
+_TOML_HANDLER = re.compile(r"\[\[\s*hooks\.([A-Za-z]+)\.hooks\s*\]\]")
+_TOML_COMMAND = re.compile(r'command\s*=\s*("(?:[^"\\]|\\.)*"|\'[^\']*\')\s*(?:#.*)?')
+
+
+def _toml_hooks_by_line(text: str) -> dict[str, list[dict[str, object]]]:
+    """The hooks table of a Codex config.toml, for a Python with no tomllib.
+
+    tomllib arrived in Python 3.11 and the hooks run on 3.9, so there the
+    shape Codex documents is read line by line: every [[hooks.<event>.hooks]]
+    table is one handler of that event, and its command is a literal string,
+    taken as written, or a basic string, which reads the same as a JSON string
+    for the escapes a command uses. A basic string with an escape JSON does not
+    know leaves that one handler without a command. A table of any other name
+    ends the handler.
+    """
+    hooks: dict[str, list[dict[str, object]]] = {}
+    handler: dict[str, object] | None = None
+
+    for line in text.splitlines():
+        stripped = line.strip()
+
+        if stripped.startswith("["):
+            match = _TOML_HANDLER.fullmatch(stripped)
+            handler = {} if match else None
+
+            if match:
+                hooks.setdefault(match.group(1), [{"hooks": []}])[0]["hooks"].append(handler)
+            continue
+
+        command = _TOML_COMMAND.fullmatch(stripped) if handler is not None else None
+
+        if not command:
+            continue
+
+        value = command.group(1)
+
+        if value.startswith("'"):
+            handler["command"] = value[1:-1]
+            continue
+
+        try:
+            handler["command"] = json.loads(value)
+        except ValueError:
+            continue
+
+    return hooks
+
+
 def _read_hooks_table(path: Path) -> object:
+    text = path.read_text(encoding="utf-8")
+
     if path.suffix == ".toml":
-        import tomllib
+        try:
+            import tomllib
+        except ImportError:
+            return _toml_hooks_by_line(text)
 
-        return tomllib.loads(path.read_text(encoding="utf-8")).get("hooks")
+        return tomllib.loads(text).get("hooks")
 
-    return json.loads(path.read_text(encoding="utf-8")).get("hooks")
+    return json.loads(text).get("hooks")
 
 
 def _project_runs_its_own_copy(payload: dict[str, object], fmt: str) -> bool:

@@ -62,11 +62,11 @@ The gate is one shared script, `.agents/hooks/preflight-gate/preflight_gate.py`,
 Confirm the scripts exist and that the hook configuration your own runtime reads names them. Do not try to trigger the
 gate on purpose. Just report whether the wiring is present, and name the surface you are running on.
 
-Then confirm a Python 3 interpreter is on the path, with `python --version` or `python3 --version`, and quote the
-version back. Every hook is a Python script and every wiring throws away a failed call so a broken hook cannot break a
-session, so a missing interpreter does not error: it allows every call the gate was meant to block. If no interpreter
-answers, report "FAIL: no Python 3 on the path, the preflight gate is wired but disarmed" and tell the user to
-install Python 3 before relying on the gate.
+Then confirm a Python 3.9 or newer interpreter is on the path, with `python --version` or `python3 --version`, and
+quote the version back. Every hook is a Python script and every wiring lets the call go ahead when its hook fails, so
+a missing or older interpreter does not error: it allows every call the gate was meant to block. If no interpreter of
+3.9 or newer answers, report "FAIL: no Python 3.9 or newer on the path, the preflight gate is wired but disarmed" and
+tell the user to install a current Python before relying on the gate.
 
 ## 4. Verify the MCP runtime
 
@@ -223,7 +223,7 @@ failure mark for wiring that is genuinely broken or missing.
       `.kilo/agents` symlinks intact, and on Claude Code the `agent-<name>` plugins switched on
 - [ ] No `.claude/skills` link and no agent-standards copy in `.claude/agents` left from an older import
 - [ ] Preflight gate wired (the scripts in `.agents/hooks/` plus the hook config your runtime reads)
-- [ ] Python 3 on the path (version quoted, or "FAIL: gate wired but disarmed")
+- [ ] Python 3.9 or newer on the path (version quoted, or "FAIL: gate wired but disarmed")
 - [ ] MCP runtime checked (names, or "none active") and the four config files accounted for
 - [ ] `/tasks.md` ignored (already there, or added by a subagent)
 - [ ] docs/MCP_SETUP.md trimmed to the active servers (show the subagent's diff, or "no trim needed")

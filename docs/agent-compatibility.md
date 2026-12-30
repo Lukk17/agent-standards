@@ -18,8 +18,8 @@ per-operating-system commands), see [MCP_SETUP.md](MCP_SETUP.md).
 Two things converged across the tools and one thing did not. Skills at `.agents/skills/` and shared instructions in
 `AGENTS.md` are read natively by Codex, OpenCode, Kilo Code, and every GitHub Copilot surface, so both are canonical
 here. Claude Code 2.1.277 and later reads `AGENTS.md` natively too, but only while the project holds no `CLAUDE.md`,
-so no project file ships one. It still does not read `.agents/skills/`, so it reaches the skills through the
-`.claude/skills` symlink, a pattern its own documentation supports. Subagent definitions did not converge at all:
+so no project file ships one. It still does not read `.agents/skills/`, so it takes the skills as plugins of the
+marketplace this repository publishes, its own sessions included. Subagent definitions did not converge at all:
 Claude Code, Codex, and Copilot each demand a different format, so one canonical source is generated into four trees,
 and only OpenCode and Kilo Code are close enough to share one.
 
@@ -36,7 +36,7 @@ and only OpenCode and Kilo Code are close enough to share one.
 | GitHub Copilot | `.agents/skills/`, `.github/skills/`, `.claude/skills/` | `~/.agents/skills/`, `~/.copilot/skills/` | native on VS Code, JetBrains, CLI, and the cloud agent |
 
 A consumer gets no skills symlink. Claude Code takes plugins there, and everything else reads the canonical directory directly, which is why no `.opencode/skills`,
-`.kilo/skills`, or `.codex/skills` symlink exists. This repository keeps `.claude/skills -> ../.agents/skills` for its own sessions, which switch on no skill plugin, and no import delivers that link. A consumer project holds a `.claude/skills` link only from an import made before the plugins, and it lists every skill twice until it is removed.
+`.kilo/skills`, or `.codex/skills` symlink exists. This repository holds no `.claude/skills` either: its own sessions switch on skill plugins from its own marketplace on GitHub, as the next section shows. A consumer project holds a `.claude/skills` link only from an import made before the plugins, and it lists every skill twice until it is removed.
 
 ---
 
@@ -112,7 +112,7 @@ sends that the lexer cannot read denies, because it matches nothing on that agen
 directory a read-only subagent's call reports that does not exist or cannot be resolved, because the gate cannot tell
 which repository a command run there would read.
 
-Three more hooks live beside it in [../.agents/hooks/](../.agents/hooks/) and ride the same wirings: `no_ai_markers_check.py` checks the reply, `markdown_lint_check.py` lints a file just after it was edited, and `task_list_sync.py` mirrors the session task list into `tasks.md`. On Claude Code only, `claude/standards-advisory-check/standards_advisory_check.py` warns after an edit about an unpinned action, an image on `:latest`, an `@Query` string or a divider banner in a test, and never blocks. Every hook is invoked on `-S -E`, under the first of `python3` and `python` its wiring resolves, and none of them uses `argparse`, because it exits 2 on a usage error and 2 is the deny code in the plain format.
+Three more hooks live beside it in [../.agents/hooks/](../.agents/hooks/) and ride the same wirings: `no_ai_markers_check.py` checks the reply, `markdown_lint_check.py` lints a file just after it was edited, and `task_list_sync.py` mirrors the session task list into `tasks.md`. On Claude Code only, `claude/standards-advisory-check/standards_advisory_check.py` warns after an edit about an unpinned action, an image on `:latest`, an `@Query` string or a divider banner in a test, and never blocks. Every hook is invoked on `-S -E`, under the first `python3`, then the first `python`, on the path that its wiring finds running and new enough, and none of them uses `argparse`, because it exits 2 on a usage error and 2 is the deny code in the plain format.
 
 Each agent wires those scripts through its own hook surface, and the surfaces differ in what they can stop.
 
@@ -175,7 +175,9 @@ Reading the tables row by row:
   reads them with `entry.info.instructions ?? []`
   ([CHANGELOG.md](https://github.com/anomalyco/opencode/blob/v2.4.2/CHANGELOG.md), fetched 2026-11-26). So the same
   hook takes the rules out of a subagent's request, from the part's text and from its per-source copy in
-  `metadata.experimental.instructions`. In a main-thread request it takes out every copy that is not the file the
+  `metadata.experimental.instructions`, and with them the generated block of the shared `AGENTS.md`, which 2.x loads
+  into every session from `~/.config/opencode/AGENTS.md`, whatever rules the block holds. On 2.0.28 the global sandbox's
+  check that a subagent request carries no reply rules failed while the block stayed, and passes since it goes. In a main-thread request it takes out every copy that is not the file the
   plugin picks, the project's own copy when it ships one, `.opencode/instructions/reply-rules.md` before
   `.agents/instructions/reply-rules.md`, and else the global install's, and then adds the picked copy
   only when no system part carries it yet, so the request ends with exactly one copy, the right one. The block the
@@ -836,7 +838,14 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
   [tools/tests/test_claude_wiring.py](../tools/tests/test_claude_wiring.py) hold it to.
 - This repository's own [.claude/settings.json](../.claude/settings.json) names the marketplace by its GitHub
   repository, `{"source": "github", "repo": "Lukk17/agent-standards"}`, the source every consumer install records, and
-  switches on the eight hook plugins and `mcp-context7`. Claude Code keeps one record per marketplace name for the whole
+  switches on at project scope every hook plugin, `mcp-context7`, and the skills of the owners [AGENTS.md](../AGENTS.md)
+  names, with the skills their subagents preload. [tools/gen_plugins.py](../tools/gen_plugins.py) renders it from the
+  `repository_plugins` key of [tools/plugins.yaml](../tools/plugins.yaml). No subagent plugin is switched on, because
+  Claude Code loads the repository's own `.claude/agents` tree as project agents, and a plugin copy of one is listed a
+  second time: measured on 2.1.351, `/context` listed `agent-engineer` as a project agent and
+  `agent-agent-engineer:agent-engineer` as a plugin agent side by side. With the generated settings, in a trusted clone
+  with every plugin they switch on installed at project scope, `/context` on 2.1.351 listed each skill once, from its
+  plugin, and each subagent once, as a project agent. Claude Code keeps one record per marketplace name for the whole
   machine: "There is one `known_marketplaces.json` per user, so a marketplace you add in one project is available in
   every project" (`https://code.claude.com/docs/en/plugins/loading`, "Check which stage a plugin reached"), so a folder
   source here replaced the GitHub one in every project, measured on 2.1.314. The settings do not install anything:
@@ -846,7 +855,20 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
   a fresh, untrusted clone with nothing installed loaded no plugin of the marketplace, after the nine installs `claude plugin list`
   showed each one enabled at project scope from the plugin cache, and a session in a linked worktree of the same
   checkout loaded the same nine.
-- A session runs the copies on GitHub `master`, never the working tree. To try a hook change before it is pushed, a
+- A session runs the copies on GitHub `master`, never the working tree. Installing from a GitHub marketplace copies each
+  plugin into the cache: "Every other marketplace plugin: Claude Code copies the plugin into
+  `cache/<marketplace>/<plugin>/<version>/` at install and loads that copy" (`https://code.claude.com/docs/en/plugins/loading`,
+  "In-place and copied plugins", read 2026-12-30). So the marketplace never loads from this working tree, there is no
+  loop between the repository and its own install, and an edit reaches no session through the installed plugins until
+  it is released and updated. To try an edited skill before release, a
+  contributor starts Claude Code with `--plugin-dir` on its folder, `.agents/skills/<name>`, which loads as a single skill
+  because "A plugin with `SKILL.md` at its root, no `skills/`, and no `skills` key loads as a single skill"
+  (`https://code.claude.com/docs/en/plugins/manifest-reference`, "Standard layout"), and is named for its folder, the
+  name of the plugin it replaces: "The plugin name then comes from the marketplace entry, or from the directory name
+  when you load the plugin with `--plugin-dir`" (same page, "Manifest file", read 2026-12-30). Measured on 2.1.351:
+  `--plugin-dir .agents/skills/bash` logged `Plugin "bash" from --plugin-dir overrides installed version` and `/context`
+  listed `bash:bash` once, while `--plugin-dir .agents/skills` loaded no skill, because a folder of plugins needs a
+  manifest in each child. To try a hook change, a
   contributor copies each hook folder with its marketplace entry as a `plugin.json` and starts Claude Code with
   `--plugin-dir` on that folder of plugins, as "Claude Code plugins on a contributor's machine" in
   [CONTRIBUTING.md](../CONTRIBUTING.md) shows. `claude --help` on 2.1.332 says `--plugin-dir <path>` will "Load a plugin
@@ -864,7 +886,7 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
 - Claude Code's `SessionStart` also injects the subagent supervision text, which only the `hook-background-subagent-reminder` plugin carries.
   The user-wide install in [GLOBAL_SETUP.md](GLOBAL_SETUP.md) and [sandbox-agent/setup-global.sh](../sandbox-agent/setup-global.sh) install that plugin with the user scope
   and hold no copy of the text.
-- Every hook runs on `-S -E` under `python3`, falling back to `python`.
+- Every hook runs on `-S -E` under the first `python3`, then the first `python`, on the path that is Python 3.9 or newer.
 - The OpenCode and Kilo Code runner in [../.agents/plugin/hooks.js](../.agents/plugin/hooks.js) never hands a spawn a
   bare interpreter name. `interpreterPaths` there lists every absolute path `python3`, then `python`, can sit at, in
   `PATH` order, and on Windows with every `PATHEXT` extension in its order, `.COM;.EXE;.BAT;.CMD` when it is unset.
@@ -895,9 +917,13 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
   missing script allows. A session started in a subdirectory once denied every call, because Python exits 2 on a
   file it cannot open. Codex's `commandWindows` runs under PowerShell and ends in `; exit 0`, because Windows
   PowerShell 5.1 has no `||`. The plugin cannot force a zero exit, so it drops a hook file it cannot open.
-- Claude Code runs every command hook in shell form, Git Bash on Windows
-  (`https://code.claude.com/docs/en/hooks#exec-form-and-shell-form`, measured on 2.1.281). Without Git Bash every
-  Claude hook fails to parse and allows, so the setup docs require Git for Windows.
+- Claude Code runs every command hook in shell form with no `shell` set, so in Git Bash on Windows and in `sh`
+  elsewhere: "Defaults to `"bash"`, or to `"powershell"` on Windows when Git Bash isn't installed"
+  (`https://code.claude.com/docs/en/hooks#exec-form-and-shell-form`, read on 2026-12-30). Without Git Bash every
+  Claude hook runs in PowerShell and fails to parse. Since 2.1.299 such a failure blocks a `PreToolUse` call unless
+  the hook sets `onFailure`, so every handler sets `"onFailure": "continue"`, which needs 2.1.295 or later, and the
+  call goes ahead with a `hook failed` notice. The gate then enforces nothing, so the setup docs require Git for
+  Windows.
 - The Claude Code matcher names `PowerShell` beside `Bash`, because on Windows "A hook that matches only `Bash` never
   fires there" (`https://code.claude.com/docs/en/hooks#powershell`).
 - Codex hooks live inline in `.codex/config.toml`. Codex warns when one layer also carries a `hooks.json`, so
@@ -977,8 +1003,11 @@ OpenCode or Kilo config, as [MCP_SETUP.md](MCP_SETUP.md) describes.
 
 ### Per-agent caveats worth remembering
 
-- Claude Code is the only agent that does not read `.agents/skills/` natively, so the `.claude/skills` symlink must
-  survive every update. It reads `AGENTS.md` natively only while no `CLAUDE.md` exists in the working directory or
+- Claude Code is the only agent that does not read `.agents/skills/` natively, so it takes the skills as plugins, here
+  as in every consumer project, and no `.claude/skills` link may exist beside them. In a linked worktree it reads project
+  skills from the main checkout's `.claude/skills`: measured on 2.1.351, a session in a worktree logged `Loading skills
+  from: ... project=[<main checkout>/.claude/skills]`, so a main checkout that still holds the old link lists every
+  skill twice in its worktrees until it is updated. It reads `AGENTS.md` natively only while no `CLAUDE.md` exists in the working directory or
   above it, so a single `CLAUDE.md` added anywhere on that path silently stops the nested files from loading.
 - Kilo Code moved its configuration root from `.kilocode/` to `.kilo/`. Nothing in this repo writes to `.kilocode/`
   any more. OpenSpec 1.10.0 still hardcodes `.kilocode` for its Kilo target, which is one of the reasons consumers

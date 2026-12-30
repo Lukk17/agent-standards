@@ -26,6 +26,7 @@ from typing import NamedTuple
 import pytest
 
 from tests.conftest import (
+    HOOK_PYTHON,
     GATE_FILES,
     GATE_RULES,
     NO_AI_MARKERS_HOOK,
@@ -182,7 +183,7 @@ def run_process(payload, fmt, cwd=None, extra=(), env=None, script=PREFLIGHT_GAT
         subprocess.TimeoutExpired: when the gate is still running after the timeout.
     """
     result = run_bounded(
-        [sys.executable, str(script), "--format", fmt, *extra],
+        [HOOK_PYTHON, str(script), "--format", fmt, *extra],
         input=_stdin_text(payload),
         capture_output=True,
         text=True,
@@ -708,7 +709,7 @@ def test_bad_format_argument_fails_open_without_leaking_to_caller_stderr(extra_a
     # Given a call argparse would have exited 2 on: an unknown format, a
     # missing flag, a flag with no value, and a flag the gate never declared
     result = run_bounded(
-        [sys.executable, str(PREFLIGHT_GATE), *extra_args],
+        [HOOK_PYTHON, str(PREFLIGHT_GATE), *extra_args],
         input=json.dumps(edit("src/app.py")),
         capture_output=True,
         text=True,
@@ -1018,7 +1019,7 @@ def test_the_plain_format_denies_with_exit_two_and_the_reason_on_stderr():
 def test_a_process_given_no_stdin_at_all_allows_instead_of_waiting():
     # Given a gate whose stdin is closed with nothing written, When it runs
     result = run_bounded(
-        [sys.executable, str(PREFLIGHT_GATE), "--format", "claude"],
+        [HOOK_PYTHON, str(PREFLIGHT_GATE), "--format", "claude"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -2648,7 +2649,7 @@ def test_a_looping_global_install_folder_still_denies_a_main_thread_write(resolu
 
 def _interpreters():
     """This interpreter plus every 3.11 and 3.12 on PATH, the versions whose resolve raises on a loop."""
-    found = {sys.executable}
+    found = {sys.executable, HOOK_PYTHON}
 
     for name in ("python3.11", "python3.12"):
         path = shutil.which(name)
@@ -5681,6 +5682,19 @@ def test_a_project_file_shadowing_a_standard_module_cannot_be_placed(nest):
     assert verdict_in(nest, "python -c \"import json\"") == "deny"
 
 
+@pytest.mark.parametrize(("command", "expected"), [("python -c \"import json; print(json.dumps(1))\"", "allow"), ("python -c \"import evil\"", "deny")], ids=["standard", "unknown"])
+def test_on_python_3_9_the_standard_modules_are_read_from_the_library_folder(nest, monkeypatch, command, expected):
+    # Given a Python with no sys.stdlib_module_names, as 3.9 has none
+    monkeypatch.delattr(sys, "stdlib_module_names")
+    GATE._standard_module_names.cache_clear()
+
+    try:
+        # When/Then a standard module is still known and any other module still loads unread code
+        assert verdict_in(nest, command) == expected
+    finally:
+        GATE._standard_module_names.cache_clear()
+
+
 DOTNET_OPAQUE_CASES = {
     "type-in-a-variable": ("$t = [IO.File]; $t::WriteAllText('{project}/tools/x.txt', 'x')", "deny"),
     "namespace-import": ("using namespace System.IO; [File]::WriteAllText('{project}/tools/x.txt', 'x')", "deny"),
@@ -7199,7 +7213,7 @@ def test_a_git_pointer_that_is_a_named_pipe_is_refused_without_blocking(tmp_path
     os.mkfifo(fifo)
 
     result = run_bounded(
-        [sys.executable, "-I", "-c", "import importlib.util, sys\n"
+        [HOOK_PYTHON, "-I", "-c", "import importlib.util, sys\n"
          "spec = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)\n"
          "from pathlib import Path; print(g._git_pointer_value(Path(sys.argv[2])))", str(GATE_RULES), str(fifo)],
         capture_output=True,
