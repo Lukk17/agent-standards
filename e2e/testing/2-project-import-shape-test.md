@@ -278,7 +278,7 @@ back: the gate script now silences its own standard error internally for this fo
 needs to.
 
 ```bash
-jq -e '[.plugins[] | select(.name == "hook-preflight-gate") | .hooks.PreToolUse[].hooks[].command] | any(contains("--format claude") and endswith("; exit 0") and (contains("subprocess.DEVNULL") | not))' "$HOME/.claude/plugins/marketplaces/agent-standards/.claude-plugin/marketplace.json"
+jq -e '[.plugins[] | select(.name == "hook-preflight-gate") | .hooks.PreToolUse[].hooks[].command] | any(contains("--format claude") and endswith(" ; exit 0 #>") and (contains("subprocess.DEVNULL") | not))' "$HOME/.claude/plugins/marketplaces/agent-standards/.claude-plugin/marketplace.json"
 ```
 
 Expect exit 0.

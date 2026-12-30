@@ -27,10 +27,18 @@ pulled. The remote is read-only: its push URL is set to an invalid address, so y
 
 Git pulls the files. Python 3.9 or newer runs the hooks: every script in [.agents/hooks/](https://github.com/Lukk17/agent-standards/tree/master/.agents/hooks) is Python, and
 every wiring lets the call go ahead when its hook fails, which means a missing or older interpreter reads as an
-allow. The gate is then wired and disarmed, silently. Check it before you rely on it. PowerShell:
+allow. The gate is then wired and disarmed, silently. A wiring that runs in PowerShell takes `python3`, `python` or
+the `py` launcher, and the Claude Code hooks run in PowerShell when Git for Windows is not installed, so Git Bash is
+optional for them. Check the interpreter before you rely on it. PowerShell:
 
 ```powershell
 python --version
+```
+
+When the python.org installer put only the `py` launcher on the path, check it instead. PowerShell:
+
+```powershell
+py --version
 ```
 
 Unix shell:
@@ -383,7 +391,7 @@ The Required opening move section of [AGENTS.md](../AGENTS.md) is the canonical 
 skills and subagents that own the task and invoke them, or say none apply and why. A rule read once at session start
 loses its grip over a long session, so the gate is also enforced mechanically.
 
-One shared rule file does the deciding, [.agents/hooks/preflight-gate/gate_rules.py](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/preflight-gate/gate_rules.py). Every wiring runs the starter [.agents/hooks/preflight-gate/preflight_gate.py](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/preflight-gate/preflight_gate.py) beside it, which loads the rules from that file by its path, so Python keeps a compiled copy of them in a `__pycache__` folder there and loads that copy on the next tool call. The Python behind macOS's `/usr/bin/python3` keeps none when the wiring starts it with `-E`, so there the rules are compiled on every call ([hooks-contract.md](https://github.com/Lukk17/agent-standards/blob/master/docs/hooks-contract.md)). [.agents/hooks/.gitignore](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/.gitignore) keeps that folder out of git, and a folder that cannot be written only costs the compile again on every call. The gate reads
+One shared rule file does the deciding, [.agents/hooks/preflight-gate/gate_rules.py](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/preflight-gate/gate_rules.py). Every wiring runs the starter [.agents/hooks/preflight-gate/preflight_gate.py](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/preflight-gate/preflight_gate.py) beside it, which loads the rules from that file by its path, so Python keeps a compiled copy of them in a `__pycache__` folder there and loads that copy on the next tool call. The starter keeps it there even when the Python was told to keep compiled copies elsewhere, or ignores the cache folder its launcher hands it, as macOS's `/usr/bin/python3` does under the wiring's `-E`. When that folder cannot be written, the copy goes under the plugin's `CLAUDE_PLUGIN_DATA` folder, or nowhere, so a copy is kept only where the gate protects it ([hooks-contract.md](https://github.com/Lukk17/agent-standards/blob/master/docs/hooks-contract.md)). [.agents/hooks/.gitignore](https://github.com/Lukk17/agent-standards/blob/master/.agents/hooks/.gitignore) keeps the `__pycache__` folder out of git. The gate reads
 the hook payload and denies three things:
 
 - A write of any file that resolves inside the repository working tree, coming straight from the main thread.

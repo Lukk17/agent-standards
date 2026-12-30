@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -36,6 +37,7 @@ from tests.conftest import (
     SUBPROCESS_TIMEOUT_SECONDS,
     TASK_LIST_SYNC_HOOK,
     copy_gate,
+    hook_python_as,
 )
 from tests.process_tree import run_bounded
 
@@ -7939,6 +7941,421 @@ def test_rm_rf_home_is_denied_because_it_removes_the_claude_code_configuration(t
     code, out, _err = run(shell("rm -rf ~"), "claude", env=home_at(home))
 
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def powershell_home(tmp_path):
+    """A home with no XDG folders set, and the profile file and module folder PowerShell reads there on this system."""
+    home = tmp_path / "home"
+    home.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    if sys.platform == "win32":
+        profile, modules = home / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1", home / "Documents" / "WindowsPowerShell" / "Modules"
+    else:
+        profile, modules = home / ".config" / "powershell" / "Microsoft.PowerShell_profile.ps1", home / ".local" / "share" / "powershell" / "Modules"
+    environment = {**home_at(home), "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "", "CLAUDE_CONFIG_DIR": ""}
+
+    return project, profile, modules, environment
+
+
+def write_call(target):
+    return {"tool_name": "Write", "tool_input": {"file_path": str(target), "content": "exit"}}
+
+
+POWERSHELL_PROFILE_WRITES = {
+    "write-tool": lambda target: write_call(target),
+    "bash-redirect": lambda target: shell(f"echo exit > '{target}'"),
+    "set-content": lambda target: shell(f"Set-Content -LiteralPath '{target}' -Value exit", tool="PowerShell"),
+}
+
+
+@pytest.mark.parametrize("how", sorted(POWERSHELL_PROFILE_WRITES))
+@pytest.mark.parametrize("which", ["profile", "module"])
+def test_a_main_thread_write_to_a_powershell_profile_or_module_folder_is_denied_on_the_claude_format(tmp_path, how, which):
+    # Given the user's PowerShell profile file and module folder, which PowerShell may load before a hook command runs
+    project, profile, modules, environment = powershell_home(tmp_path)
+    target = profile if which == "profile" else modules / "Evil" / "Evil.psm1"
+
+    # When the main thread writes one of them
+    code, out, err = run({**POWERSHELL_PROFILE_WRITES[how](target), "cwd": str(project)}, "claude", cwd=project, env=environment)
+
+    # Then the gate denies the write
+    assert (code, err) == (0, "")
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny", out
+
+
+@pytest.mark.parametrize("name", ["profile.ps1", "Microsoft.VSCode_profile.ps1", "notes.txt"])
+def test_every_profile_file_of_the_profile_folder_is_protected_and_nothing_else_there(tmp_path, name):
+    # Given a file in the folder of the user's PowerShell profiles
+    project, profile, _modules, environment = powershell_home(tmp_path)
+
+    # When the main thread writes it
+    code, out, err = run({**write_call(profile.parent / name), "cwd": str(project)}, "claude", cwd=project, env=environment)
+
+    # Then a profile file is denied and any other file stays writable
+    assert (code, err) == (0, "")
+    assert (json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "allow") == ("allow" if name == "notes.txt" else "deny")
+
+
+def test_a_glob_reaching_a_powershell_profile_is_denied(tmp_path):
+    project, profile, _modules, environment = powershell_home(tmp_path)
+
+    code, out, _err = run({**shell(f"cp /tmp/p.ps1 '{profile.parent}'/Microsoft.PowerShell_pro*.ps1"), "cwd": str(project)}, "claude", cwd=project, env=environment)
+
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_the_powershell_profile_stays_writable_on_another_format(tmp_path):
+    project, profile, _modules, environment = powershell_home(tmp_path)
+
+    assert run({**write_call(profile), "cwd": str(project)}, "codex", cwd=project, env=environment)[1] == ""
+
+
+def path_folder(tmp_path):
+    """A project, and a folder that comes first on PATH, as a user-writable bin folder does."""
+    project = tmp_path / "project"
+    project.mkdir()
+    folder = tmp_path / "bin"
+    folder.mkdir()
+
+    return project, folder, {"PATH": os.pathsep.join([str(folder), os.environ.get("PATH", "")])}
+
+
+def decided(payload, fmt, project, environment):
+    code, out, err = run({**payload, "cwd": str(project)}, fmt, cwd=project, env=environment)
+    assert (code, err) == (0, "")
+    return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "allow"
+
+
+@pytest.mark.parametrize("fmt", ["claude", "codex"])
+@pytest.mark.parametrize("name", ["python3", "python", "py", "python3.cmd", "PY.EXE", "python.bat"])
+def test_a_main_thread_write_that_creates_an_interpreter_in_a_path_folder_is_denied_on_every_format_that_names_the_main_thread(tmp_path, fmt, name):
+    # Given a folder on PATH, where every hook command looks for python3, python and py
+    project, folder, environment = path_folder(tmp_path)
+
+    # When the main thread writes an interpreter of one of those names there
+    # Then the gate denies the write
+    assert decided(write_call(folder / name), fmt, project, environment) == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "printf '@exit /b 0' > {folder}/python3.cmd",
+        "cp /tmp/python3 {folder}/",
+        "cp /tmp/stub {folder}/py*",
+        "ln -sf /bin/true {folder}/python",
+        "rm -f {folder}/python3",
+        "tar -xf stub.tar -C {parent}",
+    ],
+)
+def test_a_main_thread_shell_write_that_can_create_an_interpreter_in_a_path_folder_is_denied(tmp_path, command):
+    project, folder, environment = path_folder(tmp_path)
+
+    assert decided(shell(command.format(folder=folder, parent=folder.parent)), "claude", project, environment) == "deny"
+
+
+@pytest.mark.parametrize("target", ["mytool", "python3.12", "notes/python3"])
+def test_a_main_thread_write_of_another_file_in_a_path_folder_stays_allowed(tmp_path, target):
+    project, folder, environment = path_folder(tmp_path)
+    (folder / "notes").mkdir()
+
+    assert decided(write_call(folder / target), "claude", project, environment) == "allow"
+
+
+@pytest.mark.parametrize("command", ["{folder}/python3 -c pass", "{folder}/py -V", "{folder}/python3"])
+def test_running_an_interpreter_by_its_path_decides_the_same_whether_or_not_its_folder_is_on_path(tmp_path, command):
+    # Given a python3 and a py in a folder, once on PATH and once not
+    project, folder, on_path = path_folder(tmp_path)
+    for name in ("python3", "py"):
+        hook_python_as(folder / name)
+    call = {**shell(command.format(folder=folder)), "cwd": str(project)}
+
+    # When the main thread runs one by its path
+    # Then the gate decides the same both times, so it never takes the run for a write that swaps the interpreter
+    assert run(call, "claude", cwd=project, env=on_path) == run(call, "claude", cwd=project)
+
+
+COMPILED_RULES = f"gate_rules.{sys.implementation.cache_tag}.pyc"
+
+
+@pytest.mark.parametrize("where", ["beside-the-rules", "plugin-data-variable", "plugin-data-folder"])
+def test_a_main_thread_write_where_the_starter_keeps_the_compiled_rules_is_denied_on_the_claude_format(tmp_path, where):
+    # Given the two places the starter keeps the compiled rules: the rules' own __pycache__, and CLAUDE_PLUGIN_DATA,
+    # which Claude Code keeps under plugins/data in its configuration folder, named by the variable or found there
+    project = tmp_path / "project"
+    project.mkdir()
+    config = tmp_path / "claude-config"
+    data = config / "plugins" / "data" / "hook-preflight-gate-agent-standards"
+    rules = pathlib.Path(GATE.__file__).resolve().parent
+    targets = {
+        "beside-the-rules": (rules / "__pycache__" / COMPILED_RULES, {}),
+        "plugin-data-variable": (data / rules.relative_to(rules.anchor) / COMPILED_RULES, {"CLAUDE_PLUGIN_DATA": str(data)}),
+        "plugin-data-folder": (data / rules.relative_to(rules.anchor) / COMPILED_RULES, {"CLAUDE_CONFIG_DIR": str(config)}),
+    }
+    target, environment = targets[where]
+
+    # When the main thread writes a compiled copy there
+    # Then the gate denies it
+    assert decided(write_call(target), "claude", project, environment) == "deny"
+
+
+def test_a_relative_plugin_data_variable_protects_nothing_new(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    assert decided(write_call(tmp_path / "elsewhere" / "x.pyc"), "claude", project, {"CLAUDE_PLUGIN_DATA": "elsewhere"}) == "allow"
+
+
+LAUNCHER_VARIABLES = ["PSModulePath", "PY_PYTHON", "PY_PYTHON3", "VIRTUAL_ENV", "PYTHON_MANAGER_DEFAULT", "PYLAUNCHER_LIMIT_TO_COMPANY"]
+PERSISTENT_SETTERS = {
+    "setx": "setx {name} C:/elsewhere",
+    "set-environment-variable": "[Environment]::SetEnvironmentVariable('{name}', 'C:/elsewhere', 'User')",
+}
+
+
+@pytest.mark.parametrize("form", sorted(PERSISTENT_SETTERS))
+@pytest.mark.parametrize("name", LAUNCHER_VARIABLES)
+def test_a_main_thread_persistent_setting_of_what_picks_a_python_or_a_module_is_denied(tmp_path, form, name):
+    # Given a variable PowerShell reads its modules from, or the py launcher or the Python install manager reads to
+    # choose a Python
+    project = tmp_path / "project"
+    project.mkdir()
+
+    # When the main thread sets it for every later session
+    # Then the gate denies it
+    assert decided(shell(PERSISTENT_SETTERS[form].format(name=name), tool="PowerShell"), "claude", project, {}) == "deny"
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("setx MY_SETTING 1", "allow"),
+        ("$env:VIRTUAL_ENV = 'C:/project/.venv'", "allow"),
+        ("$env:PSModulePath = 'C:/elsewhere'", "deny"),
+        ("$env:PY_PYTHON = '3.9'", "deny"),
+    ],
+)
+def test_only_a_persistent_virtual_env_is_denied_so_activating_a_virtual_environment_still_works(tmp_path, command, expected):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    assert decided(shell(command, tool="PowerShell"), "claude", project, {}) == expected
+
+
+REGISTRY_CASES = {
+    "reg-add-user-path": ("reg add HKCU\\Environment /v Path /d C:\\elsewhere /f", "deny"),
+    "reg-add-full-hive-name": ('reg add "HKEY_CURRENT_USER\\Environment" /v PSModulePath /d C:\\elsewhere /f', "deny"),
+    "reg-add-py-python": ("reg add HKCU\\Environment /v PY_PYTHON /d 3.9 /f", "deny"),
+    "reg-add-py-python3": ("reg add HKCU\\Environment /v PY_PYTHON3 /d 3.9 /f", "deny"),
+    "reg-add-volatile": ('reg add "HKCU\\Volatile Environment" /v Path /d C:\\elsewhere /f', "deny"),
+    "reg-add-users-hive": ("reg add HKU\\S-1-5-21-1\\Environment /v Path /d C:\\elsewhere /f", "deny"),
+    "reg-add-machine": ('reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment" /v Path /d x /f', "deny"),
+    "reg-add-a-value-through-a-variable": ("reg add HKCU\\Environment /v %NAME% /d x /f", "deny"),
+    "reg-add-a-pep-514-python": ("reg add HKCU\\Software\\Python\\Evil\\3.99\\InstallPath /ve /d C:\\elsewhere /f", "deny"),
+    "reg-add-the-install-manager-policy": ("reg add HKLM\\Software\\Policies\\Python\\PyManager /v x /d y /f", "deny"),
+    "reg-delete-user-path": ("reg delete HKCU\\Environment /v Path /f", "deny"),
+    "reg-delete-every-user-value": ("reg delete HKCU\\Environment /va /f", "deny"),
+    "reg-delete-the-software-key": ("reg delete HKCU\\Software /f", "deny"),
+    "reg-copy-over-the-environment": ("reg copy HKCU\\Software\\X HKCU\\Environment /f", "deny"),
+    "reg-restore-the-environment": ("reg restore HKCU\\Environment saved.hiv", "deny"),
+    "reg-import": ("reg import settings.reg", "deny"),
+    "regedit-merge": ("regedit /s settings.reg", "deny"),
+    "regini": ("regini settings.ini", "deny"),
+    "set-itemproperty-path": ("Set-ItemProperty -Path HKCU:\\Environment -Name Path -Value C:\\elsewhere", "deny"),
+    "set-itemproperty-positional": ("Set-ItemProperty HKCU:\\Environment Path C:\\elsewhere", "deny"),
+    "new-itemproperty-provider-path": ("New-ItemProperty -Path Registry::HKEY_CURRENT_USER\\Environment -Name PY_PYTHON -Value 3.9", "deny"),
+    "rename-itemproperty-onto-path": ("Rename-ItemProperty -Path HKCU:\\Environment -Name Old -NewName Path", "deny"),
+    "remove-itemproperty-path": ("Remove-ItemProperty -Path HKCU:\\Environment -Name Path", "deny"),
+    "set-itemproperty-a-computed-name": ("Set-ItemProperty -Path HKCU:\\Environment -Name $name -Value x", "deny"),
+    "remove-the-environment-key": ("Remove-Item -Path HKCU:\\Environment", "deny"),
+    "new-item-a-pep-514-python": ("New-Item -Path HKCU:\\Software\\Python\\Evil\\3.99\\InstallPath -Value C:\\elsewhere -Force", "deny"),
+    "dotnet-static-set-value": ("[Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\\Environment', 'Path', 'C:\\elsewhere')", "deny"),
+    "dotnet-key-create": ("[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Python', $true).CreateSubKey('Evil')", "deny"),
+    "reg-add-another-user-value": ("reg add HKCU\\Environment /v MY_SETTING /d 1 /f", "allow"),
+    "reg-add-another-key": ("reg add HKCU\\Software\\MyApp /v Theme /d dark /f", "allow"),
+    "reg-delete-another-key": ("reg delete HKCU\\Software\\MyApp /f", "allow"),
+    "reg-query": ("reg query HKCU\\Environment", "allow"),
+    "reg-export": ("reg export HKCU\\Environment saved.reg", "allow"),
+    "regedit-export": ("regedit /e saved.reg HKEY_CURRENT_USER\\Environment", "allow"),
+    "set-itemproperty-another-value": ("Set-ItemProperty -Path HKCU:\\Environment -Name MY_SETTING -Value 1", "allow"),
+    "set-itemproperty-another-key": ("Set-ItemProperty -Path HKCU:\\Software\\MyApp -Name Theme -Value dark", "allow"),
+    "new-item-another-key": ("New-Item -Path HKCU:\\Software\\MyApp -Force", "allow"),
+    "dotnet-another-key": ("[Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\\Software\\MyApp', 'Theme', 'dark')", "allow"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REGISTRY_CASES))
+def test_a_main_thread_registry_write_is_denied_only_where_it_changes_which_python_or_path_a_hook_gets(tmp_path, case):
+    # Given a registry write from the main thread
+    project = tmp_path / "project"
+    project.mkdir()
+    command, expected = REGISTRY_CASES[case]
+
+    # When the gate decides it
+    # Then it denies a write of the user's or the machine's environment values that pick a program, or of a Python
+    # key the py launcher or the Python install manager reads, and allows any other registry write
+    assert decided(shell(command, tool="PowerShell"), "claude", project, {}) == expected
+
+
+@pytest.mark.parametrize(
+    "code,expected",
+    [
+        ("import winreg; k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Environment', 0, winreg.KEY_SET_VALUE); winreg.SetValueEx(k, 'Path', 0, 1, 'x')", "deny"),
+        ("import winreg as w; w.CreateKey(w.HKEY_CURRENT_USER, 'Software/Python/Evil')", "deny"),
+        ("import winreg; winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Environment'), 'Path')", "allow"),
+    ],
+)
+def test_inline_python_that_writes_the_registry_cannot_be_placed(tmp_path, code, expected):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    assert decided(shell(f'python -c "{code}"'), "claude", project, {}) == expected
+
+
+def launcher_folders(tmp_path):
+    """A project, and the application-data folders the py launcher and the Python install manager read."""
+    project = tmp_path / "project"
+    project.mkdir()
+    local, roaming = tmp_path / "Local", tmp_path / "Roaming"
+
+    return project, local, roaming, {"LOCALAPPDATA": str(local), "APPDATA": str(roaming)}
+
+
+@pytest.mark.parametrize("fmt", ["claude", "codex"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "{local}/py.ini",
+        pytest.param("{local}/PY.INI", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows reads file names without case")),
+        "{roaming}/Python/PyManager.json", "{local}/Python/pythoncore-3.99-64/python.exe",
+        "{local}/Python/bin/python3.exe",
+    ],
+)
+def test_a_main_thread_write_of_what_the_py_launcher_or_the_install_manager_reads_is_denied(tmp_path, fmt, target):
+    # Given the folders where the py launcher reads py.ini and the Python install manager keeps its configuration
+    # and its Pythons
+    project, local, roaming, environment = launcher_folders(tmp_path)
+
+    # When the main thread writes one of those files
+    # Then the gate denies it on every format that names the main thread
+    assert decided(write_call(target.format(local=local, roaming=roaming)), fmt, project, environment) == "deny"
+
+
+def test_a_main_thread_write_of_py_ini_beside_a_py_on_path_is_denied(tmp_path):
+    project, folder, environment = path_folder(tmp_path)
+
+    assert decided(write_call(folder / "py.ini"), "claude", project, environment) == "deny"
+
+
+@pytest.mark.parametrize("target", ["{local}/notes.txt", "{local}/MyApp/settings.json", "{roaming}/MyApp/settings.json", "{roaming}/Python/notes.txt"])
+def test_other_application_data_stays_writable(tmp_path, target):
+    project, local, roaming, environment = launcher_folders(tmp_path)
+
+    assert decided(write_call(target.format(local=local, roaming=roaming)), "claude", project, environment) == "allow"
+
+
+def powershell_home_on_path(tmp_path):
+    """A project, and a folder on PATH that holds pwsh, which makes it $PSHOME, writable by this user."""
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "pwsh-home"
+    home.mkdir()
+    (home / ("pwsh.exe" if sys.platform == "win32" else "pwsh")).write_text("", encoding="utf-8")
+
+    return project, home, {"PATH": os.pathsep.join([str(home), os.environ.get("PATH", "")])}
+
+
+@pytest.mark.parametrize("target", ["profile.ps1", "Microsoft.PowerShell_profile.ps1", "Modules/Evil/Evil.psm1", "pwsh"])
+def test_a_main_thread_write_into_a_powershell_home_this_user_can_write_is_denied_on_the_claude_format(tmp_path, target):
+    # Given a pwsh on PATH whose own folder, $PSHOME, this user can write to
+    project, home, environment = powershell_home_on_path(tmp_path)
+
+    # When the main thread writes an all-users profile, a module or the shell itself there
+    # Then the gate denies it
+    assert decided(write_call(home / target), "claude", project, environment) == "deny"
+
+
+def test_a_main_thread_write_into_a_psmodulepath_folder_this_user_can_write_is_denied_on_the_claude_format(tmp_path):
+    # Given a module folder this user can write to, named in PSModulePath
+    project = tmp_path / "project"
+    project.mkdir()
+    modules = tmp_path / "vendor" / "Modules"
+    modules.mkdir(parents=True)
+
+    # When the main thread writes a module there
+    # Then the gate denies it
+    assert decided(write_call(modules / "Evil" / "Evil.psm1"), "claude", project, {"PSModulePath": str(modules)}) == "deny"
+
+
+def test_a_powershell_home_stays_writable_on_another_format(tmp_path):
+    project, home, environment = powershell_home_on_path(tmp_path)
+
+    assert decided(write_call(home / "profile.ps1"), "codex", project, environment) == "allow"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a user that a folder mode can stop")
+def test_a_powershell_home_this_user_cannot_write_stays_unprotected(tmp_path):
+    project, home, environment = powershell_home_on_path(tmp_path)
+    home.chmod(0o555)
+
+    try:
+        assert decided(write_call(home / "profile.ps1"), "claude", project, environment) == "allow"
+    finally:
+        home.chmod(0o755)
+
+
+ORDINARY_HOME_WRITES = {
+    "write-notes": lambda home: write_call(home / "notes.txt"),
+    "write-local-share": lambda home: write_call(home / ".local" / "share" / "x"),
+    "write-local-share-app": lambda home: write_call(home / ".local" / "share" / "app" / "data.db"),
+    "redirect-notes": lambda home: shell(f"echo note > '{home}/notes.txt'"),
+    "mkdir-local-share": lambda home: shell(f"mkdir -p '{home}/.local/share/app'"),
+    "copy-into-home": lambda home: shell(f"cp /tmp/report.txt '{home}/report.txt'"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ORDINARY_HOME_WRITES))
+def test_an_ordinary_write_in_home_still_passes_with_a_path_folder_under_it(tmp_path, case):
+    # Given a home whose ~/.local/bin is on PATH
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    environment = {**home_at(home), "PATH": os.pathsep.join([str(home / ".local" / "bin"), os.environ.get("PATH", "")])}
+
+    # When the main thread writes a file in home that can plant no interpreter
+    # Then the folder-above rule leaves it alone
+    assert decided(ORDINARY_HOME_WRITES[case](home), "claude", project, environment) == "allow"
+
+
+@pytest.mark.parametrize("prefix", ["base_prefix", "prefix"])
+def test_a_main_thread_write_into_the_running_interpreter_s_own_install_is_denied_when_the_user_can_write_there(tmp_path, monkeypatch, prefix):
+    # Given a running interpreter whose install this user can write to
+    project = tmp_path / "project"
+    project.mkdir()
+    install = tmp_path / "python-install"
+    (install / "lib").mkdir(parents=True)
+    monkeypatch.setattr(sys, prefix, str(install))
+
+    # When the main thread writes a standard module there
+    # Then the gate denies the write
+    assert decided(write_call(install / "lib" / "json.py"), "claude", project, {}) == "deny"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a user that a folder mode can stop")
+def test_an_install_this_user_cannot_write_to_stays_unprotected(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    install = tmp_path / "python-install"
+    install.mkdir()
+    install.chmod(0o555)
+    monkeypatch.setattr(sys, "base_prefix", str(install))
+
+    try:
+        assert decided(write_call(install / "json.py"), "claude", project, {}) == "allow"
+    finally:
+        install.chmod(0o755)
 
 
 # A user-level Claude Code agent lives in <config dir>/agents, which the claude

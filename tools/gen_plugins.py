@@ -16,8 +16,10 @@ file is ever copied into it:
   `./.claude/agents/<name>`, with `strict: false` and an `agents` list naming
   the file, and the skills it preloads as its dependencies;
 - a hook plugin is the hook's folder, `./.agents/hooks/<hook>`, with the
-  wiring of its map entry inline, each command starting in the session's
-  project and running the script from `${CLAUDE_PLUGIN_ROOT}`;
+  wiring of its map entry inline, each `run` field rendered by
+  plugin_model.hook_command into one command that sh and PowerShell both run,
+  starting in the session's project and running the script from
+  `${CLAUDE_PLUGIN_ROOT}`;
 - a server plugin and a bundle point at `./.claude-plugin` and carry nothing
   but their entry: the server block of the map inline, or the plugin names a
   bundle installs as dependencies.
@@ -66,10 +68,10 @@ from plugin_model import (  # noqa: F401, the names tools/check_versions.py and 
     AGENT_CATEGORY, AGENT_PREFIX, ALL, AUTHOR_KEYS, Agent, BUNDLE, BUNDLE_CATEGORIES, BUNDLE_KEYS, Bundle, CLAUDE_AGENTS_DIR,
     CORE, DEVELOPMENT, DOMAIN_CATEGORIES, ENTRY_ONLY_SOURCE, GITHUB_REPOSITORY, HOOKS_ALL,
     HOOKS_DIR, HOOK_CATEGORY, HOOK_FOLDER, HOOK_KEYS, HOOK_PREFIX, HOST, Hook, KEBAB, MAP_FILE,
-    MARKETPLACE_FILE, MARKETPLACE_KEYS, PROJECT_SETTINGS_FILE, MCP_ALL, MCP_CATEGORY, MCP_PREFIX, PLUGIN_SCRIPT, PROJECT_SCRIPT,
-    PROJECT_START, PYTHON_FLOOR, PYTHON_PICK, FAILURE_FIELD, FAIL_OPEN, PluginMap, PluginMapError, SEMVER, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
+    MARKETPLACE_FILE, MARKETPLACE_KEYS, PROJECT_SETTINGS_FILE, MCP_ALL, MCP_CATEGORY, MCP_PREFIX, PLUGIN_SCRIPT,
+    POWERSHELL_ABSOLUTE, POWERSHELL_FIRST_PYTHON, POWERSHELL_PICK, PYTHON_FLOOR, PYTHON_PICK, FAILURE_FIELD, FAIL_OPEN, PluginMap, PluginMapError, SEMVER, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
     Skill, Sources,
-    load_map, parse_map, _version,
+    hook_command, load_map, parse_map, _version,
 )
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -200,7 +202,7 @@ def hook_entry(hook: Hook, market: dict[str, object]) -> dict[str, object]:
         "description": hook.description,
         "category": HOOK_CATEGORY,
         **listing(market, HOOK_CATEGORY, hook.name),
-        "hooks": hook.wiring,
+        "hooks": hook.claude_wiring,
     }
 
 

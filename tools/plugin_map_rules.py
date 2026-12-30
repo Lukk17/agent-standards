@@ -21,13 +21,11 @@ from plugin_model import (
     HOOKS_DIR,
     KEBAB,
     MCP_ALL,
-    PLUGIN_SCRIPT,
-    PROJECT_SCRIPT,
-    PROJECT_START,
-    PYTHON_PICK,
     Bundle,
     Hook,
+    PluginMapError,
     Sources,
+    run_parts,
 )
 
 
@@ -132,22 +130,18 @@ def _membership_problems(sources: Sources) -> list[str]:
 
 
 def _command_problems(sources: Sources, hook: Hook) -> list[str]:
-    """What stops a command of one hook entry from finding the project or its script once the plugin is loaded."""
+    """What stops a run field of one hook entry from rendering, or its script from being found once the plugin is loaded."""
     folder = HOOKS_DIR / hook.folder
     problems: list[str] = []
-    for event, command in hook.commands:
+    for event, run in hook.runs:
         where = f"hook {hook.name!r} on {event}"
-        scripts = PLUGIN_SCRIPT.findall(command)
-        if not command.startswith(PROJECT_START):
-            problems.append(f"{where} must start with {PROJECT_START.strip()!r}, so the script runs in the session's project")
-        elif not command.startswith(PROJECT_START + PYTHON_PICK):
-            problems.append(f"{where} must pick its interpreter with PYTHON_PICK of tools/plugin_model.py, so a Python that does not run or is too old is passed over")
-        if PROJECT_SCRIPT.search(command):
-            problems.append(f"{where} names a script by its project path, which a plugin in the plugin cache does not have")
-        if len(scripts) != 1:
-            problems.append(f"{where} must run exactly one script from \"${{CLAUDE_PLUGIN_ROOT}}\"/")
-        elif not (sources.root / folder / scripts[0]).is_file():
-            problems.append(f"{where} runs {scripts[0]}, which {folder} does not hold")
+        try:
+            script, _arguments = run_parts(run)
+        except PluginMapError as exc:
+            problems.append(f"{where} {exc}")
+            continue
+        if not (sources.root / folder / script).is_file():
+            problems.append(f"{where} runs {script}, which {folder} does not hold")
     return problems
 
 

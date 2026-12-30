@@ -1,38 +1,28 @@
 """Tests for the starter of the preflight gate, .agents/hooks/preflight-gate/preflight_gate.py.
 
 Every wiring runs the starter, and the starter loads the rules from
-gate_rules.py beside it by that file's path, so the interpreter loads the
-compiled copy it keeps in __pycache__ instead of compiling the rules on every
-tool call, on every interpreter that keeps compiled copies at all, and no other
-file in the folder or the working directory can stand in for them. The cases
-start the gate the way the wirings do, with -S -E and a path relative to the
-project root, and hold each answer to the one the rules give in-process.
+gate_rules.py beside it by that file's path, so no other file in the folder or
+the working directory can stand in for them. The cases start the gate the way
+the wirings do, with -S -E and a path relative to the project root, and hold
+each answer to the one the rules give in-process. Where the compiled copy of the
+rules is kept is in tools/tests/test_gate_starter_cache.py.
 """
 
 import importlib.util
 import io
 import json
 import os
-import pathlib
 import shutil
-import stat
 import sys
 import tomllib
 
 import pytest
 
 from tests import claude_wiring_support as wiring
-from tests.conftest import GATE_RULES, HOOKS_DIR, HOOK_PYTHON, PREFLIGHT_GATE, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS, copy_gate
+from tests.conftest import GATE_RULES, HOOK_PYTHON, PREFLIGHT_GATE, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS, copy_gate
+from tests.gate_starter_support import ALLOWED, GIT, RULES_THAT_ALLOW, SHELL, STATUS, WIRING_FLAGS, WRITE, installed_gate, is_denial, project, start, starter_with_rules
 from tests.process_tree import run_bounded
 
-WIRING_FLAGS = ("-S", "-E")
-STARTER = PREFLIGHT_GATE.relative_to(REPO_ROOT).as_posix()
-GIT = shutil.which("git")
-SHELL = None if sys.platform == "win32" else shutil.which("sh")
-ALLOWED = (0, "", "")
-
-WRITE = {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}
-STATUS = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git status"}}
 RUNNER_WRITE = {
     "contract": 3,
     "event": "tool.execute.before",
@@ -64,7 +54,6 @@ LOAD_WARNING_TEXT = "Preflight gate rules failed to load, so every tool call is 
 CLAUDE_LOAD_WARNING = '{"systemMessage": "' + LOAD_WARNING_TEXT + '"}'
 LOAD_FAILURE_STDOUT = {"claude": CLAUDE_LOAD_WARNING, "codex": "", "copilot": "", "plain": ""}
 
-RULES_THAT_ALLOW = "def main():\n    return 0\n"
 ENDS_THE_PROCESS_AND_ALLOWS = "import os\nos._exit(0)\n"
 SHADOWED_STANDARD_MODULES = ("json", "re", "shlex", "ast", "pathlib")
 
@@ -80,25 +69,6 @@ def _load_rules():
 RULES = _load_rules()
 
 
-def start(payload, fmt, script=STARTER, cwd=REPO_ROOT, flags=WIRING_FLAGS):
-    """Start the gate the way every wiring does and return (returncode, stdout, stderr).
-
-    Raises:
-        subprocess.TimeoutExpired: when the gate is still running after the timeout.
-    """
-    result = run_bounded(
-        [HOOK_PYTHON, *flags, str(script), "--format", fmt],
-        input=json.dumps(payload),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        cwd=str(cwd),
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
-    )
-
-    return result.returncode, result.stdout, result.stderr
-
-
 def decide_in_process(monkeypatch, payload, fmt, cwd=REPO_ROOT):
     """The answer of the rules' own main(), with its streams and working directory swapped for the call."""
     stdout, stderr = io.StringIO(), io.StringIO()
@@ -111,69 +81,6 @@ def decide_in_process(monkeypatch, payload, fmt, cwd=REPO_ROOT):
         code = RULES.main(["--format", fmt])
 
     return code, stdout.getvalue(), stderr.getvalue()
-
-
-def is_denial(result, fmt):
-    code, out, err = result
-
-    if fmt == "plain":
-        return code == 2 and out == "" and err.startswith("PREFLIGHT:")
-
-    return code == 0 and err == "" and out != "" and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-def project(tmp_path):
-    root = tmp_path / "project"
-    root.mkdir()
-
-    return root
-
-
-def installed_gate(tmp_path):
-    """The starter and the rules in a folder of their own, outside the project they judge."""
-    folder = tmp_path / "install" / PREFLIGHT_GATE.parent.name
-    folder.mkdir(parents=True)
-
-    return copy_gate(folder)
-
-
-CACHE_FOLDER_CODE = "import importlib.util, os, sys; print(os.path.dirname(importlib.util.cache_from_source(sys.argv[1])))"
-PROBE_MODULE = "probe"
-IMPORT_PROBE_CODE = f"import sys; sys.path.insert(0, sys.argv[1]); import {PROBE_MODULE}"
-
-
-def compiled_copies(source):
-    """Every compiled copy of source, wherever the hook Python started with the wiring flags keeps it: in __pycache__
-    beside it, or under the pycache prefix that interpreter carries."""
-    found = run_bounded(
-        [HOOK_PYTHON, *WIRING_FLAGS, "-c", CACHE_FOLDER_CODE, str(source)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-        timeout=SUBPROCESS_TIMEOUT_SECONDS,
-    )
-
-    return sorted(pathlib.Path(found.stdout.rstrip("\n")).glob(f"{source.stem}.*.pyc"))
-
-
-def compiled_rules(folder):
-    """Every compiled copy of the rules file in folder."""
-    return compiled_copies(folder / GATE_RULES.name)
-
-
-def copies_kept_per_source(folder):
-    """How many compiled copies the hook Python started with the wiring flags keeps of a module it imports from
-    source, 1 or 0, measured by importing a module of its own from folder.
-
-    The Python 3.9.6 behind macOS's /usr/bin/python3 keeps none when started with -E, as the macos-15 CI job
-    measures (docs/hooks-contract.md)."""
-    folder.mkdir()
-    source = folder / f"{PROBE_MODULE}.py"
-    source.write_text("ANSWER = 42\n", encoding="utf-8")
-    run_bounded([HOOK_PYTHON, *WIRING_FLAGS, "-c", IMPORT_PROBE_CODE, str(folder)], check=True, timeout=SUBPROCESS_TIMEOUT_SECONDS)
-
-    return len(compiled_copies(source))
 
 
 @pytest.mark.parametrize(
@@ -247,17 +154,6 @@ def test_the_wiring_s_own_command_denies_and_allows_through_the_starter(command,
     # Then the write is denied and the read-only command passes in silence
     assert is_denial((result.returncode, result.stdout, ""), "claude") is denied
     assert denied or (result.returncode, result.stdout) == (0, "")
-
-
-def starter_with_rules(tmp_path, rules):
-    """The starter in a folder of its own, beside the given rules text, or beside no rules file for None."""
-    starter = tmp_path / PREFLIGHT_GATE.name
-    shutil.copy2(PREFLIGHT_GATE, starter)
-
-    if rules is not None:
-        (tmp_path / GATE_RULES.name).write_text(rules, encoding="utf-8")
-
-    return starter
 
 
 @pytest.mark.parametrize("fmt", sorted(WRITES))
@@ -544,136 +440,3 @@ def test_rules_loaded_by_path_still_protect_the_project_the_gate_is_installed_in
 
     # Then the rules found their install root from their own location and deny it
     assert is_denial(result, "claude")
-
-
-def test_the_first_start_keeps_a_compiled_copy_of_the_rules_and_the_next_start_answers_the_same(tmp_path):
-    # Given a freshly installed gate with no compiled copy yet, on a hook Python that keeps a compiled copy of a
-    # module it imports from source, or keeps none
-    starter = installed_gate(tmp_path)
-    root = project(tmp_path)
-    per_source = copies_kept_per_source(tmp_path / PROBE_MODULE)
-
-    assert compiled_rules(starter.parent) == []
-
-    # When it runs twice
-    first = start(WRITE, "claude", script=starter, cwd=root)
-    kept = compiled_rules(starter.parent)
-    second = start(WRITE, "claude", script=starter, cwd=root)
-
-    # Then the first run left the compiled rules as that Python keeps any module, and the second denies the same way
-    assert len(kept) == per_source
-    assert is_denial(first, "claude")
-    assert second == first
-
-
-def test_a_replaced_rules_file_takes_effect_on_the_next_start(tmp_path):
-    # Given an installed gate that has already compiled its rules
-    starter = installed_gate(tmp_path)
-    root = project(tmp_path)
-
-    assert is_denial(start(WRITE, "claude", script=starter, cwd=root), "claude")
-
-    # When an update replaces the rules file
-    (starter.parent / GATE_RULES.name).write_text(RULES_THAT_ALLOW, encoding="utf-8")
-
-    # Then the new rules decide, never the compiled copy of the old ones
-    assert start(WRITE, "claude", script=starter, cwd=root) == ALLOWED
-
-
-def test_the_second_start_loads_the_compiled_copy_without_writing_it_again(tmp_path):
-    # Given an installed gate that has already started once, on a hook Python that keeps a compiled copy of a module
-    # it imports from source, or keeps none
-    starter = installed_gate(tmp_path)
-    root = project(tmp_path)
-    rules = starter.parent / GATE_RULES.name
-    per_source = copies_kept_per_source(tmp_path / PROBE_MODULE)
-
-    assert is_denial(start(WRITE, "claude", script=starter, cwd=root), "claude")
-    compiled = compiled_rules(starter.parent)
-    kept = [path.stat().st_mtime_ns for path in compiled]
-
-    # When it starts again, with the interpreter reporting every module it loads
-    code, out, err = start(WRITE, "claude", script=starter, cwd=root, flags=(*WIRING_FLAGS, "-v"))
-
-    # Then it denies as before, it read the compiled copy as valid where that Python keeps one and compiled the rules
-    # from source where it keeps none, and no compiled copy was written again or appeared
-    assert is_denial((code, out, ""), "claude")
-    assert len(compiled) == per_source
-    assert (f"{compiled[0]} matches {rules}" if compiled else f"code object from {rules}") in err
-    assert compiled_rules(starter.parent) == compiled
-    assert [path.stat().st_mtime_ns for path in compiled] == kept
-
-
-def test_a_rules_file_replaced_by_one_of_the_same_size_takes_effect_on_the_next_start(tmp_path):
-    # Given an installed gate that has already compiled its rules
-    starter = installed_gate(tmp_path)
-    root = project(tmp_path)
-    rules = starter.parent / GATE_RULES.name
-
-    assert is_denial(start(WRITE, "claude", script=starter, cwd=root), "claude")
-    old = rules.stat()
-
-    # When an update replaces the rules file with one of exactly the same size, written a second later
-    padding = old.st_size - len(RULES_THAT_ALLOW) - 1
-    rules.write_bytes(f"{RULES_THAT_ALLOW}#{'x' * (padding - 1)}\n".encode())
-    os.utime(rules, ns=(old.st_atime_ns, old.st_mtime_ns + 1_000_000_000))
-
-    assert rules.stat().st_size == old.st_size
-
-    # Then the new rules decide, never the compiled copy of the old ones
-    assert start(WRITE, "claude", script=starter, cwd=root) == ALLOWED
-
-
-@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user that a folder mode can stop")
-def test_a_gate_in_a_folder_that_cannot_be_written_still_decides(tmp_path):
-    # Given an installed gate whose folder is read-only, so no compiled copy can be kept beside the rules
-    starter = installed_gate(tmp_path)
-    root = project(tmp_path)
-    before = sorted(path.name for path in starter.parent.iterdir())
-    starter.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
-
-    # When it runs
-    try:
-        denied = start(WRITE, "claude", script=starter, cwd=root)
-        allowed = start(STATUS, "claude", script=starter, cwd=root)
-        after = sorted(path.name for path in starter.parent.iterdir())
-    finally:
-        starter.parent.chmod(stat.S_IRWXU)
-
-    # Then it decides as usual, complains about nothing, and left the folder as it was
-    assert is_denial(denied, "claude")
-    assert allowed == ALLOWED
-    assert after == before
-
-
-@pytest.mark.skipif(GIT is None, reason="git is not installed")
-def test_git_ignores_the_compiled_copy_in_this_repository():
-    cached = (PREFLIGHT_GATE.parent / "__pycache__" / f"{GATE_RULES.stem}.cpython-314.pyc").relative_to(REPO_ROOT)
-
-    result = run_bounded([GIT, "check-ignore", "--quiet", "--no-index", cached.as_posix()], cwd=str(REPO_ROOT), timeout=SUBPROCESS_TIMEOUT_SECONDS)
-
-    assert result.returncode == 0
-
-
-@pytest.mark.skipif(GIT is None, reason="git is not installed")
-def test_a_project_that_imported_the_hooks_never_sees_the_compiled_copy_as_an_untracked_file(tmp_path):
-    # Given a new repository with no ignore file of its own, holding the imported hooks folder
-    root = project(tmp_path)
-    hooks = root / HOOKS_DIR.relative_to(REPO_ROOT)
-    (hooks / PREFLIGHT_GATE.parent.name).mkdir(parents=True)
-    shutil.copy2(HOOKS_DIR / ".gitignore", hooks / ".gitignore")
-    starter = copy_gate(hooks / PREFLIGHT_GATE.parent.name)
-
-    for arguments in (["init", "--quiet"], ["add", "--all"]):
-        run_bounded([GIT, *arguments], cwd=str(root), check=True, timeout=SUBPROCESS_TIMEOUT_SECONDS)
-
-    # When the gate has run, keeping its compiled rules as the hook Python keeps a module it imports from source
-    assert is_denial(start(WRITE, "claude", script=starter.relative_to(root), cwd=root), "claude")
-    assert len(compiled_rules(starter.parent)) == copies_kept_per_source(tmp_path / PROBE_MODULE)
-
-    # Then git lists no untracked file
-    untracked = run_bounded(
-        [GIT, "ls-files", "--others", "--exclude-standard"], cwd=str(root), capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
-    )
-
-    assert (untracked.returncode, untracked.stdout) == (0, "")

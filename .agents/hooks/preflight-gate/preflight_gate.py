@@ -5,10 +5,11 @@ The rules live in gate_rules.py beside this file. The starter first takes its
 own folder off the import path, so no file planted there can stand in for a
 standard module, and then loads the rules by their path with Python's source
 loader, so no package, extension module or other file of that name can stand in
-for them either. The source loader keeps a compiled copy in __pycache__ and
-loads that on the next start. A rules file that is missing or cannot be loaded
-allows the call with exit 0 and one line on stderr that names the failure, which
-no agent reads as a decision on exit 0. On the claude format stdout carries one
+for them either. Where the compiled copy of the rules is kept, only in a place
+Rule A protects, is under "Order" in docs/hooks-contract.md. A
+rules file that is missing or cannot be loaded allows the call with exit 0 and
+one line on stderr that names the failure, which no agent reads as a decision
+on exit 0. On the claude format stdout carries one
 fixed JSON object holding only a systemMessage, which Claude Code shows the user
 and which decides nothing. Every other format keeps stdout empty, like every
 other allow (docs/agent-compatibility.md).
@@ -23,6 +24,7 @@ HOOK_ORDER = 10
 
 RULES_MODULE = "gate_rules"
 RULES_FILE = RULES_MODULE + ".py"
+PLUGIN_DATA = "CLAUDE_PLUGIN_DATA"
 LOAD_FAILURE = "preflight-gate: gate_rules failed to load: {kind}: {message}\n"
 MESSAGE_CAP = 300
 WARNING_FORMAT = "claude"
@@ -90,8 +92,56 @@ def _warn_on_claude(argv: "list[str]") -> None:
         pass
 
 
+def _can_write(folder: str) -> bool:
+    """Whether a compiled copy can be written in folder: the nearest of the folder and its parents that exists is a
+    folder that can be written."""
+    import os
+
+    while not os.path.lexists(folder):
+        parent = os.path.dirname(folder)
+
+        if parent == folder:
+            return False
+
+        folder = parent
+
+    return os.path.isdir(folder) and os.access(folder, os.W_OK)
+
+
+def _keep_one_copy(path: str) -> None:
+    """Set sys.dont_write_bytecode and sys.pycache_prefix so the source loader keeps one compiled copy of path, and only
+    in a place Rule A protects: beside it, in its __pycache__, when that folder can be written, whatever prefix the
+    interpreter was given, else under CLAUDE_PLUGIN_DATA when that is an absolute folder that can be written, which
+    Claude Code keeps under its protected plugins folder. Otherwise nothing is written, and only a copy beside the
+    rules is read.
+
+    Raises:
+        Exception: anything that stops the settings being made, which the caller undoes.
+    """
+    import os
+    from importlib.util import cache_from_source
+
+    sys.pycache_prefix = None
+
+    if _can_write(os.path.dirname(cache_from_source(path))):
+        sys.dont_write_bytecode = False
+        return
+
+    data = os.environ.get(PLUGIN_DATA, "")
+
+    if os.path.isabs(data) and _can_write(data):
+        sys.pycache_prefix = data
+        sys.dont_write_bytecode = False
+        return
+
+    sys.dont_write_bytecode = True
+
+
 def _load_rules():
-    """The rules module, loaded from RULES_FILE beside this file and nowhere else.
+    """The rules module, loaded from RULES_FILE beside this file and nowhere else, its compiled copy read or written as
+    _keep_one_copy sets it up, with the interpreter's own settings back in place before the rules run. A compiled copy
+    that cannot be read, such as one whose header is valid and whose body is not, gives way to the source, and so does
+    every compiled copy when _keep_one_copy fails, so no copy outside a protected place is ever read.
 
     Raises:
         Exception: any error the rules file raises while it is read or run.
@@ -105,7 +155,18 @@ def _load_rules():
     spec = spec_from_file_location(RULES_MODULE, path, loader=SourceFileLoader(RULES_MODULE, path))
     module = module_from_spec(spec)
     sys.modules[RULES_MODULE] = module
-    spec.loader.exec_module(module)
+    saved = (sys.dont_write_bytecode, getattr(sys, "pycache_prefix", None))
+
+    try:
+        try:
+            _keep_one_copy(path)
+            code = spec.loader.get_code(RULES_MODULE)
+        except Exception:
+            code = spec.loader.source_to_code(spec.loader.get_data(path), path)
+    finally:
+        sys.dont_write_bytecode, sys.pycache_prefix = saved
+
+    exec(code, module.__dict__)
 
     return module
 

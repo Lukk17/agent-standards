@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+import plugin_model
 from tests.conftest import REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS
 
 E2E_DIR = REPO_ROOT / "sandbox-agent" / "e2e-mock"
@@ -424,8 +425,9 @@ def test_an_unreadable_log_gives_all_zero_shell_facts(tmp_path):
     assert driver(f"e2e_shell_facts '{(tmp_path / 'missing.jsonl').as_posix()}'").stdout.split() == ["0", "0", "0"]
 
 
-GATE_COMMAND = 'cd "${CLAUDE_PROJECT_DIR}" && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/preflight_gate.py --format claude ; exit 0'
-SYNC_COMMAND = 'cd "${CLAUDE_PROJECT_DIR}" && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/task_list_sync.py --event stop --format claude ; exit 0'
+GATE_COMMAND = plugin_model.hook_command("preflight_gate.py --format claude")
+SYNC_COMMAND = plugin_model.hook_command("task_list_sync.py --event stop --format claude")
+COMMANDS = {"preflight_gate.py": GATE_COMMAND, "task_list_sync.py": SYNC_COMMAND}
 HOOK_WIRING = {"hooks": {
     "PreToolUse": [{"matcher": "^(Write|Edit)$", "hooks": [{"type": "command", "command": GATE_COMMAND}]}],
     "Stop": [{"hooks": [{"type": "command", "command": SYNC_COMMAND}]}],
@@ -443,10 +445,11 @@ def asked(event: str, query: str, matched: int | None) -> str:
 
 
 def ran(event: str, script: str, plugin: str | None) -> str:
-    """The debug line of one hook run, from a plugin or, with no plugin, from a settings file."""
-    root = f'"/cache/{plugin}/1.0.1"' if plugin else ".agents/hooks/x"
+    """The debug line of one hook run of the rendered command, from a plugin or, with no plugin, from a settings file."""
+    root = f"/cache/{plugin}/1.0.1" if plugin else ".agents/hooks/x"
     source = f" (plugin {plugin}@agent-standards)" if plugin else ""
-    return f'2026-11-24T12:00:00.100Z [DEBUG] Hooks: {event} [cd "${{CLAUDE_PROJECT_DIR}}" && "$PY" -S -E {root}/{script} ; exit 0]{source} finished with status 0 (30ms)\n'
+    command = COMMANDS[script].replace("${CLAUDE_PLUGIN_ROOT}", root)
+    return f"2026-11-24T12:00:00.100Z [DEBUG] Hooks: {event} [{command}]{source} finished with status 0 (30ms)\n"
 
 
 def hook_runs(tmp_path: Path, debug: str) -> list[str]:
@@ -466,6 +469,21 @@ def test_the_hook_runs_count_each_wired_hook_once_on_each_firing(tmp_path):
 
     # Then: 3 firings, 3 runs, both events, and no problem
     assert hook_runs(tmp_path, debug) == ["3 3 PreToolUse,Stop"]
+
+
+def test_the_hook_runs_read_the_script_of_a_rendered_command_that_holds_brackets_and_names_its_script_twice(tmp_path):
+    # Given the gate's command as the plugins carry it, which holds brackets and names its script in both shells' parts
+    plugins = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["plugins"]
+    gate = next(entry for entry in plugins if entry["name"] == "hook-preflight-gate")
+    assert gate["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == GATE_COMMAND
+    assert "]" in GATE_COMMAND
+    assert GATE_COMMAND.count("/preflight_gate.py") == 2
+
+    # When one Write call fires it once and it runs once
+    facts = hook_runs(tmp_path, asked("PreToolUse", "Write", 1) + ran("PreToolUse:Write", "preflight_gate.py", "hook-preflight-gate"))
+
+    # Then the run counts once for the gate's script, with no problem
+    assert facts == ["1 1 PreToolUse"]
 
 
 def test_the_hook_runs_find_a_hook_wired_in_a_settings_file_beside_its_plugin(tmp_path):

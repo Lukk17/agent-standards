@@ -44,27 +44,45 @@ SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASC
 GITHUB_REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/?")
 HTTPS_URL = re.compile(r"https://[A-Za-z0-9.-]+(?:/\S*)?", re.ASCII)
 HOOK_FOLDER = r"(?:[a-z0-9-]+/)*[a-z0-9-]+"
-# A hook plugin command starts in the session's project and runs a script of the plugin's own folder.
-PROJECT_START = 'cd "${CLAUDE_PROJECT_DIR}" && '
-PLUGIN_SCRIPT = re.compile(r'"\$\{CLAUDE_PLUGIN_ROOT\}"/([A-Za-z0-9_]+\.py)')
-# A script named by its path in a project, which a plugin copied into the plugin cache does not have.
-PROJECT_SCRIPT = re.compile(rf"\.agents/hooks/{HOOK_FOLDER}/[A-Za-z0-9_]+\.py")
 COMMAND_HANDLER = "command"
 # Every handler lets the action go ahead when its hook fails. Claude Code 2.1.299 and later block a failed PreToolUse
 # hook on Windows without Git Bash when the field is unset, and the field has existed since 2.1.295.
 FAILURE_FIELD = "onFailure"
 FAIL_OPEN = "continue"
-# The oldest Python every hook runs on: /usr/bin/python3 on macOS is 3.9.
+# The short field of a hook handler in the map: a script file of the hook's own folder and its arguments, from which
+# hook_command renders the command the marketplace carries.
+RUN_FIELD = "run"
+HANDLER_KEYS = ("type", "timeout", FAILURE_FIELD, RUN_FIELD)
+PLUGIN_SCRIPT = re.compile(r"[A-Za-z0-9_]+\.py", re.ASCII)
+# An argument a run field may pass (docs/hooks-contract.md, "Claude Code on Windows").
+SAFE_ARGUMENT = re.compile(r"-{0,2}[A-Za-z0-9][A-Za-z0-9_-]*", re.ASCII)
+# The oldest Python every hook runs on (docs/hooks-contract.md, "Python floor").
 PYTHON_FLOOR = (3, 9)
-# How every POSIX hook command picks its interpreter: python3, then python, at every absolute PATH folder in order, the
-# first that starts and is at least PYTHON_FLOOR. A Windows Store alias that only prints "Python was not found" and an
-# older Python are passed over for the next match, and an empty or relative entry, which the project folder resolves,
-# is never tried.
+# How every POSIX hook command picks its interpreter (docs/hooks-contract.md, "Python floor").
 PYTHON_PICK = (
     'PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c '
     f'"import sys; sys.exit(sys.version_info < ({PYTHON_FLOOR[0]}, {PYTHON_FLOOR[1]}))" >/dev/null 2>&1 '
     '&& printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E '
 )
+# The rule for an absolute path in PowerShell, on Windows and elsewhere (docs/hooks-contract.md, "Python floor").
+POWERSHELL_ABSOLUTE = r"$abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])' } else { '^/' }; "
+# How every PowerShell hook command picks its interpreter once $abs is set (docs/hooks-contract.md, "Python floor"). It
+# ends inside the block that runs the script, which the caller closes with "}".
+POWERSHELL_FIRST_PYTHON = (
+    r'$dirs = @(foreach ($e in "$env:PATH".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); '
+    r"if ($e -match $abs) { $e -replace '[\\/]+', '/' -replace '/$', '' } }); "
+    r"$py = $null; :pick foreach ($n in 'python3', 'python', 'py') { "
+    r"foreach ($c in @(Microsoft.PowerShell.Core\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { "
+    r"if ($dirs -contains ((Microsoft.PowerShell.Management\Split-Path -Parent $c.Path) -replace '[\\/]+', '/' -replace '/$', '')) { "
+    "$exe = $null; try { $out = @(& $c.Path -S -E -c "
+    f"'import sys, base64; sys.version_info < ({PYTHON_FLOOR[0]}, {PYTHON_FLOOR[1]}) and sys.exit(1); "
+    "print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); "
+    "if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; "
+    "if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; "
+    "if ($py) { & $py -S -E "
+)
+# The whole PowerShell pick, as the Codex, Copilot and global wirings carry it.
+POWERSHELL_PICK = POWERSHELL_ABSOLUTE + POWERSHELL_FIRST_PYTHON
 
 MARKETPLACE_KEYS = frozenset({"name", "description", "owner", "repository", "homepage", "license"})
 AUTHOR_KEYS = ("name", "email", "url")
@@ -75,6 +93,51 @@ BUNDLE_KEYS = frozenset({"name", "version", "category", "description", "dependen
 
 class PluginMapError(Exception):
     """The plugin map or a file it reads cannot be rendered."""
+
+
+def run_parts(run: str) -> tuple[str, tuple[str, ...]]:
+    """The script and the arguments a handler's run field names.
+
+    Raises:
+        PluginMapError: the script is not the bare file name of a .py script, or an argument holds a character other
+            than a letter, a digit, '_' or '-' after up to two leading hyphens.
+    """
+    script, *arguments = run.split() or [""]
+    if not PLUGIN_SCRIPT.fullmatch(script):
+        raise PluginMapError(f"runs {script!r}, which is not the bare file name of a .py script of the hook's own folder")
+    for argument in arguments:
+        if not SAFE_ARGUMENT.fullmatch(argument):
+            raise PluginMapError(
+                f"passes {argument!r}, which holds a character other than a letter, a digit, '_' or '-' after up to two leading "
+                "hyphens, so a backtick, '<#', '#>', '$' or a quote cannot break the command in one of its two shells"
+            )
+    return script, tuple(arguments)
+
+
+def hook_command(run: str) -> str:
+    """The one command for a run field that sh and PowerShell both run (docs/hooks-contract.md, "Claude Code on Windows").
+
+    Raises:
+        PluginMapError: the run field is refused by run_parts, or a part holds a character that would end the other
+            shell's comment early.
+    """
+    script, arguments = run_parts(run)
+    tail = "".join(f" {argument}" for argument in arguments)
+    powershell = (
+        "try { $ErrorActionPreference = 'Continue'; "
+        "Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; "
+        f'{POWERSHELL_ABSOLUTE}if ("$env:CLAUDE_PLUGIN_ROOT" -match $abs) {{ '
+        f'{POWERSHELL_FIRST_PYTHON}"$env:CLAUDE_PLUGIN_ROOT/{script}"{tail} }} }} }} catch {{}}; exit 0'
+    )
+    posix = f'cd "${{CLAUDE_PROJECT_DIR}}" && {PYTHON_PICK}"${{CLAUDE_PLUGIN_ROOT}}"/{script}{tail} ; exit 0'
+    if "`" in powershell or "#" in powershell or "${" in powershell or "#>" in posix:
+        raise PluginMapError(f"cannot render {run!r} as one command for both shells")
+    return f"set -- `#; {powershell} <#` ; {posix} #>"
+
+
+def _rendered(handler: dict[str, object]) -> dict[str, object]:
+    """One handler of the map with its run field replaced, in the same place, by the command it renders."""
+    return {(COMMAND_HANDLER if key == RUN_FIELD else key): (hook_command(str(value)) if key == RUN_FIELD else value) for key, value in handler.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +153,19 @@ class Hook:
         return HOOK_PREFIX + self.name
 
     @property
-    def commands(self) -> list[tuple[str, str]]:
-        """Every command the wiring runs, each with its event."""
-        return [(event, str(handler["command"])) for event, groups in self.wiring.items() for group in groups for handler in group["hooks"]]
+    def runs(self) -> list[tuple[str, str]]:
+        """Every run field of the wiring, each with its event."""
+        return [(event, str(handler[RUN_FIELD])) for event, groups in self.wiring.items() for group in groups for handler in group["hooks"]]
+
+    @property
+    def claude_wiring(self) -> dict[str, list[dict[str, object]]]:
+        """The wiring in the hooks form Claude Code reads, each run field replaced in place by the command it renders.
+
+        Raises:
+            PluginMapError: a run field names no script of the hook's folder by its file name, or passes an argument
+                that is not safe in both shells.
+        """
+        return {event: [{**group, "hooks": [_rendered(handler) for handler in group["hooks"]]} for group in groups] for event, groups in self.wiring.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,8 +268,12 @@ def _block(value: object, where: str) -> dict[str, object]:
 
 
 def _handler(value: object, where: str) -> dict[str, object]:
-    if not isinstance(value, dict) or value.get("type") != COMMAND_HANDLER or not isinstance(value.get("command"), str) or not value["command"].strip():
-        raise PluginMapError(f"{where} takes handlers of type '{COMMAND_HANDLER}' with a 'command' only")
+    if isinstance(value, dict) and COMMAND_HANDLER in value:
+        raise PluginMapError(f"{where} carries a raw '{COMMAND_HANDLER}'. Write '{RUN_FIELD}: <script> <arguments>' instead, and the generator renders the command")
+    if not isinstance(value, dict) or value.get("type") != COMMAND_HANDLER or not isinstance(value.get(RUN_FIELD), str) or not value[RUN_FIELD].strip():
+        raise PluginMapError(f"{where} takes handlers of type '{COMMAND_HANDLER}' with a '{RUN_FIELD}' only")
+    if unknown := sorted(set(value) - set(HANDLER_KEYS)):
+        raise PluginMapError(f"{where} has unknown handler key(s) {', '.join(unknown)}, a handler takes only {', '.join(HANDLER_KEYS)}")
     if value.get(FAILURE_FIELD) != FAIL_OPEN:
         raise PluginMapError(f"{where} needs '{FAILURE_FIELD}: {FAIL_OPEN}' on every handler, so a hook that fails never blocks the action")
     return value

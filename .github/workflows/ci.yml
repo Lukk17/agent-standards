@@ -108,13 +108,15 @@ jobs:
     env:
       # The suites that start a hook, the OpenCode and Kilo Code plugin, an updater or a wiring, the same list on every system.
       HOOK_TESTS: >-
-        tests/test_preflight_gate.py tests/test_gate_starter.py tests/test_hook_runner.py tests/test_task_list_sync.py
-        tests/test_no_ai_markers.py tests/test_markdown_lint_check.py tests/test_standards_advisory_check.py
-        tests/test_question_numbering.py tests/test_sync_skill_links.py tests/test_plugin_copy.py tests/test_claude_wiring.py
-        tests/test_claude_hook_shells.py tests/test_codex_wiring.py tests/test_interpreter_pick.py tests/test_hook_python_floor.py
-        tests/test_claude_hooks_once.py tests/test_reminder_claude.py tests/test_reminder_codex.py tests/test_reminder_copilot.py
-        tests/test_reminder_copilot_wiring.py tests/test_reminder_plugin.py tests/test_update_global.py
-        tests/test_update_global_reply_rules.py tests/test_reply_rules_copies.py
+        tests/test_preflight_gate.py tests/test_gate_starter.py tests/test_gate_starter_cache.py
+        tests/test_hook_runner.py tests/test_task_list_sync.py tests/test_no_ai_markers.py
+        tests/test_markdown_lint_check.py tests/test_standards_advisory_check.py
+        tests/test_question_numbering.py tests/test_sync_skill_links.py tests/test_plugin_copy.py
+        tests/test_claude_wiring.py tests/test_claude_wiring_powershell.py tests/test_claude_hook_shells.py
+        tests/test_codex_wiring.py tests/test_interpreter_pick.py tests/test_hook_python_floor.py
+        tests/test_claude_hooks_once.py tests/test_reminder_claude.py tests/test_reminder_codex.py
+        tests/test_reminder_copilot.py tests/test_reminder_copilot_wiring.py tests/test_reminder_plugin.py
+        tests/test_update_global.py tests/test_update_global_reply_rules.py tests/test_reply_rules_copies.py
       PLUGIN_TESTS: tests/test_hook_runner.py tests/test_reminder_plugin.py
     defaults:
       run:

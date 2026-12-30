@@ -40,13 +40,14 @@ portable across the supported agents rather than tied to one tool.
 Four things. The first two matter in every project, the last two depend on your platform and on which agents you run.
 
 - Git. The import is a selective checkout from a second remote, so nothing else installs the files.
-- Python 3.9 or newer on your path, as `python3` or `python`. Every hook in [.agents/hooks/](.agents/hooks/) is a Python
-  script. Each POSIX wiring takes the first `python3`, then the first `python`, on your path that starts and is 3.9 or
-  newer, so the Windows Store alias that only prints "Python was not found" and an older Python are passed over, and
-  either name is enough. Every wiring lets the call go ahead when its hook fails, so with no usable Python the gate
+- Python 3.9 or newer on your path, as `python3` or `python`, or on Windows also as the `py` launcher. Every hook in
+  [.agents/hooks/](.agents/hooks/) is a Python script. Each POSIX wiring takes the first `python3`, then the first
+  `python`, on your path that starts and is 3.9 or newer, and each PowerShell wiring the first `python3`, `python`, then
+  `py`, so the Windows Store alias that only prints "Python was not found" and an older Python are passed over, and any
+  of those names is enough. Every wiring lets the call go ahead when its hook fails, so with no usable Python the gate
   reads as an allow, which means it is silently off rather than loudly broken. Check before you trust it. On Windows,
-  Claude Code runs its hooks in Git Bash, so install Git for Windows: without it the hooks run in PowerShell, fail, and
-  allow every call.
+  Claude Code runs its hooks in Git Bash, or in PowerShell when Git for Windows is not installed, and every hook
+  command is written to run in both, so Git for Windows is optional for the hooks.
 - Windows only: Developer Mode (Settings, System, For developers) plus git told to honour symlinks. The import holds
   symlinks, and without both git writes each one out as a text file holding its target path.
 - Node, only if you run OpenCode or Kilo Code. Their gate adapter is

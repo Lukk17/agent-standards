@@ -210,7 +210,7 @@ The runner reads it, and `HOOK_TEXT_EVENT`, out of the first 16384 characters of
 nothing gets `100`, which puts it after the shipped hooks and keeps a third hook working before anyone thinks about
 ordering.
 
-The gate is the one hook in two files. [.agents/hooks/preflight-gate/preflight_gate.py](../.agents/hooks/preflight-gate/preflight_gate.py) is the starter, the file the runner and every other wiring start, and it declares the order. The rules sit beside it in [.agents/hooks/preflight-gate/gate_rules.py](../.agents/hooks/preflight-gate/gate_rules.py), which the starter loads by that path with Python's source loader, after taking its own folder off the import path, because Python "always recompiles and does not store the result for the module that's loaded directly from the command line" ([Python tutorial, "Compiled" Python files](https://docs.python.org/3.14/tutorial/modules.html#compiled-python-files)) and the source loader reads and keeps a compiled copy in `__pycache__`, or, on an interpreter with a [pycache prefix](https://docs.python.org/3.14/library/sys.html#sys.pycache_prefix), "a parallel directory tree rooted at this directory, rather than from `__pycache__` directories in the source code tree". Measured on Python 3.14.10 on Linux, a start of the gate went from about 185 milliseconds to about 100 once the compiled copy exists. The Python 3.9.6 behind macOS's `/usr/bin/python3` keeps no compiled copy of the rules when the wirings start it with `-E`, neither beside them nor where `importlib.util.cache_from_source` points, as the macos-15 job of the CI workflow measures, so there the gate compiles the rules on every start. Loading by path means no package, extension module or standard module name planted in that folder can stand in for the rules, and the compiled copy is the one route left, listed under "What the gate cannot place" in [agent-compatibility.md](agent-compatibility.md). The runner skips `gate_rules.py` by name, so it never starts the rules as a second hook on every tool call. A starter that cannot load the rules exits 0, which allows the call, and writes one line to stderr, `preflight-gate: gate_rules failed to load: <type>: <message>`, with every character that cannot be printed replaced by `?` and the message cut to 300 characters. Its stdout depends on the format. On `--format claude` it prints one fixed JSON object, `{"systemMessage": "Preflight gate rules failed to load, so every tool call is allowed. Run the gate by hand to see the error."}`, which Claude Code shows the user as a warning and which holds no decision. On `codex`, `copilot` and `plain` stdout stays empty, so the runner sees an ordinary allow. The vendor quotes are under "Hook enforcement" in [agent-compatibility.md](agent-compatibility.md). The stderr line is seen almost nowhere. The runner drops it on exit 0, because it reads stderr only on exit 2. [.codex/config.toml](../.codex/config.toml) and [.github/hooks/preflight.json](../.github/hooks/preflight.json) send it to the null device. Claude Code shows the stderr of a hook that exits 0 only in its debug log. So the line is visible in the Claude Code debug log and in a terminal where someone starts the gate by hand, and nowhere else. A folder that cannot be written only costs the compile again on every start. [.agents/hooks/.gitignore](../.agents/hooks/.gitignore) keeps every `__pycache__` folder under the hooks out of git, in this repository and in a project that imported them.
+The gate is the one hook in two files. [.agents/hooks/preflight-gate/preflight_gate.py](../.agents/hooks/preflight-gate/preflight_gate.py) is the starter, the file the runner and every other wiring start, and it declares the order. The rules sit beside it in [.agents/hooks/preflight-gate/gate_rules.py](../.agents/hooks/preflight-gate/gate_rules.py), which the starter loads by that path with Python's source loader, after taking its own folder off the import path, because Python "always recompiles and does not store the result for the module that's loaded directly from the command line" ([Python tutorial, "Compiled" Python files](https://docs.python.org/3.14/tutorial/modules.html#compiled-python-files)) and the source loader reads and keeps a compiled copy in `__pycache__`, or, on an interpreter with a [pycache prefix](https://docs.python.org/3.14/library/sys.html#sys.pycache_prefix), "a parallel directory tree rooted at this directory, rather than from `__pycache__` directories in the source code tree". Measured on Python 3.14.10 on Linux, a start of the gate went from about 185 milliseconds to about 100 once the compiled copy exists. Every hook Python keeps exactly one compiled copy of the rules, and a second start loads it without writing it again. The starter changes the interpreter's settings only around `spec.loader.get_code`, the one call that reads or writes that copy, and puts them back before the rules run, so every other import, the standard library's included, goes as the interpreter was started. The copy is kept only in a place Rule A protects on the claude format, so the main thread can never plant one that the gate then runs. Beside the rules, in their `__pycache__`, is the first place whenever that folder can be written. That folder is the gate's own folder, which Rule A protects as the plugin root, the user-level install or the project. So the starter sets `sys.pycache_prefix` to `None` for that call, which keeps the copy there even when the interpreter was given a pycache prefix of its own, with `-X pycache_prefix` or a `PYTHONPYCACHEPREFIX` it reads, and when it was started with `-E` or `-I` while `PYTHONPYCACHEPREFIX` is set, the variable a launcher hands its prefix in and which `-E` makes Python ignore (["Ignore all PYTHON* environment variables"](https://docs.python.org/3.14/using/cmdline.html#cmdoption-E)). It also turns writing back on for that call when `-B`, `PYTHONDONTWRITEBYTECODE` or [`sys.dont_write_bytecode`](https://docs.python.org/3.14/library/sys.html#sys.dont_write_bytecode) switched it off, since "you can set it yourself to control bytecode file generation". When the rules' folder cannot be written, the starter uses `CLAUDE_PLUGIN_DATA` as the prefix, when that is an absolute path to a folder that can be written. Claude Code sets that variable for every hook of a plugin, as `~/.claude/plugins/data/<id>/`, which it describes as "created on first reference and kept across plugin updates" and exports to hook commands ([plugins reference, "Environment variables"](https://code.claude.com/docs/en/plugins-reference#environment-variables), read on 2026-12-31). Rule A protects it on the claude format twice over, as a folder under `plugins/` in a Claude Code configuration folder and as the folder `CLAUDE_PLUGIN_DATA` names. Anywhere else nothing is written, a copy beside the rules is read when one exists, and otherwise the rules are compiled from source. A copy is checked against the source's time of change and size like any other, so an update of the rules takes effect on the next start. A copy whose header is valid and whose body cannot be read, and any error while the starter places the copy, make it compile the rules from source, so no copy outside those places is ever read. [../tools/tests/test_gate_starter_cache.py](../tools/tests/test_gate_starter_cache.py) proves each trigger on the hook Python: `test_the_first_start_keeps_exactly_one_compiled_copy_of_the_rules_in_a_protected_place` and `test_the_second_start_loads_the_compiled_copy_without_writing_it_again` run the wiring's own start, a start with `-B`, one with an own prefix below a file, one with an own prefix elsewhere, one with `PYTHONPYCACHEPREFIX` set under `-E`, and one with a read-only rules folder, `test_a_replaced_rules_file_takes_effect_on_the_next_start` proves the copy is replaced when the rules change, and `test_a_copy_planted_under_the_interpreter_s_own_prefix_is_never_read` proves a planted copy outside those places never decides. `test_a_main_thread_write_where_the_starter_keeps_the_compiled_rules_is_denied_on_the_claude_format` in [../tools/tests/test_preflight_gate.py](../tools/tests/test_preflight_gate.py) proves Rule A denies a main-thread write in both places. The `hooks-on-every-os` CI job runs the starter suites with macOS's `/usr/bin/python3` as the hook Python too. That Python 3.9.6 kept no compiled copy of the rules when the wirings start it with `-E`, neither beside them nor where `importlib.util.cache_from_source` points. No Apple page documents the cause. Two community reports describe it: [danfoygel/bugflow pull request 146](https://github.com/danfoygel/bugflow/pull/146), "macOS's Python ignores `PYTHONPYCACHEPREFIX`, which its `/usr/bin` launcher relies on", and [oratta/claude-harness issue 933](https://github.com/oratta/claude-harness/issues/933), which measured 37 milliseconds for `import json` without flags and 81 with `-E`. On Linux with Python 3.14.10, measured on 2026-12-31 as the median of 15 starts of the gate on a `Write` call against the starter of the previous release, an ordinary start beside the rules took about 107 milliseconds before and 105 after, a start with `-B` went from about 181 to about 102, a start with an own prefix that cannot be written from about 284 to about 214, and a start with `PYTHONPYCACHEPREFIX` set under `-E` took about 101 before and 102 after. The rest of the start with an unwritable own prefix is the interpreter compiling the standard library modules the gate imports, which its own prefix setting causes and which the starter leaves alone, because it changes the settings only for the rules. Loading by path means no package, extension module or standard module name planted in that folder can stand in for the rules, and the compiled copy is the one route left, listed under "What the gate cannot place" in [agent-compatibility.md](agent-compatibility.md). The runner skips `gate_rules.py` by name, so it never starts the rules as a second hook on every tool call. A starter that cannot load the rules exits 0, which allows the call, and writes one line to stderr, `preflight-gate: gate_rules failed to load: <type>: <message>`, with every character that cannot be printed replaced by `?` and the message cut to 300 characters. Its stdout depends on the format. On `--format claude` it prints one fixed JSON object, `{"systemMessage": "Preflight gate rules failed to load, so every tool call is allowed. Run the gate by hand to see the error."}`, which Claude Code shows the user as a warning and which holds no decision. On `codex`, `copilot` and `plain` stdout stays empty, so the runner sees an ordinary allow. The vendor quotes are under "Hook enforcement" in [agent-compatibility.md](agent-compatibility.md). The stderr line is seen almost nowhere. The runner drops it on exit 0, because it reads stderr only on exit 2. [.codex/config.toml](../.codex/config.toml) and [.github/hooks/preflight.json](../.github/hooks/preflight.json) send it to the null device. Claude Code shows the stderr of a hook that exits 0 only in its debug log. So the line is visible in the Claude Code debug log and in a terminal where someone starts the gate by hand, and nowhere else. A rules folder that cannot be written moves the compiled copy under `CLAUDE_PLUGIN_DATA`, or keeps none. [.agents/hooks/.gitignore](../.agents/hooks/.gitignore) keeps every `__pycache__` folder under the hooks out of git, in this repository and in a project that imported them.
 
 Current values:
 
@@ -272,12 +272,36 @@ result. [../tools/tests/test_hook_python_floor.py](../tools/tests/test_hook_pyth
 `ast.parse(feature_version=(3, 9))` and refuses each of those uses, and CI runs the hook tests with Python 3.9 as the
 hook interpreter, which `AGENT_STANDARDS_HOOK_PYTHON` names.
 
-Every POSIX wiring picks its interpreter the way the runner does: `python3`, then `python`, at every absolute `PATH`
-folder in order, and the first that runs `-S -E -c` with a version check wins. The Store alias, which prints "Python
+The floor is 3.9 because that is the `/usr/bin/python3` of macOS, the one Python every Mac has. Every POSIX wiring
+picks its interpreter the way the runner does: `python3`, then `python`, at every absolute `PATH` folder in order, and
+the first that runs `-S -E -c` with a version check wins, and no later one is started. The Store alias, which prints "Python
 was not found" and exits 9009, and an older Python give way to the next match of the same name before the next name
 is tried. An empty or relative `PATH` entry is skipped, because the command runs in the project folder, where it would
 find a file the project ships. The pick is `PYTHON_PICK` in [../tools/plugin_model.py](../tools/plugin_model.py),
-which every Claude Code hook command starts with, and the Codex, Copilot and global wirings carry the same text. Its
+which the POSIX part of every Claude Code hook command starts with, and the Codex, Copilot and global wirings carry the
+same text. Every PowerShell wiring picks its interpreter with `POWERSHELL_PICK` of the same file, built on the same
+`PYTHON_FLOOR`: `python3`, `python`, then `py`, each through `Get-Command -All` in `PATH` order, kept only when its
+folder is an absolute `PATH` entry, and the first that runs `-S -E -c` with the version check wins. That check also
+prints `sys.executable`, base64-encoded UTF-8 so a user folder with letters outside the console code page arrives
+intact, and the hook then runs that interpreter, by its absolute path, and only when the path is absolute and names an
+existing file (`Test-Path -LiteralPath -PathType Leaf`). The name that passed the check is never started a second time,
+so what ran the check and what runs the hook are the same interpreter: `py` resolves to an installed Python each time
+it starts, and a `.cmd` or `.bat` file can answer the check and do something else on the next start. The POSIX pick
+needs no such step, because it starts the very file, `"$d/$n"`, that it checked. A labelled loop,
+`:pick foreach`, leaves every name and every match with `break pick` the moment one passes, so no later Python is
+started, not even to check its version. On Windows an absolute entry starts with a drive letter and a separator or is
+a UNC path, the rule `.agents/plugin/hooks.js` uses, so `\x` and `C:x`, which the current drive resolves, are skipped.
+`py` is the last name the PowerShell pick tries, and the POSIX pick never tries it, because the python.org Windows
+installer puts `python` and the `py` launcher on the path and no `python3`, and Windows is where the PowerShell part
+runs. The launcher reads no shebang line on `py -S -E <script>`: `parseCommandLine` in `PC/launcher2.c` of CPython 3.13
+(`https://raw.githubusercontent.com/python/cpython/3.13/PC/launcher2.c`, read on 2026-12-31) takes only the first
+argument as a launcher option and sets the script file only when the rest of the command line does not start with
+`-`, so the shebang search the docs describe, "this form will search the executable PATH for a Python executable
+matching the name provided as the first argument" (`https://raw.githubusercontent.com/python/cpython/3.13/Doc/using/windows.rst`, read on 2026-12-31),
+never starts for a hook. Running `sys.executable` holds even so, because the launcher's choice can still change between
+two starts through `PY_PYTHON` or `py.ini`. The absolute-folder filter is needed because PowerShell 7.4.6 lists a `python3` that a relative entry such as `rel` reaches
+as `rel/python3`, measured in the `mcr.microsoft.com/powershell:7.4-debian-12` image, and would start it. A launch
+that throws, such as a stale Store alias, counts as a miss. Its
 `case` pattern opens with `(`, because bash 3.2, the `/bin/sh` of macOS, refuses a `case` pattern without it inside
 `$( )` with "syntax error near unexpected token `;;'", measured in the `bash:3.2` image (bash 3.2.57). The updaters
 pick the Python for the skill link hook the same way: `sync_skill_links` in `global/bin/update-global.sh` walks the
@@ -297,31 +321,114 @@ the same way, and the pick starts it twice.
 
 ### Claude Code on Windows
 
-Every Claude Code hook command is POSIX shell in shell form with no `shell` field, which the hooks docs describe as:
-"The value `"bash"` runs the command in Git Bash on Windows and in `sh` on macOS and Linux, and `"powershell"` runs it
-in PowerShell. Defaults to `"bash"`, or to `"powershell"` on Windows when Git Bash isn't installed"
-([hooks docs](https://code.claude.com/docs/en/hooks), read on 2026-12-30, Claude Code 2.1.351). The commands need
-Git Bash on Windows, and the setup docs require Git for Windows.
+Every Claude Code hook command is in shell form with no `shell` field, which the hooks docs describe as: "The value
+`"bash"` runs the command in Git Bash on Windows and in `sh` on macOS and Linux, and `"powershell"` runs it in
+PowerShell. Defaults to `"bash"`, or to `"powershell"` on Windows when Git Bash isn't installed"
+([hooks docs](https://code.claude.com/docs/en/hooks), the `shell` field, read on 2026-12-31). Git for Windows is
+optional since Claude Code 2.1.120: "Windows: Git for Windows (Git Bash) is no longer required", and "when absent,
+Claude Code uses PowerShell as the shell tool" ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md),
+2.1.120). For PowerShell, "Claude Code auto-detects `pwsh.exe`, the PowerShell 7 and later executable, and falls back
+to `powershell.exe` for Windows PowerShell 5.1" (same page, "Windows PowerShell tool").
 
-Without Git Bash, PowerShell cannot parse them: Windows PowerShell 5.1 has no `&&`, and PowerShell 7 rejects the
-interpreter pick with `ParserError` "Unexpected token ')' in expression or statement." and exit 1, measured with pwsh
-7.4.2. Claude Code 2.1.299 changed what happens then: "Windows: Fixed PreToolUse and
-PermissionRequest hooks that set no shell failing open when Git for Windows isn't installed; a guard that fails now
-blocks the call" ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)). The hooks docs give
-the fix for a hook whose call should go ahead: "The call should go ahead when the hook fails: add
-`"onFailure": "continue"` to the hook" ([hooks docs, Failed hooks on Windows without Git
-Bash](https://code.claude.com/docs/en/hooks#failed-hooks-on-windows-without-git-bash)). So every handler in
-[../tools/plugins.yaml](../tools/plugins.yaml) sets `onFailure: continue`, which the docs say "Requires Claude Code
-v2.1.295 or later", and `_handler` in [../tools/plugin_model.py](../tools/plugin_model.py) refuses a handler without it.
-On Windows without Git Bash every Claude Code hook then fails, the call goes ahead with a `hook failed` notice, and
-nothing is gated.
+So each handler carries one command that is valid both as POSIX `sh` and as PowerShell. The map in
+[../tools/plugins.yaml](../tools/plugins.yaml) names only the script and its arguments in a `run` field, and
+`hook_command` in [../tools/plugin_model.py](../tools/plugin_model.py) renders the command, with the gate's as the
+example:
 
-The other forms were weighed and left out. `"shell": "powershell"` would need a second command for every hook, and
-Windows PowerShell 5.1 cannot express the interpreter pick and the forced zero exit in one line. Exec form, `command`
-plus `args` with no shell, names one program, but no one name works everywhere: the python.org Windows installer ships
-no `python3`, macOS and Debian ship no `python`, and the docs say "On Windows, exec form requires `command` to resolve
-to a real executable such as a `.exe`", so the Store alias and a pyenv-win `.bat` shim fail. Exec form also has no
-`cd`, which every command needs to start in the project.
+```text
+set -- `#; try { $ErrorActionPreference = 'Continue'; Microsoft.PowerShell.Management\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; <POWERSHELL_ABSOLUTE>if ("$env:CLAUDE_PLUGIN_ROOT" -match $abs) { <POWERSHELL_FIRST_PYTHON>"$env:CLAUDE_PLUGIN_ROOT/preflight_gate.py" --format claude } } } catch {}; exit 0 <#` ; cd "${CLAUDE_PROJECT_DIR}" && <PYTHON_PICK>"${CLAUDE_PLUGIN_ROOT}"/preflight_gate.py --format claude ; exit 0 #>
+```
+
+In `sh`, the text between the backticks starts with `#`, so it is a comment and the command substitution is empty:
+`set --` does nothing, the POSIX part after it runs and ends with `exit 0`, and the closing `#>` is a comment. In
+PowerShell the backtick escapes the `#`, which becomes an argument of `set`, the alias of `Set-Variable`. The
+PowerShell part runs, sets `$ErrorActionPreference` to `Continue`, moves to the project with `Set-Location
+-LiteralPath`, and only when `$env:CLAUDE_PLUGIN_ROOT` is an absolute path picks its interpreter, runs the script from
+the plugin folder and ends with `exit 0`. `<#` opens a block comment that hides the POSIX part up to the closing `#>`.
+`<POWERSHELL_ABSOLUTE>` and `<POWERSHELL_FIRST_PYTHON>` stand for the two halves of `POWERSHELL_PICK`, the rule that
+sets `$abs` to what an absolute path looks like and the pick itself, so the plugin root passes the rule the pick applies
+to every `PATH` folder. An empty or relative plugin root would name a script under the project folder, so with one the
+part starts no Python at all, not even to check its version. `<PYTHON_PICK>` stands for the POSIX pick, and both picks
+end by starting the picked Python with `-S -E`. The whole PowerShell part sits in a `try` with an empty `catch`, so a
+project folder it cannot enter, or anything else that throws, still ends in `exit 0`.
+
+The part calls every cmdlet by its module-qualified name, `Microsoft.PowerShell.Core\Get-Command`,
+`Microsoft.PowerShell.Management\Set-Location`, `Split-Path` and `Test-Path`, so a function or alias of the same name
+that a profile defines does not run in its place, because a qualified name skips both. `set` at the start stays bare,
+because the same text runs in `sh`, where `Microsoft.PowerShell.Utility\Set-Variable` reads as a command that does not
+exist and writes "command not found" to standard error on every hook call. A profile can still replace `set`: `Set-Alias
+set Write-Output` succeeds without `-Force` in pwsh 7.4.6, measured in the `mcr.microsoft.com/powershell:7.4-debian-12`
+image, because the alias carries no option that protects it. A profile that can do that can also `exit 0` before the
+hook runs, so the defence is the gate's own: on the claude format it denies a main-thread write to the user's profile
+files and module folders, as "Known limits of Rule A" in [agent-compatibility.md](agent-compatibility.md) lists.
+
+`$ErrorActionPreference` is set because a profile may set it to `Stop`, and in Windows PowerShell 5.1 a line that a
+native command writes to a redirected standard error then becomes a terminating error, so a Python that writes a warning
+while answering the version check would be skipped. PowerShell 7.2 changed that: "Beginning in PowerShell 7.2, error
+records redirected from native commands, like when using redirection operators (`2>&1`), aren't written to the `$Error`
+variable and the preference variable `$ErrorActionPreference` doesn't affect the redirected output"
+(`https://raw.githubusercontent.com/MicrosoftDocs/PowerShell-Docs/main/reference/7.4/Microsoft.PowerShell.Core/About/about_Preference_Variables.md`, read on 2026-12-31).
+The test for it therefore fails without the setting only under Windows PowerShell 5.1, which the Windows CI leg
+runs.
+
+The PowerShell part reads both paths straight from the environment, `$env:CLAUDE_PROJECT_DIR` and
+`"$env:CLAUDE_PLUGIN_ROOT/<script>"`, and holds no `${` placeholder, which `hook_command` checks. The docs say a hook
+"can read the `CLAUDE_PROJECT_DIR` environment variable" and that "A plugin's hook scripts can also read the
+`CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` variables". Claude Code also "rewrites the `${CLAUDE_PROJECT_DIR}`,
+`${CLAUDE_PLUGIN_ROOT}`, and `${CLAUDE_PLUGIN_DATA}` placeholders in a PowerShell shell-form command to PowerShell's
+`${env:NAME}` form" ([hooks docs, Reference scripts by path in PowerShell
+hooks](https://code.claude.com/docs/en/hooks#reference-scripts-by-path-in-powershell-hooks)). That rewrite reaches only
+the POSIX part, inside the block comment, so the PowerShell part runs the same whether Claude Code rewrites the
+command or not. A path is never parsed as code, because PowerShell reads the value of `$env:` after parsing: a folder
+named `it's`, `cost $HOME` or `a[1]` works, and `-LiteralPath` keeps the brackets from being read as a wildcard.
+
+The PowerShell part uses nothing newer than PowerShell 3, no `&&` and no `??`, so Windows PowerShell 5.1 can run it.
+It holds no `#` and no backtick, and the POSIX part holds no `#>`, which `hook_command` checks. The `run` field is
+refused unless its script is the bare file name of a `.py` file of the hook's folder and every argument is letters,
+digits, `_` and `-` after up to two leading hyphens, so no backtick, `<#`, `#>`, `$` or quote reaches either part.
+
+The docs name no flag Claude Code passes to PowerShell when it starts a hook. `-NoProfile` appears there only in a
+user's own `args` example: "The `-NoProfile` flag skips loading your PowerShell profile so the hook starts fast"
+([hooks docs](https://code.claude.com/docs/en/hooks), read on 2026-12-31), and the hooks guide warns that "Hooks run in
+non-interactive shells, but Git Bash and some configurations ... still source your profile"
+([hooks guide, Shell profile output before the JSON](https://code.claude.com/docs/en/hooks-guide)). Whether Claude Code
+loads the PowerShell profile is unverified, so the PowerShell part is written to work when it does. It sets nothing
+strict mode refuses, and a profile that turns on `Set-StrictMode -Version Latest` and `$ErrorActionPreference = "Stop"`
+still ends with the gate's JSON as the whole of standard output, which
+`test_the_gate_command_denies_with_a_powershell_profile_that_turns_on_strict_mode` proves in `pwsh` on Linux and macOS.
+A profile that writes to standard output is the one case the command cannot cover: its line comes before the hook's
+JSON, and the docs say other text there "keeps Claude Code from reading the object as JSON", so the hook's answer is
+lost and the call goes ahead, as a failed hook does.
+
+Measured on 2026-12-31: the gate's command denies a main-thread source edit in `dash` 0.5.12 and bash 5.2.37 (the
+`python:3.14-slim` image), bash 3.2.57 and BusyBox 1.38.0 `sh` (the `bash:3.2` image), and pwsh 7.4.6 (the
+`mcr.microsoft.com/powershell:7.4-debian-12` image), with and without the placeholder rewrite, and with project and
+plugin folders named `my folder`, `it's`, `cost $HOME` and `a[1]`. Windows PowerShell 5.1 and `pwsh` on Windows are not
+measured here. [../tools/tests/test_claude_hook_shells.py](../tools/tests/test_claude_hook_shells.py) runs every
+command on a real payload of its event, checks that the picked Python starts the hook's own script, and has every hook
+plugin act on one payload in every shell, a deny, a block or context handed back.
+[../tools/tests/test_claude_wiring.py](../tools/tests/test_claude_wiring.py) and
+[../tools/tests/test_claude_wiring_powershell.py](../tools/tests/test_claude_wiring_powershell.py) run the POSIX and
+the PowerShell pick on stub interpreters, and the PowerShell cases check that no Python after the first good one is
+started. The `hooks-on-every-os` job runs them on Windows Server 2025 in `pwsh` and in Windows PowerShell 5.1 with no
+`sh.exe` on the path, and on Linux and macOS in `pwsh`.
+
+Every handler also sets `onFailure: continue`, which the docs say "Requires Claude Code v2.1.295 or later", and
+`_handler` in [../tools/plugin_model.py](../tools/plugin_model.py) refuses a handler without it. Claude Code 2.1.299
+changed what a failing hook does without Git Bash: "Windows: Fixed PreToolUse and PermissionRequest hooks that set no
+shell failing open when Git for Windows isn't installed; a guard that fails now blocks the call"
+([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)), and the hooks docs give the fix for a
+hook whose call should go ahead: "The call should go ahead when the hook fails: add `"onFailure": "continue"` to the
+hook" ([hooks docs, Failed hooks on Windows without Git
+Bash](https://code.claude.com/docs/en/hooks#failed-hooks-on-windows-without-git-bash)). So a hook that cannot start
+at all lets the call go ahead in either shell.
+
+The other forms were weighed and left out. A handler with `"shell": "powershell"` beside a second one with
+`"shell": "bash"` would run both on a Windows machine that has Git Bash, so every hook would run twice there. Exec form,
+`command` plus `args` with no shell, names one program, but no one name works everywhere: the python.org Windows
+installer ships no `python3`, macOS and Debian ship no `python`, and the docs say "On Windows, exec form requires
+`command` to resolve to a real executable such as a `.exe`", so the Store alias and a pyenv-win `.bat` shim fail.
+Exec form also has no `cd`, which every command needs to start in the project.
 
 ---
 

@@ -726,8 +726,8 @@ verify_install_shape() {
   assert_json "Codex's user hooks pick the first python3, then python, on PATH that runs and is 3.9 or newer, on every POSIX command, calling the script by absolute path" ".config/codex/hooks.json" \
     '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
-  assert_json "Codex's user hooks move every Windows script call to the project root in PowerShell and leave it on python, the only name a python.org install puts on the path" ".config/codex/hooks.json" \
-    '[.hooks[][].hooks[] | (.commandWindows // empty) | select(contains(".py"))] | length > 0 and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E /"))'
+  assert_json "Codex's user hooks move every Windows script call to the project root in PowerShell and pick the first python3, python, then py, at an absolute PATH folder, that runs and is 3.9 or newer, calling the script by absolute path" ".config/codex/hooks.json" \
+    '[.hooks[][].hooks[] | (.commandWindows // empty) | select(contains(".py"))] | length > 0 and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; $abs = if (") and contains("$dirs = @(foreach ($e in ") and contains("if ($e -match $abs)") and contains("$dirs -contains ") and contains(":pick foreach ($n in ") and contains("break pick") and contains("-CommandType Application -All") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E /"))'
   assert_json "Codex's user hooks carry the short gate wording on the main-thread event" ".config/codex/hooks.json" \
     '[.hooks.UserPromptSubmit[].hooks[].command] | length >= 1 and all(contains("Before code work, name the skills"))'
   assert_json "Codex's user hooks give every command a Windows sibling, because Codex picks one per platform" ".config/codex/hooks.json" \
@@ -743,8 +743,9 @@ verify_install_shape() {
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
   assert_json "Copilot's user hooks pick the first python3, then python, on PATH that runs and is 3.9 or newer, on every bash command, calling the script by absolute path" ".config/copilot/hooks/preflight.json" \
     '[.hooks[][] | (.bash // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))'
-  assert_json "Copilot's user hooks leave every PowerShell command on python, the only name a python.org install puts on the path" ".config/copilot/hooks/preflight.json" \
-    '[.hooks[][] | (.powershell // empty) | select(contains(".py"))] | length > 0 and all(startswith("python -S -E /"))'
+  # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
+  assert_json "Copilot's user hooks pick the first python3, python, then py, at an absolute PATH folder, that runs and is 3.9 or newer, on every PowerShell command, calling the script by absolute path" ".config/copilot/hooks/preflight.json" \
+    '[.hooks[][] | (.powershell // empty) | select(contains(".py"))] | length > 0 and all(startswith("$abs = if (") and contains("$dirs = @(foreach ($e in ") and contains("if ($e -match $abs)") and contains("$dirs -contains ") and contains(":pick foreach ($n in ") and contains("break pick") and contains("-CommandType Application -All") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E /"))'
   assert_file_lacks "no project-relative hook call survived the rewrite" \
     ".config/copilot/hooks/preflight.json" "-E .agents/hooks/"
 }
@@ -796,11 +797,11 @@ verify_claude_plugins() {
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filters look for
   {
     assert_json_at "the gate is wired into PreToolUse, from its plugin's own folder" "$CLAUDE_WIRING" \
-      '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude") and endswith("; exit 0"))' "the plugin wiring"
+      '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude") and endswith(" ; exit 0 #>"))' "the plugin wiring"
     assert_json_at "the gate matcher covers every writing tool, the PowerShell tool and both web tools" "$CLAUDE_WIRING" \
       '[.hooks.PreToolUse[].matcher] | any(type == "string" and test("Edit") and test("Write") and test("MultiEdit") and test("NotebookEdit") and test("Bash") and test("PowerShell") and test("WebFetch") and test("WebSearch"))' "the plugin wiring"
-    assert_json_at "every hook Claude Code calls starts in the project, picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E, and forces a zero exit" "$CLAUDE_WIRING" \
-      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0")))' "the plugin wiring"
+    assert_json_at "every hook Claude Code calls is one command for sh and PowerShell, each part starting in the project, picking the first Python on PATH that runs and is 3.9 or newer, on -S -E, and forcing a zero exit" "$CLAUDE_WIRING" \
+      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("set -- `#; try { $ErrorActionPreference = ") and contains(" Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; $abs = if (") and contains("if (\"$env:CLAUDE_PLUGIN_ROOT\" -match $abs) { ") and contains("print(base64.b64encode(sys.executable.encode()).decode())") and contains(":pick foreach ($n in ") and contains("break pick") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E \"$env:CLAUDE_PLUGIN_ROOT/") and contains(" } } catch {}; exit 0 <#` ; cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith(" ; exit 0 #>")))' "the plugin wiring"
     assert_json_at "every hook Claude Code calls lets the call go ahead when it fails, on Windows without Git Bash as well" "$CLAUDE_WIRING" \
       '[.hooks[][].hooks[]] | ((length > 0) and all(.onFailure == "continue"))' "the plugin wiring"
     assert_json_at "no hook names a script in the shared folder, which Claude Code no longer reads" "$CLAUDE_WIRING" \

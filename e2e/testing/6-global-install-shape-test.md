@@ -482,10 +482,10 @@ ls "$HOME"/.claude/plugins/cache/agent-standards/coding-standards/*/SKILL.md "$H
 
 Expect exit 0 and four paths.
 
-Every hook the switched-on hook plugins carry starts in the project, runs a script of the plugin's own folder, forces a zero exit, and names nothing in the shared folder.
+Every hook the switched-on hook plugins carry is one command for sh and PowerShell, whose two parts each start in the project, run a script of the plugin's own folder and force a zero exit, and names nothing in the shared folder.
 
 ```bash
-jq -e --slurpfile s "$HOME/.claude/settings.json" '[.plugins[] | select(.category == "hook" and $s[0].enabledPlugins["\(.name)@agent-standards"] == true) | .hooks[][].hooks[].command] | length > 0 and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && ") and contains("\"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0") and (contains(".config/agents/hooks/") | not))' "$HOME/.claude/plugins/marketplaces/agent-standards/.claude-plugin/marketplace.json"
+jq -e --slurpfile s "$HOME/.claude/settings.json" '[.plugins[] | select(.category == "hook" and $s[0].enabledPlugins["\(.name)@agent-standards"] == true) | .hooks[][].hooks[].command] | length > 0 and all(startswith("set -- `#; try { $ErrorActionPreference = ") and contains(" Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; ") and contains("& $py -S -E \"$env:CLAUDE_PLUGIN_ROOT/") and contains("<#` ; cd \"${CLAUDE_PROJECT_DIR}\" && ") and contains("\"${CLAUDE_PLUGIN_ROOT}\"/") and endswith(" ; exit 0 #>") and (contains(".config/agents/hooks/") | not))' "$HOME/.claude/plugins/marketplaces/agent-standards/.claude-plugin/marketplace.json"
 ```
 
 Expect exit 0.
@@ -593,11 +593,12 @@ jq -e '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | le
 
 Expect exit 0.
 
-Its Windows sibling moves to the project root in PowerShell first and then stays on `python`, which is the only
-name the python.org installer puts on the path, so this spec asserts the asymmetry rather than assuming it.
+Its Windows sibling moves to the project root in PowerShell first and then picks its interpreter with the PowerShell
+pick: `python3`, `python`, then `py`, the launcher the python.org installer puts on the path, each at an absolute PATH
+folder, the first that runs and is 3.9 or newer.
 
 ```bash
-jq -e '[.hooks[][].hooks[] | (.commandWindows // empty) | select(contains(".py"))] | length > 0 and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E /"))' "$HOME/.config/codex/hooks.json"
+jq -e '[.hooks[][].hooks[] | (.commandWindows // empty) | select(contains(".py"))] | length > 0 and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; $abs = if (") and contains("$dirs = @(foreach ($e in ") and contains("if ($e -match $abs)") and contains("$dirs -contains ") and contains(":pick foreach ($n in ") and contains("break pick") and contains("-CommandType Application -All") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E /"))' "$HOME/.config/codex/hooks.json"
 ```
 
 Expect exit 0.
@@ -655,11 +656,10 @@ jq -e '[.hooks[][] | (.bash // empty) | select(contains(".py"))] | length > 0 an
 
 Expect exit 0.
 
-Its PowerShell sibling stays on `python`, which is the only name the python.org installer puts on the path, so this
-spec asserts the asymmetry rather than assuming it.
+Its PowerShell sibling picks its interpreter the same way, with the PowerShell pick.
 
 ```bash
-jq -e '[.hooks[][] | (.powershell // empty) | select(contains(".py"))] | length > 0 and all(startswith("python -S -E /"))' "$HOME/.config/copilot/hooks/preflight.json"
+jq -e '[.hooks[][] | (.powershell // empty) | select(contains(".py"))] | length > 0 and all(startswith("$abs = if (") and contains("$dirs = @(foreach ($e in ") and contains("if ($e -match $abs)") and contains("$dirs -contains ") and contains(":pick foreach ($n in ") and contains("break pick") and contains("-CommandType Application -All") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E /"))' "$HOME/.config/copilot/hooks/preflight.json"
 ```
 
 Expect exit 0.

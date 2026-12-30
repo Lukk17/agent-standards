@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+import plugin_model
 from tests import claude_wiring_support as wiring
 from tests.conftest import HOOK_PYTHON, REPO_ROOT, STANDARDS_ADVISORY_HOOK
 from tests.process_tree import run_bounded
@@ -254,8 +255,7 @@ def test_claude_code_runs_it_after_every_edit():
     wired = [handler.command for handler in handlers if '"${CLAUDE_PLUGIN_ROOT}"/standards_advisory_check.py --format claude' in handler.command]
     assert len(wired) == 1
     assert handlers[0].folder == STANDARDS_ADVISORY_HOOK.parent
-    assert wired[0].startswith('cd "${CLAUDE_PROJECT_DIR}"')
-    assert wired[0].endswith("; exit 0")
+    assert wired[0] == plugin_model.hook_command("standards_advisory_check.py --format claude")
 
 
 def run_plugin_copy(tmp_path, wired):

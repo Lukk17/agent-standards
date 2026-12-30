@@ -75,18 +75,45 @@ def test_every_subagent_is_its_own_plugin_holding_one_agent_file_and_its_preload
         assert entry.get("dependencies", []) == list(data.get("skills") or [])
 
 
-def test_every_hook_plugin_carries_the_wiring_of_its_map_entry_inline(by_name):
+def rendered_handler(handler: dict) -> dict:
+    """A handler of the map as the marketplace carries it: its run field replaced, in the same place, by a command."""
+    return {("command" if key == "run" else key): (gen.hook_command(value) if key == "run" else value) for key, value in handler.items()}
+
+
+def test_every_hook_plugin_carries_the_wiring_of_its_map_entry_inline_with_each_run_field_rendered(by_name):
     wiring = {hook["name"]: hook["wiring"] for hook in yaml.safe_load((REPO_ROOT / gen.MAP_FILE).read_text(encoding="utf-8"))["hooks"]}
     plugins = _category(by_name, gen.HOOK_CATEGORY)
 
     assert set(plugins) == {f"hook-{name}" for name in wiring}
     for name, events in wiring.items():
-        assert plugins[f"hook-{name}"]["hooks"] == events
+        expected = {event: [{**group, "hooks": [rendered_handler(handler) for handler in group["hooks"]]} for group in groups] for event, groups in events.items()}
+        assert plugins[f"hook-{name}"]["hooks"] == expected
         assert events
 
 
-def test_every_hook_plugin_command_starts_in_the_project_and_runs_a_script_of_its_own_folder(by_name):
-    prefix = 'cd "${CLAUDE_PROJECT_DIR}" && ' + gen.PYTHON_PICK + '"${CLAUDE_PLUGIN_ROOT}"/'
+def test_the_map_writes_every_hook_handler_as_a_run_field_and_never_as_a_raw_command():
+    handlers = [handler for hook in yaml.safe_load((REPO_ROOT / gen.MAP_FILE).read_text(encoding="utf-8"))["hooks"] for groups in hook["wiring"].values() for group in groups for handler in group["hooks"]]
+
+    assert handlers
+    assert all("run" in handler and "command" not in handler for handler in handlers), handlers
+
+
+def split_polyglot(command: str) -> tuple[str, str]:
+    """The PowerShell part and the POSIX part of a rendered hook command."""
+    assert command.startswith("set -- `#; ") and command.endswith(" #>"), command
+    powershell, posix = command.removeprefix("set -- `#; ").removesuffix(" #>").split(" <#` ; ")
+    return powershell, posix
+
+
+def test_every_hook_plugin_command_starts_in_the_project_and_runs_a_script_of_its_own_folder_in_both_shells(by_name):
+    posix_prefix = 'cd "${CLAUDE_PROJECT_DIR}" && ' + gen.PYTHON_PICK + '"${CLAUDE_PLUGIN_ROOT}"/'
+    powershell_prefix = (
+        "try { $ErrorActionPreference = 'Continue'; Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; "
+        + gen.POWERSHELL_ABSOLUTE
+        + 'if ("$env:CLAUDE_PLUGIN_ROOT" -match $abs) { '
+        + gen.POWERSHELL_FIRST_PYTHON
+        + '"$env:CLAUDE_PLUGIN_ROOT/'
+    )
     commands = [
         (REPO_ROOT / entry["source"], handler["command"])
         for entry in _category(by_name, gen.HOOK_CATEGORY).values()
@@ -97,9 +124,26 @@ def test_every_hook_plugin_command_starts_in_the_project_and_runs_a_script_of_it
 
     assert commands
     for folder, command in commands:
-        assert command.startswith(prefix) and command.endswith(" ; exit 0"), command
-        assert (folder / command.removeprefix(prefix).split()[0]).is_file(), command
+        powershell, posix = split_polyglot(command)
+        assert posix.startswith(posix_prefix) and posix.endswith(" ; exit 0"), posix
+        assert powershell.startswith(powershell_prefix) and powershell.endswith(" } } } catch {}; exit 0"), powershell
+        assert "${" not in powershell, powershell
+        script = posix.removeprefix(posix_prefix).split()[0]
+        assert (folder / script).is_file(), command
+        assert powershell.removeprefix(powershell_prefix).split()[0] == f'{script}"', powershell
         assert ".agents/hooks/" not in command, command
+
+
+def test_every_hook_plugin_command_is_shell_form_and_leaves_no_character_that_ends_the_other_shell_s_comment_early(by_name):
+    handlers = [handler for entry in _category(by_name, gen.HOOK_CATEGORY).values() for groups in entry["hooks"].values() for group in groups for handler in group["hooks"]]
+
+    assert handlers
+    for handler in handlers:
+        command = handler["command"]
+        powershell, _posix = split_polyglot(command)
+        assert "shell" not in handler and "args" not in handler, handler
+        assert command.count("`") == 2 and command.count("<#") == 1 and command.count("#>") == 1, command
+        assert "#" not in powershell and "`" not in powershell, powershell
 
 
 def test_every_server_plugin_carries_the_block_of_its_map_entry_inline(by_name):
@@ -277,7 +321,7 @@ marketplace:
   license: MIT
 repository_plugins: [py, hooks-all, mcp-docs]
 hooks:
-  - {name: gate, version: 1.0.0, description: The gate., wiring: {PreToolUse: [{matcher: "^(Edit)$", hooks: [{type: command, timeout: 10, onFailure: continue, command: 'cd "${CLAUDE_PROJECT_DIR}" && @PICK@"${CLAUDE_PLUGIN_ROOT}"/gate.py --format claude ; exit 0'}]}]}}
+  - {name: gate, version: 1.0.0, description: The gate., wiring: {PreToolUse: [{matcher: "^(Edit)$", hooks: [{type: command, timeout: 10, onFailure: continue, run: gate.py --format claude}]}]}}
 servers:
   - {name: docs, version: 1.0.0, description: Docs server., block: {type: http, url: "https://docs.example"}}
 bundles:
@@ -287,13 +331,13 @@ bundles:
   - {name: all, version: 1.0.0, category: bundle, description: All., dependencies: [core, py, web]}
   - {name: mcp-all, version: 1.0.0, category: bundle, description: Servers., dependencies: [mcp-docs]}
   - {name: hooks-all, version: 1.0.0, category: bundle, description: Hooks., dependencies: [hook-gate]}
-""".replace("@PICK@", gen.PYTHON_PICK)
+"""
 
 REPOSITORY_PLUGINS = "repository_plugins: [py, hooks-all, mcp-docs]"
 
 DOCS_ENTRY = '  - {name: docs, version: 1.0.0, description: Docs server., block: {type: http, url: "https://docs.example"}}\n'
 
-GATE_HANDLER = "command: 'cd \"${CLAUDE_PROJECT_DIR}\" && " + gen.PYTHON_PICK + "\"${CLAUDE_PLUGIN_ROOT}\"/gate.py --format claude ; exit 0'"
+GATE_HANDLER = "run: gate.py --format claude"
 
 
 def write(path: pathlib.Path, text: str) -> None:
@@ -353,12 +397,21 @@ def test_the_fixture_repository_renders_with_the_wiring_of_its_hook_entry(lab):
                         "type": "command",
                         "timeout": 10,
                         "onFailure": "continue",
-                        "command": 'cd "${CLAUDE_PROJECT_DIR}" && ' + gen.PYTHON_PICK + '"${CLAUDE_PLUGIN_ROOT}"/gate.py --format claude ; exit 0',
+                        "command": gen.hook_command("gate.py --format claude"),
                     }
                 ],
             }
         ]
     }
+    command = hook["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert command.startswith(
+        "set -- `#; try { $ErrorActionPreference = 'Continue'; Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; "
+        + gen.POWERSHELL_ABSOLUTE
+        + 'if ("$env:CLAUDE_PLUGIN_ROOT" -match $abs) { '
+        + gen.POWERSHELL_FIRST_PYTHON
+        + '"$env:CLAUDE_PLUGIN_ROOT/gate.py" --format claude } } } catch {}; exit 0 <#` ; '
+    )
+    assert command.endswith(' ; cd "${CLAUDE_PROJECT_DIR}" && ' + gen.PYTHON_PICK + '"${CLAUDE_PLUGIN_ROOT}"/gate.py --format claude ; exit 0 #>')
 
 
 @pytest.mark.parametrize(
@@ -376,11 +429,16 @@ def test_the_fixture_repository_renders_with_the_wiring_of_its_hook_entry(lab):
         pytest.param("{name: web, version", "{name: Web, version", "plugin name 'Web' is not kebab-case", id="not-kebab"),
         pytest.param("dependencies: [core, py, web]", "dependencies: [core, py, web, nowhere]", "depends on unknown plugin 'nowhere'", id="unknown-dependency"),
         pytest.param("description: Shared., skills: [shared]}", "description: Shared., skills: [shared], dependencies: [py]}", "'core' must hold skills only", id="core-with-dependency"),
-        pytest.param(GATE_HANDLER, GATE_HANDLER.replace('cd "${CLAUDE_PROJECT_DIR}" && ', ""), "hook 'gate' on PreToolUse must start with 'cd \"${CLAUDE_PROJECT_DIR}\" &&'", id="hook-outside-the-project"),
-        pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', ".agents/hooks/gate/gate.py", "hook 'gate' on PreToolUse names a script by its project path", id="hook-by-project-path"),
-        pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', "gate.py", "hook 'gate' on PreToolUse must run exactly one script from", id="hook-without-plugin-root"),
-        pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', '"${CLAUDE_PLUGIN_ROOT}"/other.py', "hook 'gate' on PreToolUse runs other.py, which .agents/hooks/gate does not hold", id="hook-script-missing"),
-        pytest.param(gen.PYTHON_PICK, 'PY=$(command -v python3 || command -v python) && "$PY" -S -E ', "hook 'gate' on PreToolUse must pick its interpreter with PYTHON_PICK", id="hook-takes-the-first-python-found"),
+        pytest.param(GATE_HANDLER, "run: .agents/hooks/gate/gate.py --format claude", "hook 'gate' on PreToolUse runs '.agents/hooks/gate/gate.py', which is not the bare file name of a .py script", id="hook-by-project-path"),
+        pytest.param(GATE_HANDLER, "run: gate.sh --format claude", "hook 'gate' on PreToolUse runs 'gate.sh', which is not the bare file name of a .py script", id="hook-not-a-python-script"),
+        pytest.param(GATE_HANDLER, "run: other.py --format claude", "hook 'gate' on PreToolUse runs other.py, which .agents/hooks/gate does not hold", id="hook-script-missing"),
+        pytest.param(GATE_HANDLER, "run: gate.py --format clau`de", "hook 'gate' on PreToolUse passes 'clau`de', which holds a character other than", id="hook-argument-with-a-backtick"),
+        pytest.param(GATE_HANDLER, "run: gate.py --format <#claude", "hook 'gate' on PreToolUse passes '<#claude', which holds a character other than", id="hook-argument-opening-a-block-comment"),
+        pytest.param(GATE_HANDLER, "run: gate.py --format claude#>", "hook 'gate' on PreToolUse passes 'claude#>', which holds a character other than", id="hook-argument-closing-a-block-comment"),
+        pytest.param(GATE_HANDLER, "run: gate.py --format $HOME", "hook 'gate' on PreToolUse passes '$HOME', which holds a character other than", id="hook-argument-with-a-dollar"),
+        pytest.param(GATE_HANDLER, "run: \"gate.py --format 'claude'\"", "hook 'gate' on PreToolUse passes \"'claude'\", which holds a character other than", id="hook-argument-with-a-single-quote"),
+        pytest.param(GATE_HANDLER, "run: 'gate.py --format \"claude\"'", "hook 'gate' on PreToolUse passes '\"claude\"', which holds a character other than", id="hook-argument-with-a-double-quote"),
+        pytest.param(GATE_HANDLER, "run: gate.py --format claude;ls", "hook 'gate' on PreToolUse passes 'claude;ls', which holds a character other than", id="hook-argument-with-a-separator"),
         pytest.param(DOCS_ENTRY, DOCS_ENTRY + DOCS_ENTRY, "server 'docs' has 2 server entries", id="server-entered-twice"),
         pytest.param(REPOSITORY_PLUGINS, "repository_plugins: [py, hooks-all, mcp-docs, ghost]", "repository_plugins names 'ghost', which is no plugin", id="repository-plugin-unknown"),
         pytest.param(REPOSITORY_PLUGINS, "repository_plugins: [py, mcp-docs]", "repository_plugins leaves out 'hook-gate'", id="repository-plugins-without-a-hook"),
@@ -444,9 +502,12 @@ def test_a_server_block_that_floats_is_refused(lab, block, reason):
         pytest.param(", wiring: {}", "hook 'idle' needs a 'wiring'", id="empty-wiring"),
         pytest.param(", wiring: {Stop: []}", "hook 'idle' 'wiring' on Stop needs a list of matcher groups", id="no-group"),
         pytest.param(", wiring: {Stop: [{matcher: Edit}]}", "hook 'idle' 'wiring' on Stop needs a 'hooks' list in every matcher group", id="no-handler"),
-        pytest.param(", wiring: {Stop: [{hooks: [{type: prompt, prompt: Check.}]}]}", "takes handlers of type 'command' with a 'command' only", id="not-a-command"),
-        pytest.param(", wiring: {Stop: [{hooks: [{type: command, command: idle}]}]}", "needs 'onFailure: continue' on every handler", id="no-on-failure"),
-        pytest.param(", wiring: {Stop: [{hooks: [{type: command, onFailure: block, command: idle}]}]}", "needs 'onFailure: continue' on every handler", id="on-failure-block"),
+        pytest.param(", wiring: {Stop: [{hooks: [{type: prompt, prompt: Check.}]}]}", "takes handlers of type 'command' with a 'run' only", id="not-a-command"),
+        pytest.param(", wiring: {Stop: [{hooks: [{type: command, onFailure: continue}]}]}", "takes handlers of type 'command' with a 'run' only", id="no-run"),
+        pytest.param(", wiring: {Stop: [{hooks: [{type: command, onFailure: continue, command: 'cd x && python3 idle.py'}]}]}", "carries a raw 'command'. Write 'run: <script> <arguments>' instead", id="raw-command"),
+        pytest.param(", wiring: {Stop: [{hooks: [{type: command, onFailure: continue, run: idle.py, shell: powershell}]}]}", "has unknown handler key\\(s\\) shell", id="shell-field"),
+        pytest.param(", wiring: {Stop: [{hooks: [{type: command, run: idle.py}]}]}", "needs 'onFailure: continue' on every handler", id="no-on-failure"),
+        pytest.param(", wiring: {Stop: [{hooks: [{type: command, onFailure: block, run: idle.py}]}]}", "needs 'onFailure: continue' on every handler", id="on-failure-block"),
     ],
 )
 def test_a_hook_entry_that_wires_nothing_is_refused(lab, wiring, expected):

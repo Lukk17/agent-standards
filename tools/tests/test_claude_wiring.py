@@ -16,8 +16,13 @@ no hook itself because for a handler wired in a settings file and carried by a
 plugin as well both handlers start (https://code.claude.com/docs/en/hooks, "A
 plugin's or skill's copy of the same handler stays separate"), every plugin
 copy but the gate stands down, and only the gate runs twice. Each plugin entry carries
-the wiring its entry in tools/plugins.yaml defines, and every command starts in
-the session's project and runs a script of the plugin's own folder.
+the wiring its entry in tools/plugins.yaml defines, each run field rendered
+into one command that is valid in sh and in PowerShell, and every command
+starts in the session's project and runs a script of the plugin's own folder
+on the first Python its shell's pick accepts. The POSIX pick cases run here
+with stub interpreters: a Windows Store alias, a Python older than the floor,
+none at all, and one a relative PATH entry reaches. The PowerShell pick cases
+are in tools/tests/test_claude_wiring_powershell.py.
 
 Claude Code tests a matcher with JavaScript's RegExp.prototype.test, which
 re.search reproduces for this anchored pattern. The hook plugin is the one
@@ -126,7 +131,7 @@ def test_the_settings_reject_no_project_mcp_json_server_because_the_repository_s
 
 
 def test_every_hook_plugin_carries_the_wiring_the_plugin_map_defines():
-    canonical = {f"hook-{hook['name']}": hook["wiring"] for hook in yaml.safe_load(PLUGIN_MAP.read_text(encoding="utf-8"))["hooks"]}
+    canonical = {hook.plugin: hook.claude_wiring for hook in gen_plugins.load_sources(REPO_ROOT).plugin_map.hooks}
     carried = {entry["name"]: entry["hooks"] for entry in wiring.hook_plugins().values()}
 
     assert carried == canonical
@@ -176,12 +181,6 @@ def test_every_handler_lets_the_action_go_ahead_when_its_hook_fails():
     assert [handler.get("onFailure") for handler in raw] == ["continue"] * len(raw)
 
 
-# A Windows Store alias prints this and exits 9009 when no Python is installed behind it.
-STORE_ALIAS = "#!/bin/sh\necho 'Python was not found; run without arguments to install from the Microsoft Store.'\nexit 9009\n"
-# A Python older than the floor fails the interpreter pick's version probe and would still run a script.
-TOO_OLD = "#!/bin/sh\ncase $* in *version_info*) exit 1 ;; esac\necho ran >> \"$OLD_OUT\"\n"
-
-
 def interpreter_folder(folder: pathlib.Path, python3: str | None, python: str | None) -> pathlib.Path:
     """A PATH folder holding python3 and python as "real" (HOOK_PYTHON, the floor in CI), "alias", "old" or None for absent."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -190,7 +189,7 @@ def interpreter_folder(folder: pathlib.Path, python3: str | None, python: str | 
             hook_python_as(folder / name)
         elif kind in ("alias", "old"):
             stub = folder / name
-            stub.write_text(STORE_ALIAS if kind == "alias" else TOO_OLD, encoding="utf-8")
+            stub.write_text(wiring.STORE_ALIAS if kind == "alias" else wiring.TOO_OLD, encoding="utf-8")
             stub.chmod(0o755)
 
     return folder
@@ -251,16 +250,13 @@ def test_the_gate_handler_tries_every_python3_on_path_before_python(tmp_path, fi
     assert not old_ran.exists()
 
 
-PLANTED = "#!/bin/sh\necho ran >> \"$OLD_OUT\"\nexit 0\n"
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="the planted interpreter is a POSIX shell script")
 @pytest.mark.parametrize("entry", [".", "", "tools"], ids=["dot", "empty", "relative"])
 def test_the_gate_handler_never_runs_a_python3_a_relative_path_entry_finds_in_the_project(tmp_path, entry):
     # Given a python3 planted in the project, which the handler starts in, and a relative PATH entry that reaches it
     planted = tmp_path / "project" / (entry if entry not in (".", "") else "") / "python3"
     planted.parent.mkdir(parents=True, exist_ok=True)
-    planted.write_text(PLANTED, encoding="utf-8")
+    planted.write_text(wiring.PLANTED, encoding="utf-8")
     planted.chmod(0o755)
 
     # When the rendered gate handler decides a main-thread source edit with the relative entry first on PATH

@@ -431,7 +431,7 @@ verify_claude() {
     assert_json_at "the gate is wired into PreToolUse, from its plugin's own folder" "$CLAUDE_WIRING" \
       '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude"))' "the plugin wiring"
     assert_json_at "the gate call is direct, formats claude, forces a zero exit, and the DEVNULL wrapper does not return" "$CLAUDE_WIRING" \
-      '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude") and endswith("; exit 0") and (contains("subprocess.DEVNULL") | not))' "the plugin wiring"
+      '[.hooks.PreToolUse[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/preflight_gate.py") and contains("--format claude") and endswith(" ; exit 0 #>") and (contains("subprocess.DEVNULL") | not))' "the plugin wiring"
     assert_json_at "the gate matcher covers every writing tool, the PowerShell tool and both web tools" "$CLAUDE_WIRING" \
       '[.hooks.PreToolUse[].matcher] | any(type == "string" and test("Edit") and test("Write") and test("MultiEdit") and test("NotebookEdit") and test("Bash") and test("PowerShell") and test("WebFetch") and test("WebSearch"))' "the plugin wiring"
     assert_json_at "the gate text is injected once at session start, never on a prompt, by its reminder hook" "$CLAUDE_WIRING" \
@@ -440,8 +440,8 @@ verify_claude() {
       '[.hooks.SessionStart[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/background_subagent_reminder.py"))' "the plugin wiring"
     assert_json_at "a subagent is told to do its task itself when it starts, by its reminder hook" "$CLAUDE_WIRING" \
       '[.hooks.SubagentStart[].hooks[].command] | any(contains("\"${CLAUDE_PLUGIN_ROOT}\"/subagent_reminder.py"))' "the plugin wiring"
-    assert_json_at "every hook Claude Code calls starts in the project, picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E, and forces a zero exit" "$CLAUDE_WIRING" \
-      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith("; exit 0")))' "the plugin wiring"
+    assert_json_at "every hook Claude Code calls is one command for sh and PowerShell, each part starting in the project, picking the first Python on PATH that runs and is 3.9 or newer, on -S -E, and forcing a zero exit" "$CLAUDE_WIRING" \
+      '[.hooks[][].hooks[].command] | ((length > 0) and all(startswith("set -- `#; try { $ErrorActionPreference = ") and contains(" Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; $abs = if (") and contains("if (\"$env:CLAUDE_PLUGIN_ROOT\" -match $abs) { ") and contains("print(base64.b64encode(sys.executable.encode()).decode())") and contains(":pick foreach ($n in ") and contains("break pick") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E \"$env:CLAUDE_PLUGIN_ROOT/") and contains(" } } catch {}; exit 0 <#` ; cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/") and endswith(" ; exit 0 #>")))' "the plugin wiring"
     assert_json_at "every hook Claude Code calls lets the call go ahead when it fails, on Windows without Git Bash as well" "$CLAUDE_WIRING" \
       '[.hooks[][].hooks[]] | ((length > 0) and all(.onFailure == "continue"))' "the plugin wiring"
     assert_json_at "no hook names a script by a project path, which the plugin cache does not have" "$CLAUDE_WIRING" \
@@ -486,8 +486,8 @@ verify_codex() {
   assert_toml "every POSIX hook command Codex calls picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E" ".codex/config.toml" \
     '[.hooks[][].hooks[] | (.command // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E")))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
-  assert_toml "every Windows hook command Codex calls moves to the project root in PowerShell and stays on python, the only name a python.org install provides" ".codex/config.toml" \
-    '[.hooks[][].hooks[] | (.commandWindows // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; python -S -E .agents/hooks/")))'
+  assert_toml "every Windows hook command Codex calls moves to the project root in PowerShell and picks the first python3, python, then py, at an absolute PATH folder, that runs and is 3.9 or newer" ".codex/config.toml" \
+    '[.hooks[][].hooks[] | (.commandWindows // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(startswith("$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; $abs = if (") and contains("$dirs = @(foreach ($e in ") and contains("if ($e -match $abs)") and contains("$dirs -contains ") and contains(":pick foreach ($n in ") and contains("break pick") and contains("-CommandType Application -All") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E .agents/hooks/")))'
   assert_toml "every Windows command Codex runs forces a zero exit with a trailing ; exit 0, the PowerShell form" ".codex/config.toml" \
     '[.hooks[][].hooks[] | (.commandWindows // empty)] | ((length > 0) and all(endswith("; exit 0")))'
   assert_toml "the formatting check is wired into Stop" ".codex/config.toml" \
@@ -635,8 +635,9 @@ verify_copilot() {
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
   assert_json "every bash hook Copilot calls picks the first python3, then python, on PATH that runs and is 3.9 or newer, on -S -E" ".github/hooks/preflight.json" \
     '[.hooks[][] | (.bash // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E")))'
-  assert_json "every PowerShell hook Copilot calls stays on python, the only name a python.org install provides" ".github/hooks/preflight.json" \
-    '[.hooks[][] | (.powershell // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(contains("python -S -E")))'
+  # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
+  assert_json "every PowerShell hook Copilot calls picks the first python3, python, then py, at an absolute PATH folder, that runs and is 3.9 or newer" ".github/hooks/preflight.json" \
+    '[.hooks[][] | (.powershell // empty)] | map(select(contains(".agents/hooks/"))) | ((length > 0) and all(startswith("$abs = if (") and contains("$dirs = @(foreach ($e in ") and contains("if ($e -match $abs)") and contains("$dirs -contains ") and contains(":pick foreach ($n in ") and contains("break pick") and contains("-CommandType Application -All") and contains("sys.version_info < (3, 9)") and contains("& $py -S -E .agents/hooks/")))'
   assert_json "MCP servers are present in the file Copilot in VS Code reads" ".vscode/mcp.json" \
     '(.servers | length) > 0'
   assert_json "MCP servers are present in the GitHub Copilot CLI fallback MCP configuration" ".github/mcp.json" \

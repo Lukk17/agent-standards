@@ -7,9 +7,27 @@ Code runs here is what those plugins carry in the committed
 its cache, and a --plugin-dir copy is a folder of its own, so CLAUDE_PLUGIN_ROOT
 holds the files of the hook's folder in the repository, and the suites stand in
 for it with that folder.
+
+Claude Code runs the same command in PowerShell on Windows when Git Bash is
+not installed. For a PowerShell shell-form command it rewrites each path
+placeholder to PowerShell's `${env:NAME}` form (https://code.claude.com/docs/en/hooks,
+"Reference scripts by path in PowerShell hooks"), which powershell_form
+reproduces, and powershell_argv runs the command with that rewrite or without
+it, and with the PowerShell profile skipped or loaded. POWERSHELLS names the
+PowerShells the suites run it in: `pwsh` and Windows PowerShell's `powershell`
+on Windows, and `pwsh` elsewhere when it is installed.
+
+STORE_ALIAS, TOO_OLD and PLANTED are stub interpreters for the POSIX pick
+cases: a Windows Store alias, which prints that Python was not found and exits
+9009 when no Python is installed behind it, a Python older than the floor,
+which fails the pick's version probe and would still run a script, and a
+program planted where only a relative PATH entry reaches it. The last two
+record in the file OLD_OUT names that they ran a script.
 """
 
 import json
+import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +38,11 @@ MARKETPLACE_FILE = REPO_ROOT / ".claude-plugin" / "marketplace.json"
 HOOK_CATEGORY = "hook"
 PLUGIN_ROOT_VARIABLE = "CLAUDE_PLUGIN_ROOT"
 PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
+PLACEHOLDERS = (PROJECT_DIR_VARIABLE, PLUGIN_ROOT_VARIABLE, "CLAUDE_PLUGIN_DATA")
+POWERSHELLS = [path for path in (shutil.which("pwsh"), shutil.which("powershell") if sys.platform == "win32" else None) if path]
+STORE_ALIAS = "#!/bin/sh\necho 'Python was not found; run without arguments to install from the Microsoft Store.'\nexit 9009\n"
+TOO_OLD = "#!/bin/sh\ncase $* in *version_info*) exit 1 ;; esac\necho ran >> \"$OLD_OUT\"\n"
+PLANTED = "#!/bin/sh\necho ran >> \"$OLD_OUT\"\nexit 0\n"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +109,20 @@ def wired(event: str, script: str | None = None) -> list[Handler]:
 
 def commands(event: str) -> list[str]:
     return [handler.command for handler in wired(event)]
+
+
+def powershell_form(command: str) -> str:
+    """The command as Claude Code hands it to PowerShell, with every path placeholder in the ${env:NAME} form."""
+    for name in PLACEHOLDERS:
+        command = command.replace("${" + name + "}", "${env:" + name + "}")
+
+    return command
+
+
+def powershell_argv(powershell: str, command: str, *, rewrite: bool = True, profile: bool = False) -> list[str]:
+    """How the suites start a shell-form hook command in PowerShell: with Claude Code's placeholder rewrite applied
+    unless rewrite is false, and with the PowerShell profile skipped unless profile is true."""
+    return [powershell, *([] if profile else ["-NoProfile"]), "-NonInteractive", "-Command", powershell_form(command) if rewrite else command]
 
 
 def hook_environment(handler: Handler, project: Path, base: dict[str, str]) -> dict[str, str]:

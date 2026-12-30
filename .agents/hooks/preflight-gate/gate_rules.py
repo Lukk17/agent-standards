@@ -596,12 +596,50 @@ _PAYLOAD_ROOT: Optional[Path] = None
 # through _decide, like _PAYLOAD_ROOT, and empty for every other format.
 _PROTECTED_FOLDERS: List[Path] = []
 _PROTECTED_SETTINGS: List[Path] = []
+_PROTECTED_PROFILES: List[Path] = []
 CLAUDE_FORMAT = "claude"
 CLAUDE_USER_AGENTS = "agents"
 PLUGIN_ROOT_ENVIRONMENT = "CLAUDE_PLUGIN_ROOT"
+PLUGIN_DATA_ENVIRONMENT = "CLAUDE_PLUGIN_DATA"
 PROTECTED_CONFIG_FOLDERS = ("plugins", "agents")
 PROTECTED_SETTINGS_GLOB = "settings*.json"
 PROTECTED_SETTINGS_NAMES = ("settings.json", "settings.local.json")
+
+# The PowerShell profile files and module folders of the user, which PowerShell
+# loads before a hook command runs, protected on the claude format beside the
+# gate's own folder (docs/agent-compatibility.md, "Known limits of Rule A").
+PROFILE_GLOB = "*profile*.ps1"
+PROFILE_NAMES = ("profile.ps1", "Microsoft.PowerShell_profile.ps1", "Microsoft.VSCode_profile.ps1", "Microsoft.PowerShellISE_profile.ps1")
+WINDOWS_PROFILE_FOLDERS = ("PowerShell", "WindowsPowerShell")
+POWERSHELL_FOLDER = "powershell"
+MODULES_FOLDER = "Modules"
+DOCUMENTS_FOLDER = "Documents"
+DOCUMENTS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+DOCUMENTS_VALUE = "Personal"
+XDG_CONFIG_ENVIRONMENT = "XDG_CONFIG_HOME"
+XDG_DATA_ENVIRONMENT = "XDG_DATA_HOME"
+DEFAULT_CONFIG_HOME = (".config",)
+DEFAULT_DATA_HOME = (".local", "share")
+POWERSHELL_PROGRAMS = ("pwsh", "pwsh.exe", "powershell", "powershell.exe")
+MODULE_PATH_ENVIRONMENT = "PSModulePath"
+PROGRAM_FILES_ENVIRONMENT = "ProgramFiles"
+WINDOWS_ALL_USERS_MODULES = (("PowerShell", MODULES_FOLDER), ("WindowsPowerShell", MODULES_FOLDER))
+UNIX_ALL_USERS_MODULES = ("/usr/local/share/powershell/Modules",)
+
+# The interpreters every hook command picks from (tools/plugin_model.py), which
+# Rule A keeps a main-thread write from creating or replacing in a PATH folder
+# on every format, beside the running interpreter's own install when the user
+# can write there.
+INTERPRETER_NAMES = ("python3", "python", "py")
+DEFAULT_PATHEXT = (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".ps1", ".py", ".pyw")
+LAUNCHER_SETTINGS = "py.ini"
+LOCAL_APPDATA_ENVIRONMENT = "LOCALAPPDATA"
+ROAMING_APPDATA_ENVIRONMENT = "APPDATA"
+INSTALL_MANAGER_FOLDER = "Python"
+INSTALL_MANAGER_SETTINGS = "PyManager.json"
+_PATH_FOLDERS: List[Path] = []
+_INTERPRETER_HOMES: List[Path] = []
+_INTERPRETER_FILES: List[Path] = []
 
 
 def _payload_root(payload: Dict[str, Any]) -> Optional[Path]:
@@ -771,9 +809,17 @@ _UNPLACEABLE_ENVIRONMENT = frozenset(
         "TMPDIR",
         "TEMP",
         "TMP",
+        "PSMODULEPATH",
     }
 )
-_UNPLACEABLE_ENVIRONMENT_PREFIXES = ("GIT_CONFIG", "GIT_TRACE", "LD_", "DYLD_", "BASH_FUNC_", "COR_", "CORECLR_")
+# Read by the py launcher and the Python install manager when a later session
+# starts, but set by every virtual environment's activation script, so only a
+# setting that outlives the command counts.
+_PERSISTENT_ONLY_ENVIRONMENT = frozenset({"VIRTUAL_ENV"})
+# The trailing four are what the Windows py launcher and the Python install
+# manager read to choose the Python they start (docs/agent-compatibility.md,
+# "Known limits of Rule A").
+_UNPLACEABLE_ENVIRONMENT_PREFIXES = ("GIT_CONFIG", "GIT_TRACE", "LD_", "DYLD_", "BASH_FUNC_", "COR_", "CORECLR_", "PY_PYTHON", "PYLAUNCHER_", "_PYLAUNCHER_", "PYTHON_MANAGER_")
 _UNPLACEABLE_ENVIRONMENT_TARGET = "environment variable (a setting that changes which program or file a command uses)"
 # Builtins that set a shell variable for the rest of the shell and its children.
 _POSIX_DECLARATIONS = {"export", "declare", "typeset", "readonly", "local"}
@@ -2556,6 +2602,13 @@ _PYTHON_LOADER_CALLS = {
 # syntax tree, so each one is a write the gate cannot place.
 _PYTHON_SPAWN_CALLS = {"os.system", "os.popen", "os.startfile", "pty.spawn", "platform.popen"}
 _PYTHON_SPAWN_PREFIXES = ("subprocess.", "os.exec", "os.spawn", "os.posix_spawn", "asyncio.create_subprocess_")
+# Calls that change the Windows registry, whose keys the gate cannot follow
+# through a handle, so each one is a write the gate cannot place.
+_PYTHON_REGISTRY_WRITES = frozenset(
+    f"{module}.{call}"
+    for module in ("winreg", "_winreg")
+    for call in ("SetValue", "SetValueEx", "DeleteValue", "DeleteKey", "DeleteKeyEx", "CreateKey", "CreateKeyEx", "LoadKey", "SaveKey")
+)
 # Calls that run a string as Python. A literal string is read like the rest of
 # the program, anything else is code the gate cannot see.
 _PYTHON_CODE_CALLS = {"exec", "eval", "compile", "builtins.exec", "builtins.eval", "builtins.compile"}
@@ -2982,7 +3035,7 @@ def _python_writes(tree: ast.AST, depth: int = 0) -> Tuple[List[Optional[str]], 
 
         name = names.qualified(node.func)
 
-        if name in _PYTHON_SPAWN_CALLS or name.startswith(_PYTHON_SPAWN_PREFIXES) or _is_computed_call(name):
+        if name in _PYTHON_SPAWN_CALLS or name.startswith(_PYTHON_SPAWN_PREFIXES) or _is_computed_call(name) or name in _PYTHON_REGISTRY_WRITES:
             written.append(None)
             continue
 
@@ -4729,10 +4782,26 @@ _DOTNET_READ_TYPES = {"path"}
 _DOTNET_READ_METHOD_RE = re.compile(r"^(?:Read|Get|Exists|Enumerate|OpenRead|OpenText|Is|Has|Combine|Join)", re.IGNORECASE)
 
 
+_DOTNET_REGISTRY_RE = re.compile(r"\bMicrosoft\s*\.\s*Win32\b|\bRegistryKey\b|\[\s*Registry\s*\]", re.IGNORECASE)
+_DOTNET_REGISTRY_WRITE_RE = re.compile(r"(?:\.|::)\s*(?:SetValue|DeleteValue|DeleteSubKey|DeleteSubKeyTree|CreateSubKey)\s*\(", re.IGNORECASE)
+_REGISTRY_GUARDED_MENTION_RE = re.compile(r"environment|software\W+(?:wow6432node\W+|policies\W+)?python\b", re.IGNORECASE)
+
+
+def _dotnet_registry_unread(command: str) -> bool:
+    """True when the command writes the registry through .NET and names a key _registry_key_kind guards.
+
+    A handle hides which key a call writes, so any guarded key named anywhere in
+    the command counts.
+    """
+    return bool(
+        _DOTNET_REGISTRY_RE.search(command) and _DOTNET_REGISTRY_WRITE_RE.search(command) and _REGISTRY_GUARDED_MENTION_RE.search(command)
+    )
+
+
 def _sets_environment_unread(command: str) -> bool:
     """True when [Environment]::SetEnvironmentVariable sets a variable in _UNPLACEABLE_ENVIRONMENT, or one it cannot name."""
     for match in _SET_ENVIRONMENT_RE.finditer(command):
-        if not match.group("name") or _changes_the_program(match.group("name")):
+        if not match.group("name") or _changes_the_program(match.group("name"), persistent=True):
             return True
 
     return False
@@ -4740,7 +4809,7 @@ def _sets_environment_unread(command: str) -> bool:
 
 def _dotnet_unread(command: str) -> bool:
     """True when the command reaches System.IO, or runs code, in a way the tables above do not place."""
-    if _POWERSHELL_OPAQUE_RE.search(command) or _sets_environment_unread(command):
+    if _POWERSHELL_OPAQUE_RE.search(command) or _sets_environment_unread(command) or _dotnet_registry_unread(command):
         return True
 
     for match in _DOTNET_ANY_IO_RE.finditer(command):
@@ -4778,12 +4847,12 @@ def _ps_literal(code: str, index: int) -> Tuple[Optional[str], int]:
 
 
 def _reaches_dotnet(command: str) -> bool:
-    """True when the text names System.IO, whatever shell the tool name claims.
+    """True when the text names System.IO or the .NET registry types, whatever shell the tool name claims.
 
     Codex on Windows names its shell tool Bash and runs the command in
     PowerShell, so the tool name alone cannot decide whether the .NET scan runs.
     """
-    return bool(_SYSTEM_IO_MENTION_RE.search(command))
+    return bool(_SYSTEM_IO_MENTION_RE.search(command) or _DOTNET_REGISTRY_RE.search(command))
 
 
 def _dotnet_targets(command: str, powershell: bool = True) -> List[str]:
@@ -4982,9 +5051,17 @@ def _split_string(value: str) -> Optional[List[str]]:
         return None
 
 
-def _changes_the_program(name: str) -> bool:
-    """True for an environment variable that changes which program or file a command uses."""
+def _changes_the_program(name: str, persistent: bool = False) -> bool:
+    """True for an environment variable that changes which program or file a command uses.
+
+    With persistent set, for a setting that outlives the command, such as
+    setx, the registry or SetEnvironmentVariable, _PERSISTENT_ONLY_ENVIRONMENT
+    counts too.
+    """
     upper = name.upper()
+
+    if persistent and upper in _PERSISTENT_ONLY_ENVIRONMENT:
+        return True
 
     return upper in _UNPLACEABLE_ENVIRONMENT or upper.startswith(_UNPLACEABLE_ENVIRONMENT_PREFIXES)
 
@@ -5122,12 +5199,190 @@ def _sets_unplaceable_environment(tokens: List[str], dialect: str) -> bool:
     if name == "setx":
         operands = [token for token in tokens[1:] if not _is_windows_switch(token)]
 
-        return bool(operands) and _changes_the_program(operands[0])
+        return bool(operands) and _changes_the_program(operands[0], persistent=True)
 
     if dialect == _CMD and name == "set":
         return any(_assigns_unplaceable_environment(token) for token in tokens[1:] if not _is_windows_switch(token))
 
     return dialect == _POSIX and name in _POSIX_DECLARATIONS and any(_assigns_unplaceable_environment(token) for token in tokens[1:])
+
+
+_REGISTRY_PATH_RE = re.compile(
+    r"^(?:\\\\[^\\/]+[\\/])?(?:(?:microsoft\.powershell\.core\\)?registry::)?"
+    r"(?P<hive>hkcu|hkey_current_user|hku|hkey_users|hklm|hkey_local_machine):?(?:[\\/]+(?P<rest>.*))?$",
+    re.IGNORECASE,
+)
+_REGISTRY_USER_HIVES = ("hkcu", "hkey_current_user")
+_REGISTRY_USERS_HIVES = ("hku", "hkey_users")
+_REGISTRY_USER_ENVIRONMENTS = (("environment",), ("volatile environment",))
+_REGISTRY_MACHINE_ENVIRONMENT = ("system", "*controlset*", "control", "session manager", "environment")
+_REGISTRY_PYTHON_ROOTS = (("software", "python"), ("software", "wow6432node", "python"), ("software", "policies", "python"))
+_REGISTRY_ENVIRONMENT = "environment"
+_REGISTRY_PYTHON = "python"
+_REGISTRY_ABOVE = "above"
+_REGISTRY_UNREAD = "unread"
+_UNPLACEABLE_REGISTRY_TARGET = "registry setting (a value that changes which program a command or hook uses)"
+
+
+def _registry_key_parts(token: str) -> Optional[Tuple[str, Tuple[str, ...]]]:
+    """The hive and the lowercase key path a reg or registry-provider path names, or None when it names no key."""
+    match = _REGISTRY_PATH_RE.match(token.strip().strip("'\""))
+
+    if match is None:
+        return None
+
+    hive = match.group("hive").lower()
+    parts = tuple(part.lower() for part in re.split(r"[\\/]+", match.group("rest") or "") if part)
+
+    if hive in _REGISTRY_USERS_HIVES:
+        return ("hkcu", parts[1:]) if parts else ("hku", ())
+
+    return ("hkcu" if hive in _REGISTRY_USER_HIVES else "hklm", parts)
+
+
+def _registry_key_kind(token: str) -> Optional[str]:
+    """Which guarded key a registry path names.
+
+    _REGISTRY_ENVIRONMENT for a key Windows builds the environment from,
+    _REGISTRY_PYTHON for one the py launcher or the Python install manager reads
+    to choose a Python (PEP 514 and the install manager's policy key) or any key
+    below one, _REGISTRY_ABOVE for a key holding one of those, _REGISTRY_UNREAD
+    for a key named through a variable, and None for any other key or text.
+    """
+    if any(mark in token for mark in ("%", "$", "`")) and re.search(r"hk|registry", token, re.IGNORECASE):
+        return _REGISTRY_UNREAD
+
+    located = _registry_key_parts(token)
+
+    if located is None:
+        return None
+
+    hive, parts = located
+    environments = _REGISTRY_USER_ENVIRONMENTS if hive == "hkcu" else (_REGISTRY_MACHINE_ENVIRONMENT,) if hive == "hklm" else ()
+
+    if any(len(parts) == len(key) and all(fnmatch.fnmatch(part, step) for part, step in zip(parts, key)) for key in environments):
+        return _REGISTRY_ENVIRONMENT
+
+    if hive != "hku" and any(parts[: len(root)] == root for root in _REGISTRY_PYTHON_ROOTS):
+        return _REGISTRY_PYTHON
+
+    guarded = (*environments, *_REGISTRY_PYTHON_ROOTS) if hive != "hku" else ()
+
+    if hive == "hku" or any(len(parts) < len(key) and all(fnmatch.fnmatch(part, step) for part, step in zip(parts, key)) for key in guarded):
+        return _REGISTRY_ABOVE
+
+    return None
+
+
+def _names_a_guarded_value(names: List[str]) -> bool:
+    """True when a value name list is empty, unreadable, or holds a variable _changes_the_program covers."""
+    if not names:
+        return True
+
+    return any(not name or any(mark in name for mark in "$(%`*?[") or _changes_the_program(name, persistent=True) for name in names)
+
+
+def _registry_value_write_denied(kind: Optional[str], names: List[str], whole_key: bool) -> bool:
+    """Whether a write of the named values, or of the whole key, under a key of this kind changes what a hook runs."""
+    if kind in (_REGISTRY_PYTHON, _REGISTRY_UNREAD):
+        return True
+
+    if kind == _REGISTRY_ABOVE:
+        return whole_key
+
+    return kind == _REGISTRY_ENVIRONMENT and (whole_key or _names_a_guarded_value(names))
+
+
+_REG_VALUE_SWITCHES = frozenset({"v", "d", "t", "se"})
+
+
+def _reg_writes_a_guarded_key(tokens: List[str]) -> bool:
+    """True when reg.exe adds, deletes, copies over or restores a guarded key or value, or imports a file it cannot read."""
+    words = [token.lower() for token in tokens[1:]]
+
+    if not words:
+        return False
+
+    subcommand = words[0].lstrip("/-")
+    operands = _windows_operands(tokens[1:], _REG_VALUE_SWITCHES)
+    names = [tokens[2 + index + 1] for index, word in enumerate(words[1:]) if word in ("/v", "-v") and 2 + index + 1 < len(tokens)]
+    every_value = any(word in ("/va", "-va") for word in words[1:])
+    default_value = any(word in ("/ve", "-ve") for word in words[1:])
+
+    if subcommand == "import":
+        return True
+
+    if subcommand in ("copy", "restore"):
+        destination = operands[1] if subcommand == "copy" and len(operands) > 1 else operands[0] if operands else ""
+
+        return _registry_value_write_denied(_registry_key_kind(destination), [], True)
+
+    if subcommand not in ("add", "delete") or not operands:
+        return False
+
+    kind = _registry_key_kind(operands[0])
+
+    if subcommand == "add":
+        return kind in (_REGISTRY_PYTHON, _REGISTRY_UNREAD) or (kind == _REGISTRY_ENVIRONMENT and bool(names) and _names_a_guarded_value(names))
+
+    whole_key = every_value or not (names or default_value)
+
+    return _registry_value_write_denied(kind, names, whole_key) if (names or whole_key) else False
+
+
+_PS_REGISTRY_PROPERTY_CMDLETS = {
+    "set-itemproperty": ("-path", "-name", "-value"),
+    "new-itemproperty": ("-path", "-name", "-value"),
+    "remove-itemproperty": ("-path", "-name"),
+    "clear-itemproperty": ("-path", "-name"),
+    "rename-itemproperty": ("-path", "-name", "-newname"),
+    "copy-itemproperty": ("-path", "-destination", "-name"),
+    "move-itemproperty": ("-path", "-destination", "-name"),
+}
+_PS_REGISTRY_ITEM_CMDLETS = frozenset({"new-item", "set-item", "remove-item", "clear-item", "copy-item", "move-item", "rename-item"})
+_PS_REGISTRY_ALIASES = {"sp": "set-itemproperty", "rp": "remove-itemproperty", "clp": "clear-itemproperty", "rnp": "rename-itemproperty", "cpp": "copy-itemproperty", "mp": "move-itemproperty", "cli": "clear-item"}
+_PS_REGISTRY_PARAMETERS = _PS_PATHS | _PS_ITEM_FILTERS | frozenset({"-name", "-newname", "-value", "-type", "-propertytype", "-destination", "-itemtype"})
+
+
+def _ps_writes_a_guarded_key(name: str, tokens: List[str]) -> bool:
+    """True when a PowerShell item or item-property cmdlet writes a guarded registry key or value."""
+    canonical = _PS_REGISTRY_ALIASES.get(name, _PS_ALIASES.get(name, name))
+
+    if canonical not in _PS_REGISTRY_PROPERTY_CMDLETS and canonical not in _PS_REGISTRY_ITEM_CMDLETS:
+        return False
+
+    positional = _PS_REGISTRY_PROPERTY_CMDLETS.get(canonical, ("-path", "-destination"))
+    bound = _ps_bind(tokens, _Cmdlet(positional, _PS_REGISTRY_PARAMETERS))
+    keys = _ps_values(bound, "-path", "-literalpath", "-destination")
+    names = _ps_values(bound, "-name", "-newname")
+    whole_key = canonical in _PS_REGISTRY_ITEM_CMDLETS
+
+    return any(_registry_value_write_denied(_registry_key_kind(key), names, whole_key) for key in keys)
+
+
+def _writes_a_guarded_registry_key(tokens: List[str], dialect: str) -> bool:
+    """True when the command writes a registry key or value that changes which Python a hook starts or what PATH holds.
+
+    That is reg.exe and the PowerShell item cmdlets on the user's or the
+    machine's environment key, on a value _changes_the_program covers or a value
+    it cannot name, any write under the Python keys the py launcher and the
+    Python install manager read, and a .reg file merged by reg import, regedit
+    or regini, whose contents the gate cannot see.
+    """
+    name = _program_name(tokens[0])
+
+    if name == "reg":
+        return _reg_writes_a_guarded_key(tokens)
+
+    if name in ("regedit", "regedt32"):
+        flags = [token.lower() for token in tokens[1:]]
+
+        return not any(flag in ("/e", "-e") for flag in flags) and bool(_windows_operands(tokens))
+
+    if name == "regini":
+        return bool(_windows_operands(tokens))
+
+    return dialect == _POWERSHELL and _ps_writes_a_guarded_key(name, tokens)
 
 
 def _rejoined(tokens: List[str]) -> str:
@@ -7815,6 +8070,9 @@ def _stripped_targets(
     if _sets_unplaceable_environment(rest, dialect):
         return [_UNPLACEABLE_ENVIRONMENT_TARGET]
 
+    if _writes_a_guarded_registry_key(rest, dialect):
+        return [_UNPLACEABLE_REGISTRY_TARGET]
+
     if not binds:
         rest = _split_arrays(rest)
 
@@ -8297,8 +8555,8 @@ def _glob_reaches(pattern: Tuple[str, ...], root: Path, inside: bool) -> bool:
     return any(_glob_matches(pattern, parts[:depth], fold) for depth in range(1, len(parts) + 1))
 
 
-def _glob_reaches_a_root(target: str, inside: bool) -> bool:
-    """_glob_reaches against every root, from every base. Unresolvable is True."""
+def _glob_reaches_a_root(target: str, inside: bool, writes: bool = False) -> bool:
+    """_glob_reaches against every root, from every base, and for a write against every interpreter a hook may pick. Unresolvable is True."""
     path = _as_path(target)
     roots = _roots()
     bases = _current_bases(roots)
@@ -8310,6 +8568,9 @@ def _glob_reaches_a_root(target: str, inside: bool) -> bool:
             return True
 
         if any(_glob_reaches(pattern, root, inside) for root in roots) or _glob_reaches_protected(pattern):
+            return True
+
+        if writes and _glob_reaches_an_interpreter(pattern):
             return True
 
     return False
@@ -8331,6 +8592,13 @@ def _glob_reaches_protected(pattern: Tuple[str, ...]) -> bool:
             return True
 
         if any(_glob_matches(pattern, directory.parts + (name,), _folds_case(directory)) for name in _settings_names(directory)):
+            return True
+
+    for directory in _PROTECTED_PROFILES:
+        if _glob_reaches(pattern, directory, False):
+            return True
+
+        if any(_glob_matches(pattern, directory.parts + (name,), True) for name in _profile_names(directory)):
             return True
 
     return False
@@ -8396,8 +8664,8 @@ def _same_path(path: Path, root: Path, other: Path) -> bool:
     return _folded(path, root)[0] == _folded(other, root)[0]
 
 
-def _resolves_inside_repo(target: str) -> bool:
-    """True when target resolves inside the repository boundary.
+def _resolves_inside_repo(target: str, writes: bool = False) -> bool:
+    """True when target resolves inside the repository boundary, and for a write also when it swaps an interpreter.
 
     Rule A protects this repository, not the rest of the filesystem. Every
     wiring is supposed to cd into the project root before invoking the gate
@@ -8414,13 +8682,14 @@ def _resolves_inside_repo(target: str) -> bool:
     _CHANGES_DIRECTORY). A glob counts as inside when any path it could
     match is. An unresolvable path fails toward True: failing safe here
     means denying, not allowing, and so does a loopback share no rule can
-    map.
+    map. With writes set, a target _swaps_an_interpreter refuses counts too,
+    while a program run by its path, such as /usr/bin/python3, does not.
     """
     if _is_unplaceable_windows_path(target) or _moved_away(_as_path(target)):
         return True
 
     if _has_glob(target):
-        return _glob_reaches_a_root(target, inside=True)
+        return _glob_reaches_a_root(target, inside=True, writes=writes)
 
     path = _as_path(target)
     roots = _roots()
@@ -8435,7 +8704,7 @@ def _resolves_inside_repo(target: str) -> bool:
         if _is_unplaceable_windows_path(str(resolved)) or any(_is_within(resolved, root) for root in roots):
             return True
 
-        if _is_protected(resolved):
+        if _is_protected(resolved) or (writes and _swaps_an_interpreter(resolved)):
             return True
 
     return False
@@ -8534,7 +8803,7 @@ def _is_write_target(target: str, powershell: bool = False) -> bool:
     if target in _WILDCARD_PATHSPECS:
         return True
 
-    return _resolves_inside_repo(target)
+    return _resolves_inside_repo(target, writes=True)
 
 
 def _contains_repo(target: str) -> bool:
@@ -9468,24 +9737,35 @@ def _shell_commands(tool_input: Dict[str, Any]) -> Optional[List[str]]:
     return [value for value in values if value.strip()]
 
 
-def _protected_locations() -> Tuple[List[Path], List[Path]]:
-    """The folders and the settings folders Rule A protects on the claude format besides the project.
+def _protected_locations() -> Tuple[List[Path], List[Path], List[Path]]:
+    """The folders, the settings folders and the PowerShell profile folders Rule A protects on the claude format besides the project.
 
     A main-thread write there would change which hooks, plugins and agents run
     or what an agent may do: the gate's own folder, the plugin root of a hook
-    plugin, `plugins/` and `agents/` under each Claude Code configuration
-    directory, and the user-level install in ~/.config/agents. The second
-    list holds the configuration directories, whose `settings*.json` files are
-    protected one by one. Claude Code installs a plugin or edits its settings
+    plugin and its data folder, which may hold the compiled rules, `plugins/`
+    and `agents/` under each Claude Code configuration
+    directory, the user-level install in ~/.config/agents, and the
+    PowerShell module folders this user can change. The second list holds the configuration
+    directories, whose `settings*.json` files are protected one by one, and the
+    third the folders of the user's PowerShell profiles, whose `*profile*.ps1`
+    files are protected one by one, because PowerShell may load them before a
+    hook command runs. Claude Code installs a plugin or edits its settings
     itself, never through a tool call, so none of this stands in its way, and
     Rule A never applies to a subagent.
     """
     folders: List[Optional[Path]] = [Path(__file__).parent]
     settings: List[Path] = []
+    profiles, modules = _powershell_locations()
+    folders.extend(modules)
     plugin_root = os.environ.get(PLUGIN_ROOT_ENVIRONMENT, "")
 
     if plugin_root:
         folders.append(Path(plugin_root))
+
+    plugin_data = os.environ.get(PLUGIN_DATA_ENVIRONMENT, "")
+
+    if os.path.isabs(plugin_data):
+        folders.append(Path(plugin_data))
 
     for directory in _claude_config_directories():
         settings.append(directory)
@@ -9496,7 +9776,177 @@ def _protected_locations() -> Tuple[List[Path], List[Path]]:
     except (OSError, RuntimeError, KeyError):
         pass
 
-    return _resolved_roots(tuple(folders)), _resolved_roots(tuple(settings))
+    return _resolved_roots(tuple(folders)), _resolved_roots(tuple(settings)), _resolved_roots(tuple(profiles))
+
+
+def _documents_folders(home: Path) -> List[Path]:
+    """The user's Documents folder on Windows: ~/Documents and the folder the registry names, which OneDrive may move."""
+    folders = [home / DOCUMENTS_FOLDER]
+
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, DOCUMENTS_KEY) as key:
+            value = os.path.expandvars(str(winreg.QueryValueEx(key, DOCUMENTS_VALUE)[0]))
+    except (ImportError, OSError, ValueError):
+        return folders
+
+    if os.path.isabs(value):
+        folders.append(Path(value))
+
+    return folders
+
+
+def _user_base(variable: str, default: Tuple[str, ...], home: Path) -> List[Path]:
+    """The XDG base folder of the variable when it is absolute, and the default under home, which pwsh may also use."""
+    configured = os.environ.get(variable, "")
+
+    return [*([Path(configured)] if os.path.isabs(configured) else []), home.joinpath(*default)]
+
+
+def _powershell_locations() -> Tuple[List[Path], List[Path]]:
+    """The folders of the user's PowerShell profiles, and the PowerShell module folders this user can change: the user's own and those of _all_users_powershell."""
+    try:
+        home = Path.home()
+    except (OSError, RuntimeError, KeyError):
+        return [], []
+
+    if _ON_WINDOWS:
+        profiles = [documents / name for documents in _documents_folders(home) for name in WINDOWS_PROFILE_FOLDERS]
+
+        return profiles, [*(folder / MODULES_FOLDER for folder in profiles), *_all_users_powershell()]
+
+    profiles = [base / POWERSHELL_FOLDER for base in _user_base(XDG_CONFIG_ENVIRONMENT, DEFAULT_CONFIG_HOME, home)]
+    modules = [base / POWERSHELL_FOLDER / MODULES_FOLDER for base in _user_base(XDG_DATA_ENVIRONMENT, DEFAULT_DATA_HOME, home)]
+
+    return profiles, [*modules, *_all_users_powershell()]
+
+
+def _user_can_write(path: Path) -> bool:
+    """True when this user can write to path, or to the nearest folder above it that exists, which a write would create it in."""
+    for candidate in (path, *path.parents):
+        try:
+            if candidate.exists():
+                return os.access(candidate, os.W_OK)
+        except (OSError, ValueError):
+            return False
+
+    return False
+
+
+def _all_users_powershell() -> List[Path]:
+    """$PSHOME of every pwsh or powershell in an absolute PATH folder, the all-users module folders, and every absolute PSModulePath entry, that this user can write to.
+
+    $PSHOME holds the all-users profiles, the built-in modules and the shell
+    itself, so the whole folder is protected.
+    """
+    folders: List[Path] = [Path(entry) for entry in os.environ.get(MODULE_PATH_ENVIRONMENT, "").split(os.pathsep) if os.path.isabs(entry)]
+
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip('"')
+
+        if not os.path.isabs(entry):
+            continue
+
+        for program in POWERSHELL_PROGRAMS:
+            try:
+                candidate = Path(entry) / program
+
+                if candidate.is_file():
+                    folders.append(candidate.resolve().parent)
+            except (OSError, ValueError, RuntimeError):
+                continue
+
+    program_files = os.environ.get(PROGRAM_FILES_ENVIRONMENT, "")
+
+    if _ON_WINDOWS and os.path.isabs(program_files):
+        folders += [Path(program_files).joinpath(*parts) for parts in WINDOWS_ALL_USERS_MODULES]
+    elif not _ON_WINDOWS:
+        folders += [Path(folder) for folder in UNIX_ALL_USERS_MODULES]
+
+    return [folder for folder in folders if _user_can_write(folder)]
+
+
+def _interpreter_file_names() -> FrozenSet[str]:
+    """Every file name, in lower case, under which a PATH search can find python3, python or py, and the py.ini the py launcher reads beside itself."""
+    configured = tuple(extension.strip().lower() for extension in os.environ.get("PATHEXT", "").split(";") if extension.strip())
+
+    return frozenset({LAUNCHER_SETTINGS, *(name + extension for name in INTERPRETER_NAMES for extension in ("", *DEFAULT_PATHEXT, *configured))})
+
+
+def _appdata_folder(variable: str) -> Optional[Path]:
+    """The folder an application-data variable names, when it is absolute."""
+    value = os.environ.get(variable, "")
+
+    return Path(value) if os.path.isabs(value) else None
+
+
+def _interpreter_locations() -> Tuple[List[Path], List[Path], List[Path]]:
+    """The absolute PATH folders, the folders that hold a Python a hook may start, and the files that choose which one py starts.
+
+    The folders are the running interpreter's prefix and base prefix when this
+    user can write to them, and the Python install manager's install folder,
+    %LOCALAPPDATA%\\Python. The files are the py launcher's
+    %LOCALAPPDATA%\\py.ini and the install manager's user configuration,
+    %APPDATA%\\Python\\PyManager.json.
+    """
+    entries = tuple(Path(entry.strip('"')) for entry in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(entry.strip('"')))
+    local, roaming = _appdata_folder(LOCAL_APPDATA_ENVIRONMENT), _appdata_folder(ROAMING_APPDATA_ENVIRONMENT)
+    homes = tuple(Path(prefix) for prefix in {sys.prefix, sys.base_prefix} if prefix and os.access(prefix, os.W_OK))
+    homes += (local / INSTALL_MANAGER_FOLDER,) if local else ()
+    files = ((local / LAUNCHER_SETTINGS,) if local else ()) + ((roaming / INSTALL_MANAGER_FOLDER / INSTALL_MANAGER_SETTINGS,) if roaming else ())
+
+    return _resolved_roots(entries), _resolved_roots(homes), _resolved_roots(files)
+
+
+def _swaps_an_interpreter(resolved: Path) -> bool:
+    """True for a target that creates or replaces an interpreter a hook command may pick, or writes into the running one.
+
+    That is python3, python or py, under any PATHEXT extension, in an
+    absolute PATH folder, a PATH folder itself or any folder above one, since
+    a copy or an extraction into it can create one, py.ini beside a py there,
+    any path in or above a folder of _interpreter_locations, and any of its
+    files or a folder above one.
+    """
+    names = _interpreter_file_names()
+
+    for folder in _PATH_FOLDERS:
+        if _is_above(resolved, folder):
+            return True
+
+        if resolved.name.lower() in names and _same_path(resolved.parent, folder, folder):
+            return True
+
+    if any(_is_above(resolved, file) for file in _INTERPRETER_FILES):
+        return True
+
+    return any(_is_within(resolved, home) or _is_above(resolved, home) for home in _INTERPRETER_HOMES)
+
+
+def _glob_reaches_an_interpreter(pattern: Tuple[str, ...]) -> bool:
+    """Whether a glob can name what _swaps_an_interpreter refuses."""
+    names = _interpreter_file_names()
+
+    for folder in _PATH_FOLDERS:
+        if _glob_reaches(pattern, folder, False) or any(_glob_matches(pattern, folder.parts + (name,), True) for name in names):
+            return True
+
+    if any(_glob_reaches(pattern, file, False) for file in _INTERPRETER_FILES):
+        return True
+
+    return any(_glob_reaches(pattern, home, True) or _glob_reaches(pattern, home, False) for home in _INTERPRETER_HOMES)
+
+
+def _profile_names(directory: Path) -> Set[str]:
+    """The profile file names of one PowerShell profile folder: those on disk and the ones PowerShell reads."""
+    names = set(PROFILE_NAMES)
+
+    try:
+        names.update(entry.name for entry in directory.iterdir() if fnmatch.fnmatch(entry.name.lower(), PROFILE_GLOB))
+    except (OSError, ValueError):
+        pass
+
+    return names
 
 
 def _is_protected(resolved: Path) -> bool:
@@ -9509,7 +9959,13 @@ def _is_protected(resolved: Path) -> bool:
     if any(_is_within(resolved, folder) for folder in _PROTECTED_FOLDERS):
         return True
 
-    if any(_is_above(resolved, location) for location in (*_PROTECTED_FOLDERS, *_PROTECTED_SETTINGS)):
+    if any(_is_above(resolved, location) for location in (*_PROTECTED_FOLDERS, *_PROTECTED_SETTINGS, *_PROTECTED_PROFILES)):
+        return True
+
+    if any(
+        _same_path(resolved.parent, directory, directory) and fnmatch.fnmatch(resolved.name.lower(), PROFILE_GLOB)
+        for directory in _PROTECTED_PROFILES
+    ):
         return True
 
     return any(
@@ -9520,18 +9976,20 @@ def _is_protected(resolved: Path) -> bool:
 
 def _decide(payload: Dict[str, Any], fmt: str, subagent_flag: bool) -> Optional[str]:
     """Return a deny reason, or None to allow."""
-    global _PAYLOAD_ROOT, _PROTECTED_FOLDERS, _PROTECTED_SETTINGS
+    global _PAYLOAD_ROOT, _PROTECTED_FOLDERS, _PROTECTED_SETTINGS, _PROTECTED_PROFILES, _PATH_FOLDERS, _INTERPRETER_HOMES, _INTERPRETER_FILES
 
     _PAYLOAD_ROOT = _payload_root(payload)
+    _PATH_FOLDERS, _INTERPRETER_HOMES, _INTERPRETER_FILES = _interpreter_locations()
 
     if fmt == CLAUDE_FORMAT:
-        _PROTECTED_FOLDERS, _PROTECTED_SETTINGS = _protected_locations()
+        _PROTECTED_FOLDERS, _PROTECTED_SETTINGS, _PROTECTED_PROFILES = _protected_locations()
 
     try:
         return _apply_rules(payload, fmt, subagent_flag)
     finally:
         _PAYLOAD_ROOT = None
-        _PROTECTED_FOLDERS, _PROTECTED_SETTINGS = [], []
+        _PROTECTED_FOLDERS, _PROTECTED_SETTINGS, _PROTECTED_PROFILES = [], [], []
+        _PATH_FOLDERS, _INTERPRETER_HOMES, _INTERPRETER_FILES = [], [], []
 
 
 def _apply_rules(payload: Dict[str, Any], fmt: str, subagent_flag: bool) -> Optional[str]:

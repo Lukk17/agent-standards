@@ -609,7 +609,8 @@ Each of the following cannot be placed either and denies on the main thread:
 - A leading assignment, an `env`, `export`, cmd `set`, `setx`, `$env:`, `Env:` or `SetEnvironmentVariable` setting of
   a variable that changes which program or file a command uses: git's configuration, directory, work tree, pager,
   editor and external diff, a library preload, `NODE_OPTIONS`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`,
-  `BASH_ENV`, `ENV`, `PATH`, `PYTEST_ADDOPTS`, the temporary directory, and the rest of `_UNPLACEABLE_ENVIRONMENT`.
+  `BASH_ENV`, `ENV`, `PATH`, `PSModulePath`, the variables the py launcher and the Python install manager choose a
+  Python by, `PYTEST_ADDOPTS`, the temporary directory, and the rest of `_UNPLACEABLE_ENVIRONMENT`.
 - A `git config` setting or `-c` value that runs a program or includes more configuration, `git grep -O`,
   `difftool` and `mergetool`.
 - Inline Python that imports anything outside the standard library, a standard module shadowed by a file in its
@@ -651,12 +652,52 @@ Known limits of Rule A, accepted rather than open:
   folders up from `.agents/hooks/preflight-gate/`, wherever the session starts. A user-level or plugin install has no
   such root, so a session started in a subfolder of a repository leaves the rest of that repository writable to the
   main thread. This predates the marketplace.
-- Every hook runs the first `python3` or `python` on `PATH`, and through the OpenCode and Kilo Code runner the first
-  one in an absolute `PATH` folder outside the project root, as "Wiring details per surface" below says. A main-thread
-  write of a user-writable interpreter or shim that comes ahead of the system Python, or into the standard library of
-  an interpreter the user owns, outside every protected location, swaps the interpreter every hook runs on and so can
-  switch off every hook. The runner compares a `PATH` folder with the project root as written, so a folder outside the
-  root that is a link into it still counts as outside.
+- Every hook runs the first `python3` or `python` on `PATH` that passes the version check, and in PowerShell then
+  `py`, and through the OpenCode and Kilo Code runner the first one in an absolute `PATH` folder outside the project
+  root, as "Wiring details per surface" below says. On every format, for a main-thread call the gate can identify, Rule
+  A denies what would change that choice:
+  - a write that creates or replaces `python3`, `python` or `py`, bare or with any `PATHEXT` extension, or `py.ini`,
+    in an absolute `PATH` folder of the gate's own process, and a write to such a folder or to a folder above one, such
+    as `touch ~`, `tar -xf x.tar -C ~` or `rm -rf ~/.local` when `~/.local/bin` is on `PATH`, which costs availability
+    only, while a file such as `~/notes.txt` or `~/.local/share/x` stays writable;
+  - a write in or above the running interpreter's `sys.prefix` or `sys.base_prefix` when this user can write there,
+    which covers the standard library of the Python every hook runs on, because the gate is started by the same pick;
+  - a write of `%LOCALAPPDATA%\py.ini`, which the py launcher reads, of the Python install manager's
+    `%APPDATA%\Python\PyManager.json`, or in its `%LOCALAPPDATA%\Python` folder, which holds the Pythons it starts;
+  - a lasting setting (`setx`, `SetEnvironmentVariable`, the registry) of `PATH`, `PATHEXT`, `PSModulePath`,
+    `VIRTUAL_ENV` or any `PY_PYTHON*`, `PYLAUNCHER_*`, `_PYLAUNCHER_*` or `PYTHON_MANAGER_*` variable, and a setting
+    of all of them but `VIRTUAL_ENV` for the current command, so activating a virtual environment still works;
+  - a registry write, through `reg`, `regedit`, `regini`, the PowerShell item and item-property cmdlets, .NET's
+    `Microsoft.Win32.Registry` or Python's `winreg`, of one of those values under `HKCU\Environment`, `HKCU\Volatile
+    Environment`, a user's `Environment` key under `HKU` or the machine's `Session Manager\Environment`, of any value
+    under `Software\Python`, `Software\WOW6432Node\Python` or `Software\Policies\Python`, which the py launcher
+    and the install manager read to find and choose a Python, a `reg import`, `regedit` merge or `regini` file, whose
+    contents the gate cannot read, and the removal or replacement of one of those keys or a key above one. Any other
+    registry value stays writable.
+
+  What remains, because closing it would block ordinary work or the gate cannot see it: a `PATH` folder that a shell
+  start-up file such as `~/.bashrc`, `~/.profile` or a file in `~/.config/environment.d` adds for a later session,
+  because editing those files is ordinary work and the set of files a login reads has no fixed list. What a shim or
+  link on `PATH` hands over to, such as a pyenv shim and the version file it reads, or the install a link points at
+  when that is not the interpreter running the gate, because each version manager decides that from its own files.
+  And a program the gate cannot see into, such as a compiled tool that writes the registry, as with every other
+  write. The runner compares a `PATH` folder with the project root as written, so a folder outside the root that is a
+  link into it still counts as outside.
+- On the claude format, the gate denies a main-thread write to the user's PowerShell profile files, every
+  `*profile*.ps1` file in `Documents/PowerShell` and `Documents/WindowsPowerShell` on Windows, with Documents both
+  `~/Documents` and the folder the `Personal` value of `HKCU\...\User Shell Folders` names, and in
+  `$XDG_CONFIG_HOME/powershell` and `~/.config/powershell` elsewhere. It also denies a write in the user's module
+  folders, `Modules` under both Windows folders and `$XDG_DATA_HOME/powershell/Modules` and
+  `~/.local/share/powershell/Modules` elsewhere, and in every folder of these this user can write to: `$PSHOME`, the
+  folder of each `pwsh` or `powershell` on `PATH`, which holds the all-users profiles, the built-in modules and the
+  shell itself, the all-users module folders (`%ProgramFiles%\PowerShell\Modules` and
+  `%ProgramFiles%\WindowsPowerShell\Modules`, or `/usr/local/share/powershell/Modules`), and every absolute
+  `PSModulePath` entry. PowerShell may load any of them before a hook command runs. The hook command calls its cmdlets
+  by module-qualified name and sets `$ErrorActionPreference` itself, so a function, an alias or an error setting from
+  a profile does not change the pick, as "Claude Code on Windows" in [hooks-contract.md](hooks-contract.md) says.
+  What remains: `set` at the start of the command stays bare, because the `sh` half of the same text cannot carry a
+  module-qualified name, and a profile can replace it, which matters only for a profile the gate no longer lets the
+  main thread write. The other formats do not protect these files, as with Claude Code's own files below.
 - The protection of Claude Code's own files applies on the claude format only. On Codex and through the OpenCode and
   Kilo Code runner the main thread can still overwrite `~/.config/agents/hooks/...` and the files under `~/.codex`,
   as before the marketplace.
@@ -664,8 +705,10 @@ Known limits of Rule A, accepted rather than open:
   takes its own folder off the import path and loads the rules by the path of
   [../.agents/hooks/preflight-gate/gate_rules.py](../.agents/hooks/preflight-gate/gate_rules.py), so a `gate_rules`
   package, a `gate_rules` extension module or a file named after a standard module, planted beside it or in the
-  working directory, never runs. The compiled copy in `__pycache__` beside it still can, and git ignores that folder,
-  so a planted copy shows in no diff. Python runs an unchecked hash-based copy without reading the source: "For
+  working directory, never runs. A compiled copy of the rules still can, and the starter keeps and reads one only in
+  a place Rule A protects on the claude format: `__pycache__` beside the rules, and the plugin's `CLAUDE_PLUGIN_DATA`
+  folder when the rules' folder cannot be written. Git ignores `__pycache__`, so a planted copy shows in no diff. On
+  the other formats those places are as open as the rest of the gate's folder, as the entry above says. Python runs an unchecked hash-based copy without reading the source: "For
   unchecked hash-based `.pyc` files, Python simply assumes the cache file is valid if it exists."
   ([The import system](https://docs.python.org/3.14/reference/import.html#cached-bytecode-invalidation), "Cached
   bytecode invalidation", read 2026-11-24). A timestamp copy is checked only against the modification time, in whole
@@ -833,8 +876,9 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
   object form" (`https://code.claude.com/docs/en/plugins/manifest-reference`). For a hook wired in a settings file as well,
   both handlers start, because "A plugin's or skill's copy of the same handler stays separate"
   (`https://code.claude.com/docs/en/hooks`), then every plugin copy but the gate stands down, and only the gate runs
-  twice, which only repeats a deny, or the load failure warning when both copies cannot load their rules. Each command starts with `cd "${CLAUDE_PROJECT_DIR}"` and runs its script
-  from `"${CLAUDE_PLUGIN_ROOT}"/`, which the map rules and
+  twice, which only repeats a deny, or the load failure warning when both copies cannot load their rules. Each command is one text that sh and PowerShell both run, as "Claude Code on Windows" in
+  [hooks-contract.md](hooks-contract.md#claude-code-on-windows) explains, and each of its two parts starts in the
+  project Claude Code names in `CLAUDE_PROJECT_DIR` and runs its script from `CLAUDE_PLUGIN_ROOT`, which the map rules and
   [tools/tests/test_claude_wiring.py](../tools/tests/test_claude_wiring.py) hold it to.
 - This repository's own [.claude/settings.json](../.claude/settings.json) names the marketplace by its GitHub
   repository, `{"source": "github", "repo": "Lukk17/agent-standards"}`, the source every consumer install records, and
@@ -916,14 +960,18 @@ Read these before you touch any hook wiring. They moved here from `AGENTS.md`, w
 - Every wiring moves to the project root before it calls a hook, and forces a zero exit where its format allows, so a
   missing script allows. A session started in a subdirectory once denied every call, because Python exits 2 on a
   file it cannot open. Codex's `commandWindows` runs under PowerShell and ends in `; exit 0`, because Windows
-  PowerShell 5.1 has no `||`. The plugin cannot force a zero exit, so it drops a hook file it cannot open.
+  PowerShell 5.1 has no `||`. It and Copilot's `powershell` field pick their interpreter with `POWERSHELL_PICK` of
+  [../tools/plugin_model.py](../tools/plugin_model.py), the pick the Claude Code commands use in PowerShell. The plugin cannot force a zero exit, so it drops a hook file it cannot open.
 - Claude Code runs every command hook in shell form with no `shell` set, so in Git Bash on Windows and in `sh`
   elsewhere: "Defaults to `"bash"`, or to `"powershell"` on Windows when Git Bash isn't installed"
-  (`https://code.claude.com/docs/en/hooks#exec-form-and-shell-form`, read on 2026-12-30). Without Git Bash every
-  Claude hook runs in PowerShell and fails to parse. Since 2.1.299 such a failure blocks a `PreToolUse` call unless
-  the hook sets `onFailure`, so every handler sets `"onFailure": "continue"`, which needs 2.1.295 or later, and the
-  call goes ahead with a `hook failed` notice. The gate then enforces nothing, so the setup docs require Git for
-  Windows.
+  (`https://code.claude.com/docs/en/hooks#exec-form-and-shell-form`, read on 2026-12-31). Each Claude hook command is
+  one string that is valid both as POSIX `sh` and as PowerShell, rendered from the `run` field of its handler in
+  [../tools/plugins.yaml](../tools/plugins.yaml), so without Git Bash it runs in PowerShell and the gate still
+  enforces, within the limits that "Known limits of Rule A" lists for the interpreter the command picks and for the
+  user's PowerShell profiles and `PATH` settings. Git for Windows is optional. The shape and its measurements are under "Claude Code on Windows" in
+  [hooks-contract.md](hooks-contract.md). Every handler also sets `"onFailure": "continue"`, which needs 2.1.295 or
+  later, because since 2.1.299 a failing hook without Git Bash blocks a `PreToolUse` call unless the hook sets
+  `onFailure`.
 - The Claude Code matcher names `PowerShell` beside `Bash`, because on Windows "A hook that matches only `Bash` never
   fires there" (`https://code.claude.com/docs/en/hooks#powershell`).
 - Codex hooks live inline in `.codex/config.toml`. Codex warns when one layer also carries a `hooks.json`, so
