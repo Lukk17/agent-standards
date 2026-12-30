@@ -46,7 +46,7 @@ def test_the_global_guide_shows_the_shipped_copilot_wiring_with_every_script_pat
 
 def test_the_global_guide_json_blocks_match_the_shipped_wirings():
     guide = (REPO_ROOT / "docs" / "GLOBAL_SETUP.md").read_text(encoding="utf-8")
-    blocks = json_blocks(guide)
+    blocks = [block for block in json_blocks(guide) if "hooks" in block]
     assert len(blocks) == 2
     texts = [delivered_text(printed_literal(c)) for b in blocks for _k, c in reminder_commands(b)]
     assert SHORT_REMINDER in texts

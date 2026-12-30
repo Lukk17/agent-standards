@@ -531,7 +531,7 @@ Add the marketplace once. The command is the same in PowerShell and a Unix shell
 claude plugin marketplace add Lukk17/agent-standards --scope user
 ```
 
-It ends with `Successfully added marketplace: agent-standards (declared in user settings)` and records the marketplace under `extraKnownMarketplaces` in `~/.claude/settings.json`.
+It ends with `Successfully added marketplace: agent-standards (declared in user settings)` and records the marketplace under `extraKnownMarketplaces` in `~/.claude/settings.json`. To let Claude Code update the plugins by itself, see [Keeping the plugins up to date](#keeping-the-plugins-up-to-date) at the end of this section.
 
 Install `core`, the skills that subagents in two or more domains preload:
 
@@ -632,6 +632,47 @@ python -c 'import json,pathlib;p=pathlib.Path.home()/".claude/settings.json";s=j
 Check it in a new session with `/output-style`, which lists `Reply rules (current)`, measured with Claude Code 2.1.325. To use it in one session only, run `/output-style Reply rules` there instead. The style file is your own copy: no update refreshes it, so write it again when the reply rules change upstream.
 
 A project's own skills live in that project's `.claude/skills/<skill-name>/SKILL.md`, in a real folder that you commit, and a personal skill of yours in `~/.claude/skills/<skill-name>/`. Never make `.claude/skills` a link to `.agents/skills`. That folder holds the agent-standards skills for the other agents, and Claude Code loads a skill in a skills folder and a plugin skill of the same name side by side, "because plugin skills are namespaced as `/plugin-name:skill-name`" (skills docs, "Resolve skills that share a name"), so the link would list every agent-standards skill twice.
+
+##### Keeping the plugins up to date
+
+Claude Code updates the plugins of this marketplace in the background only when you turn it on. "When omitted, `claude-plugins-official` and most other official Anthropic marketplaces default to `true`, and third-party marketplaces default to `false`" ([settings reference](https://code.claude.com/docs/en/settings-reference#extraknownmarketplaces), `extraKnownMarketplaces`, read 2026-12-30). Turn it on with `"autoUpdate": true` beside `source` in the `agent-standards` entry of `extraKnownMarketplaces` in `~/.claude/settings.json`. Claude Code reads that entry before the auto-update toggle under `/plugin` Marketplaces and before the default ([plugin loading](https://code.claude.com/docs/en/plugins/loading#when-auto-update-runs), "Which marketplaces and plugins auto-update", read 2026-12-30).
+
+The Claude desktop app starts the Claude Code process of its Code sessions with `DISABLE_AUTOUPDATER=1` in its environment, measured on Linux on 2026-12-30 in `/proc/<pid>/environ` of that process. With that variable "auto-update is off for every marketplace and the auto-update toggle is hidden, unless you also set `FORCE_AUTOUPDATE_PLUGINS=1`" (same page, read 2026-12-30), a variable documented as "Set to `1` to force plugin auto-updates even when the main auto-updater is disabled via `DISABLE_AUTOUPDATER`" ([environment variables](https://code.claude.com/docs/en/env-vars), read 2026-12-30). So set `FORCE_AUTOUPDATE_PLUGINS` to `"1"` in the `env` block of the same file too. UNVERIFIED: that a value in the `env` block of a settings file wins when the desktop app has already put `DISABLE_AUTOUPDATER=1` in the process environment. The pages do not say whether Claude Code applies the `env` block before the auto-update check reads the variables, and it was not measured. After a session in the desktop app, check whether the `lastUpdated` time of `agent-standards` in `~/.claude/plugins/known_marketplaces.json` moved.
+
+The two keys, with the `source` that the marketplace add already wrote:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "agent-standards": {
+      "source": {
+        "source": "github",
+        "repo": "Lukk17/agent-standards"
+      },
+      "autoUpdate": true
+    }
+  },
+  "env": {
+    "FORCE_AUTOUPDATE_PLUGINS": "1"
+  }
+}
+```
+
+The command keeps every other key of the file. Unix shell:
+
+```bash
+python3 -c 'import json,pathlib;p=pathlib.Path.home()/".claude/settings.json";s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};m=s.setdefault("extraKnownMarketplaces",{}).setdefault("agent-standards",{"source":{"source":"github","repo":"Lukk17/agent-standards"}});m["autoUpdate"]=True;s["env"]=s.get("env") or {};s["env"]["FORCE_AUTOUPDATE_PLUGINS"]="1";p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")'
+```
+
+PowerShell 7.4 or later:
+
+```powershell
+python -c 'import json,pathlib;p=pathlib.Path.home()/".claude/settings.json";s=json.loads(p.read_text(encoding="utf-8")) if p.exists() else {};m=s.setdefault("extraKnownMarketplaces",{}).setdefault("agent-standards",{"source":{"source":"github","repo":"Lukk17/agent-standards"}});m["autoUpdate"]=True;s["env"]=s.get("env") or {};s["env"]["FORCE_AUTOUPDATE_PLUGINS"]="1";p.write_text(json.dumps(s,indent=2)+"\n",encoding="utf-8")'
+```
+
+The Unix shell command was run on Linux against a home with no settings file and against one with `"env": null`, and the PowerShell command was not run.
+
+In an interactive session, Claude Code waits a random delay of up to ten minutes after your first message, then refreshes every marketplace with auto-update on and updates the plugins installed from them on disk. The new versions load when you run `/reload-plugins` in that session, or at the next start (plugin loading, "When auto-update runs", read 2026-12-30). `claude plugin marketplace update` with no name does not stand in for this: it "refreshes every marketplace's listing but leaves your installed plugins at their current versions" ([Install plugins](https://code.claude.com/docs/en/plugins/install#keep-plugins-updated), read 2026-12-30). Without auto-update, update by hand as [Updating the Claude Code plugins](#updating-the-claude-code-plugins) shows.
 
 #### Codex
 
@@ -1671,7 +1712,7 @@ cp -R "$src/.agents/skills/research" ~/.config/agents/skills/research
 
 #### Updating the Claude Code plugins
 
-Claude Code does not refresh this marketplace in the background, because auto-update is off by default for every marketplace but the official ones ([Install plugins](https://code.claude.com/docs/en/plugins/install), "Keep plugins updated", read 2026-11-24). Refresh it first. The command is the same in either shell:
+Claude Code does not refresh this marketplace in the background, because auto-update is off by default for every marketplace but the official ones ([Install plugins](https://code.claude.com/docs/en/plugins/install), "Keep plugins updated", read 2026-11-24), unless you turned it on as [Keeping the plugins up to date](#keeping-the-plugins-up-to-date) shows. Refresh it first. The command is the same in either shell:
 
 ```bash
 claude plugin marketplace update agent-standards
