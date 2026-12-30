@@ -86,7 +86,7 @@ def test_the_report_names_the_offending_file_and_line(project):
 
 @pytest.mark.parametrize(
     "relative",
-    ["README.md", "AGENTS.md.example", "docs/GUIDE.md", ".agents/skills/x/SKILL.md", "subagents/x.md", ".metrics/tools/README.md"],
+    ["README.md", "AGENTS.md.example", "docs/GUIDE.md", ".agents/skills/x/SKILL.md", "subagents/x.md", ".agents/skills/quality-loop/tools/README.md"],
 )
 def test_every_scoped_location_is_linted(project, relative):
     path = write(project, relative, DIRTY)
@@ -144,7 +144,7 @@ def test_a_file_outside_the_lint_scope_reports_nothing(project):
 
 @pytest.mark.parametrize("tool", ["crapper", "dryer", "mutator"])
 def test_a_vendored_quality_tool_file_reports_nothing(project, tool):
-    path = write(project, f".metrics/tools/{tool}/README.md", DIRTY)
+    path = write(project, f".agents/skills/quality-loop/tools/{tool}/README.md", DIRTY)
 
     assert run(project, edit(path)) == (0, "", "")
 

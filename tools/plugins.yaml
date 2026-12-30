@@ -35,13 +35,6 @@
 #   installs, and a block that starts a local server names one exact release:
 #   no latest, no missing version, no untagged image, no pull on every start.
 # - No two server entries share a name.
-# - Every skill_files entry names a skill, and each of its paths is a file or a
-#   folder of this repository outside .agents/skills/. Such a skill ships from
-#   the marketplace root, so its plugin cache holds those paths at the same
-#   place relative to the skill's folder as this repository does. While any
-#   skill ships from the root, the root holds none of ROOT_DISCOVERED of
-#   tools/plugin_model.py, the entries Claude Code loads from a plugin root on
-#   its own, such as hooks/, agents/, .mcp.json or settings.json.
 # - Every repository_plugins name is a plugin of the marketplace, and together
 #   they switch on every hook plugin, so this repository's own sessions run the
 #   gate like a consumer's.
@@ -61,12 +54,6 @@ marketplace:
   repository: https://github.com/Lukk17/agent-standards
   homepage: https://github.com/Lukk17/agent-standards#readme
   license: MIT
-
-# Repository paths outside a skill's folder that its plugin ships with it, each
-# relative to the repository root. quality-loop runs Robert C. Martin's tools
-# from .metrics/tools, three folders above its own SKILL.md.
-skill_files:
-  quality-loop: [.metrics/tools]
 
 # The plugins this repository's own Claude Code sessions switch on, rendered by
 # tools/gen_plugins.py into .claude/settings.json at project scope with the
@@ -145,7 +132,7 @@ hooks:
               command: 'cd "${CLAUDE_PROJECT_DIR}" && PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1 && printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E "${CLAUDE_PLUGIN_ROOT}"/no_ai_markers_check.py --format claude --display ; exit 0'
 
   - name: markdown-lint-check
-    version: 2.1.1
+    version: 2.1.2
     description: Lints a markdown file in the lint scope right after an edit and hands the violations back to the model.
     wiring:
       PostToolUse:

@@ -10,7 +10,6 @@ input it exists to catch.
 
 import json
 import pathlib
-import re
 import shutil
 
 import pytest
@@ -49,22 +48,16 @@ def test_the_committed_marketplace_matches_its_sources(sources):
     assert (REPO_ROOT / gen.MARKETPLACE_FILE).read_text(encoding="utf-8") == gen.render_text(gen.marketplace(sources))
 
 
-def test_every_skill_is_its_own_plugin_at_its_own_folder(by_name, sources):
+def test_every_skill_is_its_own_plugin_at_its_own_folder(by_name):
     skills = {path.parent.name for path in (REPO_ROOT / gen.SKILLS_DIR).glob("*/SKILL.md")}
-    carrying = sources.plugin_map.skill_files
 
     assert set(_category(by_name, gen.SKILL_CATEGORY)) == skills
     for skill in skills:
         entry = by_name[skill]
         metadata = gen.front_matter(REPO_ROOT / gen.SKILLS_DIR / skill / "SKILL.md")["metadata"]
         assert entry["version"] == metadata["version"]
-        if skill in carrying:
-            assert entry["source"] == gen.ROOT_SOURCE
-            assert entry["skills"] == [f"./.agents/skills/{skill}"]
-            assert set(entry) == {"name", "source", "version", "description", "category", "skills", *LISTING_KEYS}
-        else:
-            assert entry["source"] == f"./.agents/skills/{skill}"
-            assert set(entry) == {"name", "source", "version", "description", "category", *LISTING_KEYS}
+        assert entry["source"] == f"./.agents/skills/{skill}"
+        assert set(entry) == {"name", "source", "version", "description", "category", *LISTING_KEYS}
 
 
 def test_every_subagent_is_its_own_plugin_holding_one_agent_file_and_its_preloads(by_name):
@@ -187,16 +180,16 @@ def test_every_entry_source_exists_inside_the_repository(committed):
         assert source.is_dir() and source.is_relative_to(REPO_ROOT.resolve()), entry["name"]
 
 
-def test_the_quality_loop_skill_ships_robert_c_martins_tools_three_folders_above_its_own(by_name, sources):
-    # Given the quality-loop entry, which ships from the marketplace root and loads its own skill folder only
-    entry = by_name["quality-loop"]
-    skill_folder = REPO_ROOT / entry["skills"][0]
+def test_the_quality_loop_skill_ships_robert_c_martins_tools_in_its_own_folder(by_name):
+    # Given the quality-loop entry, which ships its skill folder like every other skill
+    skill_folder = REPO_ROOT / by_name["quality-loop"]["source"]
 
-    # Then the tools sit where the skill's running reference looks for them, with no link a Windows checkout breaks
-    assert sources.plugin_map.skill_files["quality-loop"] == (".metrics/tools",)
-    assert (skill_folder / ".." / ".." / ".." / ".metrics" / "tools" / "run").is_file()
+    # Then the tools sit in that folder, where the skill's running reference looks for them, as real files
+    assert (skill_folder / "tools" / "run").is_file()
+    assert (skill_folder / "tools" / "run.cmd").is_file()
     assert not [path for path in skill_folder.rglob("*") if path.is_symlink()]
-    assert "../../../.metrics/tools" in (skill_folder / "references" / "running-the-tools.md").read_text(encoding="utf-8")
+    assert "tools/run" in (skill_folder / "references" / "running-the-tools.md").read_text(encoding="utf-8")
+    assert not (REPO_ROOT / ".metrics").exists()
 
 
 def test_no_skill_folder_holds_a_link():
@@ -212,16 +205,6 @@ def test_owned_paths_name_the_folder_and_the_canonical_agent(by_name):
     assert gen.owned_paths(by_name["hook-preflight-gate"]) == [pathlib.PurePosixPath(".agents/hooks/preflight-gate")]
     assert gen.owned_paths(by_name["mcp-context7"]) == []
     assert gen.owned_paths(by_name["core"]) == []
-
-
-def test_owned_paths_of_a_skill_from_the_root_name_its_folder_and_its_files_never_the_root(by_name, sources):
-    entry = by_name["quality-loop"]
-
-    assert gen.owned_paths(entry, sources.plugin_map.skill_files) == [
-        pathlib.PurePosixPath(".agents/skills/quality-loop"),
-        pathlib.PurePosixPath(".metrics/tools"),
-    ]
-    assert gen.owned_paths(entry) == [pathlib.PurePosixPath(".agents/skills/quality-loop")]
 
 
 # The real map
@@ -269,7 +252,7 @@ def test_no_plugin_but_mcp_all_depends_on_a_server_plugin(committed, by_name):
 def test_the_map_comment_names_the_rules_this_file_tests():
     header = (REPO_ROOT / gen.MAP_FILE).read_text(encoding="utf-8").split("\nmarketplace:")[0]
 
-    for phrase in ("core holds exactly", "mcp-all depends on", "hooks-all on every hook plugin", "metadata.version", "skill_files entry names a skill", "repository_plugins name is a plugin"):
+    for phrase in ("core holds exactly", "mcp-all depends on", "hooks-all on every hook plugin", "metadata.version", "repository_plugins name is a plugin"):
         assert phrase in header
 
 
@@ -399,9 +382,6 @@ def test_the_fixture_repository_renders_with_the_wiring_of_its_hook_entry(lab):
         pytest.param('"${CLAUDE_PLUGIN_ROOT}"/gate.py', '"${CLAUDE_PLUGIN_ROOT}"/other.py', "hook 'gate' on PreToolUse runs other.py, which .agents/hooks/gate does not hold", id="hook-script-missing"),
         pytest.param(gen.PYTHON_PICK, 'PY=$(command -v python3 || command -v python) && "$PY" -S -E ', "hook 'gate' on PreToolUse must pick its interpreter with PYTHON_PICK", id="hook-takes-the-first-python-found"),
         pytest.param(DOCS_ENTRY, DOCS_ENTRY + DOCS_ENTRY, "server 'docs' has 2 server entries", id="server-entered-twice"),
-        pytest.param("hooks:\n", "skill_files:\n  ghost: [tools/plugins.yaml]\nhooks:\n", "skill_files names 'ghost', which is no skill", id="skill-files-of-an-unknown-skill"),
-        pytest.param("hooks:\n", "skill_files:\n  own: [.metrics/missing]\nhooks:\n", "which this repository does not hold", id="skill-files-path-missing"),
-        pytest.param("hooks:\n", "skill_files:\n  own: [.agents/skills/solo]\nhooks:\n", "inside .agents/skills and ships with its own skill", id="skill-files-path-of-a-skill"),
         pytest.param(REPOSITORY_PLUGINS, "repository_plugins: [py, hooks-all, mcp-docs, ghost]", "repository_plugins names 'ghost', which is no plugin", id="repository-plugin-unknown"),
         pytest.param(REPOSITORY_PLUGINS, "repository_plugins: [py, mcp-docs]", "repository_plugins leaves out 'hook-gate'", id="repository-plugins-without-a-hook"),
         pytest.param(REPOSITORY_PLUGINS, "repository_plugins: []", "repository_plugins lists no plugin", id="repository-plugins-empty"),
@@ -504,10 +484,6 @@ def test_a_dependency_cycle_is_refused(lab):
         pytest.param("  license: MIT\n", "", "'license'", id="no-license"),
         pytest.param('  homepage: "https://github.com/lab/agents#readme"\n', "", "'homepage'", id="no-homepage"),
         pytest.param('homepage: "https://github.com/lab/agents#readme"', "homepage: the readme", "'homepage'", id="homepage-not-a-url"),
-        pytest.param("hooks:\n", "skill_files: [own]\nhooks:\n", "'skill_files' must map a skill name", id="skill-files-not-a-mapping"),
-        pytest.param("hooks:\n", "skill_files:\n  own: [../outside]\nhooks:\n", "not a plain path inside the repository", id="skill-files-climbs-out"),
-        pytest.param("hooks:\n", "skill_files:\n  own: [/etc/tools]\nhooks:\n", "not a plain path inside the repository", id="skill-files-absolute"),
-        pytest.param("hooks:\n", "skill_files:\n  own: []\nhooks:\n", "lists no path", id="skill-files-empty"),
         pytest.param(REPOSITORY_PLUGINS, "repository_plugins: py", "'repository_plugins' must be a list of names", id="repository-plugins-not-a-list"),
     ],
 )
@@ -516,42 +492,6 @@ def test_a_malformed_map_is_refused_before_any_rule(lab, old, new, message):
 
     with pytest.raises(gen.PluginMapError, match=message):
         gen.load_sources(lab)
-
-
-def test_a_skill_with_files_outside_its_folder_ships_from_the_root_and_loads_only_itself(lab):
-    # Given a skill whose tools live outside its folder
-    write(lab / ".metrics" / "tools" / "run", "run\n")
-    edit_map(lab, "hooks:\n", "skill_files:\n  own: [.metrics/tools]\nhooks:\n")
-
-    # When
-    sources = gen.load_sources(lab)
-    entries = {entry["name"]: entry for entry in gen.marketplace(sources)["plugins"]}
-
-    # Then its plugin is the whole root, limited to its own skill folder, and every other skill keeps its own folder
-    assert entries["own"]["source"] == "./"
-    assert entries["own"]["skills"] == ["./.agents/skills/own"]
-    assert entries["solo"]["source"] == "./.agents/skills/solo" and "skills" not in entries["solo"]
-    assert gen.owned_paths(entries["own"], sources.plugin_map.skill_files) == [
-        pathlib.PurePosixPath(".agents/skills/own"),
-        pathlib.PurePosixPath(".metrics/tools"),
-    ]
-
-
-@pytest.mark.parametrize(("entry", "folder"), [(entry, "." not in pathlib.PurePosixPath(entry).name) for entry in gen.ROOT_DISCOVERED], ids=gen.ROOT_DISCOVERED)
-def test_a_root_entry_claude_code_loads_is_refused_while_a_skill_ships_from_the_root(lab, entry, folder):
-    # Given a skill that ships from the root, and an entry Claude Code loads from a plugin root at the repository root
-    write(lab / ".metrics" / "tools" / "run", "run\n")
-    edit_map(lab, "hooks:\n", "skill_files:\n  own: [.metrics/tools]\nhooks:\n")
-    write(lab / entry / "x.md" if folder else lab / entry, "{}\n")
-
-    # When & Then the map is refused and the problem names the entry and the skill
-    assert f"{entry} sits at the repository root, which Claude Code loads into every plugin that ships from the root: own" in problems(lab)
-
-
-def test_a_root_entry_is_allowed_while_no_skill_ships_from_the_root(lab):
-    write(lab / "hooks" / "hooks.json", "{}\n")
-
-    assert not [problem for problem in problems(lab) if "sits at the repository root" in problem]
 
 
 def test_a_skill_without_a_version_is_refused(lab):
@@ -606,18 +546,3 @@ def test_the_project_settings_switch_on_what_repository_plugins_pulls_in_without
     assert list(settings["enabledPlugins"]) == ["own@lab", "shared@lab", "hook-gate@lab", "mcp-docs@lab"]
     assert all(value is True for value in settings["enabledPlugins"].values())
     assert settings["extraKnownMarketplaces"] == {"lab": {"source": {"source": "github", "repo": "lab/agents"}}}
-
-
-def test_no_subagent_names_a_skill_that_ships_from_the_root_to_load_on_demand(sources):
-    # Given the skills whose plugin ships from the marketplace root, whose SKILL.md sits deeper in the plugin cache
-    from_root = set(sources.plugin_map.skill_files)
-
-    # When every subagent's list of skills to load on demand is read
-    named: dict[str, set[str]] = {}
-    for path in sorted((REPO_ROOT / gen.SUBAGENTS_DIR).glob("*.md")):
-        text = path.read_text(encoding="utf-8")
-        section = text.split("### Skills to load on demand", 1)[1].split("\n### ", 1)[0] if "### Skills to load on demand" in text else ""
-        named[path.stem] = set(re.findall(r"`([a-z0-9-]+)`", section)) & from_root
-
-    # Then none names one, because the generated prompt reads an on-demand skill from <name>/<version>/SKILL.md in the cache
-    assert {agent: skills for agent, skills in named.items() if skills} == {}

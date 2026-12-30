@@ -3,9 +3,8 @@
 # Script: update-global.sh
 # Description: Updates the global agent-standards install in a home directory
 #              from the committed state of the repository. The install lives in
-#              ~/.config/agents. The hook scripts, the plugin, the reply rules,
-#              the quality-loop skill's tools in .metrics/tools and this updater
-#              are refreshed in full. Only the skills and subagents already installed
+#              ~/.config/agents. The hook scripts, the plugin, the reply rules and
+#              this updater are refreshed in full. Only the skills and subagents already installed
 #              are refreshed, and none is ever added. A file is removed only when
 #              the previously installed commit shipped it and the new one no
 #              longer does. Afterwards the skill links in ~/.config/codex/skills
@@ -49,7 +48,7 @@ LC_ALL=C
 export LC_ALL
 
 readonly UPSTREAM_URL='https://github.com/Lukk17/agent-standards.git'
-readonly UPSTREAM_PATHS='.agents/hooks .agents/plugin .agents/instructions global/bin .metrics/tools .agents/skills .agents/agents .codex/agents .github/agents'
+readonly UPSTREAM_PATHS='.agents/hooks .agents/plugin .agents/instructions global/bin .agents/skills .agents/agents .codex/agents .github/agents'
 readonly WIRING_FILES='.codex/config.toml .github/hooks/preflight.json docs/GLOBAL_SETUP.md'
 readonly INSTALL_DIR='.config/agents'
 readonly CODEX_HOME_DIR='.config/codex'
@@ -379,7 +378,6 @@ update_tooling() {
   mirror .agents/plugin "$INSTALL_DIR/plugin"
   mirror .agents/instructions "$INSTALL_DIR/instructions"
   mirror global/bin "$INSTALL_DIR/bin"
-  mirror .metrics/tools "$INSTALL_DIR/.metrics/tools"
 }
 
 is_reserved_skill() {
@@ -410,6 +408,21 @@ move_renamed_skill() {
   [ "$dry_run" -eq 1 ] || rm -rf -- "$home_dir/$INSTALL_DIR/skills/$1"
 }
 
+# Removes each link or plain file directly in the installed skill $2 where the
+# upstream skill $1 ships a folder of that name, without following the link.
+replace_links_with_folders() {
+  for upstream_entry in "$tree/$1"/* "$tree/$1"/.[!.]*; do
+    [ -d "$upstream_entry" ] && [ ! -L "$upstream_entry" ] || continue
+    entry_rel=$2/${upstream_entry##*/}
+
+    if [ -L "$home_dir/$entry_rel" ] || [ -f "$home_dir/$entry_rel" ]; then
+      report remove "$entry_rel" ' (link replaced by folder)'
+      count_remove=$((count_remove + 1))
+      [ "$dry_run" -eq 1 ] || rm -f -- "$home_dir/$entry_rel"
+    fi
+  done
+}
+
 update_skills() {
   for skill_dir in "$home_dir/$INSTALL_DIR/skills"/*/; do
     [ -d "$skill_dir" ] || continue
@@ -422,6 +435,7 @@ update_skills() {
       [ -d "$tree/.agents/skills/$new_skill_name" ] && [ ! -e "$home_dir/$INSTALL_DIR/skills/$new_skill_name" ]; then
       move_renamed_skill "$skill_name" "$new_skill_name"
     elif [ -d "$tree/.agents/skills/$skill_name" ]; then
+      replace_links_with_folders ".agents/skills/$skill_name" "$INSTALL_DIR/skills/$skill_name"
       mirror ".agents/skills/$skill_name" "$INSTALL_DIR/skills/$skill_name"
     elif shipped_before_under ".agents/skills/$skill_name"; then
       report keep "$INSTALL_DIR/skills/$skill_name" ' (removed upstream, left in place)'

@@ -54,10 +54,10 @@ def _band(crap: float) -> str:
     return ""
 
 
-def crap_section(root: Path, limit: int) -> list[str]:
+def crap_section(root: Path, limit: int, launcher: str) -> list[str]:
     data = _read(root / CRAP_FILE)
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-        return [f"CRAP: no {CRAP_FILE.as_posix()} yet. Run .metrics/tools/run measure."]
+        return [f"CRAP: no {CRAP_FILE.as_posix()} yet. Run {launcher} measure."]
     entries = [entry for entry in data["entries"] if isinstance(entry, dict)]
     scored = sorted(
         (entry for entry in entries if isinstance(entry.get("crap"), (int, float))),
@@ -83,10 +83,10 @@ def _span(span: object) -> str:
     return f"{span.get('file', '?')}:{span.get('start-line', '?')}-{span.get('end-line', '?')}"
 
 
-def dry_section(root: Path, limit: int) -> list[str]:
+def dry_section(root: Path, limit: int, launcher: str) -> list[str]:
     data = _read(root / DRY_FILE)
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
-        return [f"Duplicates: no {DRY_FILE.as_posix()} yet. Run .metrics/tools/run measure."]
+        return [f"Duplicates: no {DRY_FILE.as_posix()} yet. Run {launcher} measure."]
     pairs = sorted(
         (pair for pair in data["candidates"] if isinstance(pair, dict) and isinstance(pair.get("score"), (int, float))),
         key=lambda pair: -float(pair["score"]),
@@ -140,9 +140,9 @@ def survivors(root: Path) -> tuple[list[Survivor], int]:
     return found, uncovered
 
 
-def mutate_section(root: Path, limit: int) -> list[str]:
+def mutate_section(root: Path, limit: int, launcher: str) -> list[str]:
     if not (root / MUTATE_DIR).is_dir():
-        return [f"Mutants: no {MUTATE_DIR.as_posix()}/ yet. Run .metrics/tools/run measure."]
+        return [f"Mutants: no {MUTATE_DIR.as_posix()}/ yet. Run {launcher} measure."]
     found, uncovered = survivors(root)
     lines = [f"Mutants ({MUTATE_DIR.as_posix()}/): {len(found)} survived, {_count(uncovered, 'site')} no test reaches"]
     lines.extend(survivor.render() for survivor in found[:limit])
@@ -151,7 +151,8 @@ def mutate_section(root: Path, limit: int) -> list[str]:
     return lines
 
 
-def render(root: Path, limit: int) -> str:
-    """The three sections, worst first, each cut to `limit` entries."""
-    sections = (crap_section(root, limit), dry_section(root, limit), mutate_section(root, limit))
+def render(root: Path, limit: int, launcher: str) -> str:
+    """The three sections, worst first, each cut to `limit` entries. `launcher` is the wrapper's command a missing
+    score file names."""
+    sections = (crap_section(root, limit, launcher), dry_section(root, limit, launcher), mutate_section(root, limit, launcher))
     return "\n\n".join("\n".join(section) for section in sections) + "\n"

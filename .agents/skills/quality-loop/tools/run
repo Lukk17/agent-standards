@@ -1,6 +1,7 @@
 #!/bin/sh
 # run: the quality loop wrapper around Robert C. Martin's crapper, dryer and mutator, for Linux and macOS.
-# Usage: .metrics/tools/run measure | mutate [--changed] | summary [--limit N]
+# Usage, with TOOLS the folder that holds this file: TOOLS/run measure | mutate [--changed] | summary [--limit N] [--root PROJECT]
+# Measures the git repository of the current folder, or the current folder outside one, unless --root names one.
 # Exit codes: 0 done, 1 a tool or a setup step failed, 2 usage error or no Python 3.11, 3 a mutant survived.
 # Needs Python 3.11 or newer on PATH as python3 or python. POSIX sh, no bash features.
 set -eu

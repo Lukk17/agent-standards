@@ -21,7 +21,7 @@ GRADLE_SETTINGS_FILES = ("settings.gradle.kts", "settings.gradle")
 REPORT_MARKER = "quality-loop: JaCoCo XML where crapper and mutator read it"
 
 GROOVY_BLOCK = f"""
-// {REPORT_MARKER}. Added once by .metrics/tools/run.
+// {REPORT_MARKER}. Added once by the quality-loop tools.
 allprojects {{
     pluginManager.withPlugin('java') {{
         apply plugin: 'jacoco'
@@ -36,7 +36,7 @@ allprojects {{
 """
 
 KOTLIN_BLOCK = f"""
-// {REPORT_MARKER}. Added once by .metrics/tools/run.
+// {REPORT_MARKER}. Added once by the quality-loop tools.
 allprojects {{
     pluginManager.withPlugin("java") {{
         apply(plugin = "jacoco")

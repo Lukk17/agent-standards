@@ -1,31 +1,33 @@
-"""Tests for .metrics/tools/quality_loop/loop.py: which tool runs when, with which arguments.
+"""Tests for quality_loop/loop.py in the quality-loop tools: which tool runs when, with which arguments.
 
 The tool environments are replaced by fixed paths and every command goes to a RecordingRunner, so these cases pin
 the order and the arguments of the runs without starting a tool.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
-from tests.quality_loop_support import RecordingRunner, write
+from tests.quality_loop_support import RecordingRunner, git_project, write
 
 from quality_loop import environments, loop
 from quality_loop.host import Host
 
 POSIX = Host(windows=False)
 WINDOWS = Host(windows=True)
+TOOLS = Path(".agents/skills/quality-loop/tools")
 
 
 @pytest.fixture(autouse=True)
 def ready_tool_environments(monkeypatch):
     monkeypatch.setattr(
-        environments, "tool_python", lambda _tools, tool, _host, _run, _say: Path(f"/envs/{tool}/python")
+        environments, "ready_tools", lambda _tools, _host, _run, _say: {tool: Path(f"/envs/{tool}/python") for tool in environments.TOOLS}
     )
     monkeypatch.setattr(loop.prepare, "git_ignores", lambda _root, _folder: True)
 
 
 def session(root, runner, host=POSIX, said=None):
-    return loop.Session(root=root, tools_dir=root / ".metrics" / "tools", host=host, run=runner, say=(said if said is not None else []).append)
+    return loop.Session(root=root, tools_dir=root / TOOLS, host=host, run=runner, say=(said if said is not None else []).append)
 
 
 def python_project(root):
@@ -65,6 +67,8 @@ def test_surviving_mutants_are_data_for_measure_and_a_status_for_mutate(tmp_path
 
     def survivors(argv, _cwd):
         return loop.MUTATOR_SURVIVED if "mutator" in argv else 0
+
+    git_project(tmp_path)
 
     assert loop.measure(session(tmp_path, RecordingRunner(survivors))) == loop.SUCCESS
     assert loop.mutate(session(tmp_path, RecordingRunner(survivors)), changed=True) == loop.SURVIVED
@@ -127,21 +131,22 @@ def test_two_languages_where_one_needs_the_wrappers_commands_run_once_per_langua
 
 
 def test_mutate_changed_produces_its_own_coverage_with_the_wrappers_command(tmp_path):
-    gradle_project(tmp_path)
+    gradle_project(git_project(tmp_path))
     runner = RecordingRunner()
 
     loop.mutate(session(tmp_path, runner), changed=True)
 
     assert runner.tool_runs("crapper") == []
+    assert runner.walked("mutator") == [[]]
     assert runner.tool_runs("mutator") == [
         [
-            "--changed",
             "--coverage-command",
             "gradle --no-daemon test jacocoTestReport",
             "--test-command",
             "gradle --no-daemon -q --offline --rerun-tasks test",
             "--timeout-factor",
             "30",
+            str(tmp_path.resolve() / "src" / "main" / "java" / "App.java"),
         ]
     ]
 
@@ -153,7 +158,7 @@ def test_on_windows_mutator_starts_through_the_process_group_shim(tmp_path):
     loop.measure(session(tmp_path, runner, host=WINDOWS))
 
     (mutator,) = [command for command in runner.commands if command[0] == "/envs/mutator/python"]
-    assert mutator[1] == str(tmp_path / ".metrics" / "tools" / "quality_loop" / "mutator_windows.py")
+    assert mutator[1] == str(tmp_path / TOOLS / "quality_loop" / "mutator_windows.py")
     assert "--test-command" in mutator
 
 
@@ -222,3 +227,108 @@ def test_a_gradle_build_file_that_is_not_utf8_stops_the_run_before_any_tool(tmp_
     assert loop.measure(session(tmp_path, runner, said=said)) == loop.FAILED
     assert runner.commands == []
     assert any("build.gradle is not UTF-8" in line and "Nothing was measured" in line for line in said)
+
+
+def agent_folders(root):
+    """The folders agents read their skills, subagents and settings from, each holding Python the tools would measure."""
+    for folder in (".agents/skills/quality-loop/tools/crapper", ".claude/hooks", ".opencode", ".kilo", ".codex", ".github/agents"):
+        write(root, f"{folder}/tool.py")
+
+
+def test_every_tool_walks_the_project_without_the_agent_folders(tmp_path):
+    python_project(tmp_path)
+    agent_folders(tmp_path)
+    write(tmp_path, ".github/scripts/release.py")
+    write(tmp_path, "main.py")
+    write(tmp_path, "README.md")
+    runner = RecordingRunner()
+
+    assert loop.measure(session(tmp_path, runner)) == loop.SUCCESS
+
+    walked = [".github/scripts", "main.py", "src"]
+    assert runner.walked("crapper") == runner.walked("dryer") == runner.walked("mutator") == [walked]
+
+
+def test_every_run_of_a_per_language_measure_walks_the_same_paths(tmp_path):
+    python_project(tmp_path)
+    gradle_project(tmp_path)
+    agent_folders(tmp_path)
+
+    runner = RecordingRunner(writes_jacoco)
+    loop.measure(session(tmp_path, runner))
+
+    assert runner.walked("crapper") == [["src"]] * 3
+    assert runner.walked("mutator") == [["src"]] * 2
+
+
+def test_mutate_changed_mutates_only_the_changed_files_outside_the_agent_folders(tmp_path):
+    python_project(git_project(tmp_path))
+    agent_folders(tmp_path)
+    write(tmp_path, "tests/test_app.py")
+    runner = RecordingRunner()
+
+    assert loop.mutate(session(tmp_path, runner), changed=True) == loop.SUCCESS
+
+    assert runner.tool_runs("mutator") == [[str(tmp_path.resolve() / "src" / "app.py")]]
+
+
+def test_mutate_changed_with_nothing_changed_runs_no_tool(tmp_path):
+    git_project(tmp_path)
+    write(tmp_path, ".agents/skills/quality-loop/tools/run.py")
+    write(tmp_path, "README.md")
+    said = []
+    runner = RecordingRunner()
+
+    assert loop.mutate(session(tmp_path, runner, said=said), changed=True) == loop.SUCCESS
+    assert runner.commands == []
+    assert said == ["No changed source file to mutate."]
+
+
+def test_mutate_changed_outside_a_repository_fails_naming_git(tmp_path):
+    python_project(tmp_path)
+    said = []
+
+    assert loop.mutate(session(tmp_path, RecordingRunner(), said=said), changed=True) == loop.FAILED
+    assert said[0].startswith("mutate --changed reads git status, and git could not:")
+
+
+def test_mutate_changed_runs_only_the_languages_with_a_changed_file(tmp_path):
+    gradle_project(tmp_path)
+    write(tmp_path, "pyproject.toml", "[tool.pytest.ini_options]\n")
+    write(tmp_path, ".venv/bin/python")
+    write(tmp_path, "src/app.py")
+    git_project(tmp_path)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "src/main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "java"],
+        check=True,
+    )
+    runner = RecordingRunner()
+
+    loop.mutate(session(tmp_path, runner), changed=True)
+
+    assert runner.tool_runs("mutator") == [[".py", str(tmp_path.resolve() / "src" / "app.py")]]
+
+
+def test_a_tools_folder_the_cache_cannot_take_fails_before_any_tool(tmp_path, monkeypatch):
+    python_project(tmp_path)
+
+    def full(_tools, _host, _run, _say):
+        raise OSError("[Errno 28] No space left on device")
+
+    monkeypatch.setattr(environments, "ready_tools", full)
+    said = []
+    runner = RecordingRunner()
+
+    assert loop.measure(session(tmp_path, runner, said=said)) == loop.FAILED
+    assert runner.tool_runs("crapper") == []
+    assert "Could not copy the tools into the cache folder: [Errno 28] No space left on device" in said
+
+
+def test_the_end_of_a_measure_names_the_launcher_the_user_runs(tmp_path):
+    python_project(tmp_path)
+    said = []
+
+    loop.measure(session(tmp_path, RecordingRunner(), said=said))
+
+    assert "Scores are in .metrics/. Read the worst with: .agents/skills/quality-loop/tools/run summary" in said

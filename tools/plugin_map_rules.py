@@ -6,7 +6,6 @@ marketplace" in CONTRIBUTING.md state them in prose.
 """
 from __future__ import annotations
 
-import pathlib
 from collections.abc import Iterable
 
 from mcp_pins import floating
@@ -26,8 +25,6 @@ from plugin_model import (
     PROJECT_SCRIPT,
     PROJECT_START,
     PYTHON_PICK,
-    ROOT_DISCOVERED,
-    SKILLS_DIR,
     Bundle,
     Hook,
     Sources,
@@ -224,32 +221,6 @@ def _core_problems(sources: Sources) -> list[str]:
     return problems
 
 
-def _skill_file_problems(sources: Sources) -> list[str]:
-    """Each skill_files entry names a known skill and paths of the repository outside the skills folder."""
-    problems: list[str] = []
-    for skill, paths in sources.plugin_map.skill_files.items():
-        if skill not in sources.skills:
-            problems.append(f"skill_files names {skill!r}, which is no skill under {SKILLS_DIR}")
-        for path in paths:
-            if pathlib.PurePosixPath(path).is_relative_to(SKILLS_DIR):
-                problems.append(f"skill_files of {skill!r} names {path!r}, which is inside {SKILLS_DIR} and ships with its own skill")
-            elif not (sources.root / path).exists():
-                problems.append(f"skill_files of {skill!r} names {path!r}, which this repository does not hold")
-    return problems
-
-
-def _root_entry_problems(sources: Sources) -> list[str]:
-    """While a skill plugin ships from the repository root, the root holds nothing Claude Code loads from a plugin root."""
-    if not sources.plugin_map.skill_files:
-        return []
-    shipped = ", ".join(sorted(sources.plugin_map.skill_files))
-    return [
-        f"{entry} sits at the repository root, which Claude Code loads into every plugin that ships from the root: {shipped}"
-        for entry in ROOT_DISCOVERED
-        if (sources.root / entry).exists()
-    ]
-
-
 def repository_plugins(sources: Sources) -> list[str]:
     """Every plugin that this repository's own sessions switch on, in marketplace order.
 
@@ -283,7 +254,7 @@ def check_map(sources: Sources) -> list[str]:
     """Every rule the map has to meet, as a list of problems. Empty means renderable."""
     problems = (
         _name_problems(sources) + _membership_problems(sources) + _wiring_problems(sources)
-        + _graph_problems(sources) + _skill_file_problems(sources) + _root_entry_problems(sources)
+        + _graph_problems(sources)
         + _repository_problems(sources)
     )
     return problems or _core_problems(sources)

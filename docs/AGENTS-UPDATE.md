@@ -16,8 +16,9 @@
   the markdown lint pass that runs after an edit, and the task-list mirror. Beside them,
   [.agents/plugin/hooks.js](https://github.com/Lukk17/agent-standards/blob/master/.agents/plugin/hooks.js), the OpenCode and Kilo Code adapter that runs them all.
 - [.github/hooks/preflight.json](../.github/hooks/preflight.json), the GitHub Copilot hook configuration.
-- [.metrics/tools/](../.metrics/tools/README.md), Robert C. Martin's three quality tools, copied unchanged, and the wrapper
-  that runs them. The scores the tools write beside it in `.metrics/` are yours.
+- [.agents/skills/quality-loop/tools/](../.agents/skills/quality-loop/tools/README.md), Robert C. Martin's three quality
+  tools, copied unchanged, and the wrapper that runs them, inside the `quality-loop` skill. The scores the tools write
+  in `.metrics/` at the project root are yours.
 - [AGENT_TOOLING.md](AGENT_TOOLING.md), [MCP_SETUP.md](MCP_SETUP.md), [GLOBAL_SETUP.md](GLOBAL_SETUP.md), and
   [AGENTS-UPDATE.md](AGENTS-UPDATE.md), this file, which refreshes itself.
 - In a project that keeps every OpenCode file in `.opencode`, the same skills, subagents, hooks, reply rules and plugin under `.opencode/skills`, `.opencode/agents`, `.opencode/hooks`, `.opencode/instructions` and `.opencode/plugins/agent-standards`, refreshed as [OpenCode 2.x with everything in .opencode](#opencode-2x-with-everything-in-opencode) says.
@@ -28,8 +29,8 @@ and wrong every time after, because it re-adds skills and subagents you removed 
 The routine refresh, the Unix shell and PowerShell sections below, touches only what is already in your working
 tree. A skill you added locally that does not exist upstream is left alone. A skill you deleted stays deleted. To
 adopt a brand-new upstream skill or subagent, run a one-off `git checkout agent-standards/master -- <path>` for it
-once, and later refreshes will keep it current. To adopt the quality loop, check out `.agents/skills/quality-loop`, the
-`quality-loop` subagent file of each agent tree you hold and `.metrics/tools` once. On Claude Code, install the `agent-quality-loop` plugin, which brings the skill and the tools.
+once, and later refreshes will keep it current. To adopt the quality loop, check out `.agents/skills/quality-loop`, which
+holds the tools, and the `quality-loop` subagent file of each agent tree you hold once. On Claude Code, install the `agent-quality-loop` plugin, which brings the skill and the tools.
 
 Your configuration files are outside that routine entirely. Each shell section below ends with the two commands that
 handle them, and [what this skips](#what-this-skips-and-why) says which half of each file is yours.
@@ -224,11 +225,10 @@ Refresh the shipped documents, including this one.
 git checkout agent-standards/master -- docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
-Remove Robert C. Martin's three tools first, so a file upstream deleted does not linger. Only the files git tracks go,
-so the tool environments, which git ignores, stay in place.
+Robert C. Martin's quality tools travel inside the `quality-loop` skill, in `.agents/skills/quality-loop/tools`, and the skills pull below brings them. Remove his three tools from that folder first, so a file upstream deleted does not linger. Only the files git tracks go.
 
 ```bash
-if [ -d .metrics/tools ]; then git rm -r -q --ignore-unmatch -- .metrics/tools/crapper .metrics/tools/dryer .metrics/tools/mutator; fi
+if [ -d .agents/skills/quality-loop/tools ] && [ ! -L .agents/skills/quality-loop/tools ]; then git rm -r -q --ignore-unmatch -- .agents/skills/quality-loop/tools/crapper .agents/skills/quality-loop/tools/dryer .agents/skills/quality-loop/tools/mutator; fi
 ```
 
 Every hook now sits in its own folder, such as `.agents/hooks/preflight-gate/preflight_gate.py`. Remove the copies an older import left directly in `.agents/hooks/`, keeping the folder itself so the refresh below still finds it, so the OpenCode and Kilo Code runner never runs a stale one beside the new folder. Until the wiring files are refreshed at the end of this page, a Claude Code, Codex or Copilot hook that still names an old path finds no script and allows the call.
@@ -243,10 +243,16 @@ The status check hook, `.agents/hooks/status-block-check/status_block_check.py`,
 if [ -d .agents/hooks/status-block-check ] || [ -d .agents/hooks/task-watchdog ]; then git rm -r -q --ignore-unmatch -- .agents/hooks/status-block-check .agents/hooks/task-watchdog && rm -rf -- .agents/hooks/status-block-check .agents/hooks/task-watchdog; fi
 ```
 
-Refresh the hook folders, the OpenCode and Kilo plugin, the Copilot hook file, and the quality tools.
+Refresh the hook folders, the OpenCode and Kilo plugin, and the Copilot hook file.
 
 ```bash
-for p in .agents/hooks .agents/plugin .github/hooks .metrics/tools; do [ -e "$p" ] && git checkout agent-standards/master -- "$p" 2>/dev/null || true; done
+for p in .agents/hooks .agents/plugin .github/hooks; do [ -e "$p" ] && git checkout agent-standards/master -- "$p" 2>/dev/null || true; done
+```
+
+Move the project to the new layout of the quality tools. An older import put them in `.metrics/tools`, and they now come with the `quality-loop` skill. Remove the old copy and the tool environments inside it. The scores in `.metrics/` stay. The old copy keeps working until this step runs.
+
+```bash
+if [ -d .metrics/tools ]; then git rm -r -q --ignore-unmatch -- .metrics/tools && rm -rf -- .metrics/tools; fi
 ```
 
 The `security-review` skill is now `application-security-review`. If you have the old one, take the new folder and remove the old, so the refresh below finds it:
@@ -255,16 +261,10 @@ The `security-review` skill is now `application-security-review`. If you have th
 if [ -d .agents/skills/security-review ]; then git checkout agent-standards/master -- .agents/skills/application-security-review && git rm -r -q --ignore-unmatch -- .agents/skills/security-review && rm -rf -- .agents/skills/security-review; fi
 ```
 
-Upstream no longer ships the link `.agents/skills/quality-loop/tools`, because Windows checks a link out as a plain text file. The skill now finds its tools in `.metrics/tools` at the project root. Remove the link from git before the skills are pulled, because pulling a folder never deletes a file in it. The command does nothing when there is no link.
+An older import left `.agents/skills/quality-loop/tools` as a link to `.metrics/tools`, or, on Windows, as a plain text file that holds the link's target. Remove it before the skills are pulled, because the pull cannot put the tools folder where a file stands. The command leaves a real tools folder alone and does nothing when there is no link.
 
 ```bash
-git rm -q --ignore-unmatch -- .agents/skills/quality-loop/tools
-```
-
-`git rm` leaves the link when git does not track it. Delete it.
-
-```bash
-git clean -f -d -x -q -- .agents/skills/quality-loop/tools
+if [ -L .agents/skills/quality-loop/tools ] || [ -f .agents/skills/quality-loop/tools ]; then git rm -q --cached --ignore-unmatch -- .agents/skills/quality-loop/tools; rm -f -- .agents/skills/quality-loop/tools; fi
 ```
 
 Pull the upstream copy of every skill you currently have. Skills missing upstream are skipped silently.
@@ -336,11 +336,10 @@ Refresh the shipped documents, including this one.
 git checkout agent-standards/master -- docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
-Remove Robert C. Martin's three tools first, so a file upstream deleted does not linger. Only the files git tracks go,
-so the tool environments, which git ignores, stay in place.
+Robert C. Martin's quality tools travel inside the `quality-loop` skill, in `.agents/skills/quality-loop/tools`, and the skills pull below brings them. Remove his three tools from that folder first, so a file upstream deleted does not linger. Only the files git tracks go.
 
 ```powershell
-if (Test-Path .metrics/tools) { git rm -r -q --ignore-unmatch -- .metrics/tools/crapper .metrics/tools/dryer .metrics/tools/mutator }
+$t = Get-Item -Force -LiteralPath .agents/skills/quality-loop/tools -ErrorAction SilentlyContinue; if ($t -and $t.PSIsContainer -and -not $t.LinkType) { git rm -r -q --ignore-unmatch -- .agents/skills/quality-loop/tools/crapper .agents/skills/quality-loop/tools/dryer .agents/skills/quality-loop/tools/mutator }
 ```
 
 Every hook now sits in its own folder, such as `.agents/hooks/preflight-gate/preflight_gate.py`. Remove the copies an older import left directly in `.agents/hooks/`, keeping the folder itself so the refresh below still finds it, so the OpenCode and Kilo Code runner never runs a stale one beside the new folder. Until the wiring files are refreshed at the end of this page, a Claude Code, Codex or Copilot hook that still names an old path finds no script and allows the call.
@@ -355,10 +354,16 @@ The status check hook, `.agents/hooks/status-block-check/status_block_check.py`,
 if ((Test-Path .agents/hooks/status-block-check) -or (Test-Path .agents/hooks/task-watchdog)) { git rm -r -q --ignore-unmatch -- .agents/hooks/status-block-check .agents/hooks/task-watchdog; Remove-Item -Recurse -Force -LiteralPath .agents/hooks/status-block-check, .agents/hooks/task-watchdog -ErrorAction SilentlyContinue }
 ```
 
-Refresh the hook folders, the OpenCode and Kilo plugin, the Copilot hook file, and the quality tools.
+Refresh the hook folders, the OpenCode and Kilo plugin, and the Copilot hook file.
 
 ```powershell
-foreach ($p in '.agents/hooks', '.agents/plugin', '.github/hooks', '.metrics/tools') { if (Test-Path $p) { git checkout agent-standards/master -- $p 2>$null } }
+foreach ($p in '.agents/hooks', '.agents/plugin', '.github/hooks') { if (Test-Path $p) { git checkout agent-standards/master -- $p 2>$null } }
+```
+
+Move the project to the new layout of the quality tools. An older import put them in `.metrics/tools`, and they now come with the `quality-loop` skill. Remove the old copy and the tool environments inside it. The scores in `.metrics/` stay. The old copy keeps working until this step runs.
+
+```powershell
+if (Test-Path .metrics/tools) { git rm -r -q --ignore-unmatch -- .metrics/tools; Remove-Item -Recurse -Force -LiteralPath .metrics/tools -ErrorAction SilentlyContinue }
 ```
 
 The `security-review` skill is now `application-security-review`. If you have the old one, take the new folder and remove the old, so the refresh below finds it:
@@ -367,16 +372,10 @@ The `security-review` skill is now `application-security-review`. If you have th
 if (Test-Path .agents/skills/security-review) { git checkout agent-standards/master -- .agents/skills/application-security-review; if ($LASTEXITCODE -eq 0) { git rm -r -q --ignore-unmatch -- .agents/skills/security-review; Remove-Item -Recurse -Force -LiteralPath .agents/skills/security-review -ErrorAction SilentlyContinue } }
 ```
 
-Upstream no longer ships the link `.agents/skills/quality-loop/tools`, because Windows checks a link out as a plain text file. The skill now finds its tools in `.metrics/tools` at the project root. Remove the link from git before the skills are pulled, because pulling a folder never deletes a file in it. The command does nothing when there is no link.
+An older import left `.agents/skills/quality-loop/tools` as a link to `.metrics/tools`, or, on Windows, as a plain text file that holds the link's target. Remove it before the skills are pulled, because the pull cannot put the tools folder where a file stands. The command leaves a real tools folder alone and does nothing when there is no link.
 
 ```powershell
-git rm -q --ignore-unmatch -- .agents/skills/quality-loop/tools
-```
-
-`git rm` leaves the link when git does not track it. Delete it.
-
-```powershell
-git clean -f -d -x -q -- .agents/skills/quality-loop/tools
+$t = Get-Item -Force -LiteralPath .agents/skills/quality-loop/tools -ErrorAction SilentlyContinue; if ($t -and ($t.LinkType -or -not $t.PSIsContainer)) { git rm -q --cached --ignore-unmatch -- .agents/skills/quality-loop/tools; $t.Delete() }
 ```
 
 Pull the upstream copy of every skill you currently have.
@@ -462,16 +461,28 @@ Unix shell:
 if [ -d .opencode/hooks/status-block-check ] || [ -d .opencode/hooks/task-watchdog ]; then git rm -r -q --ignore-unmatch -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog && rm -rf -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog; fi
 ```
 
-An earlier copy also brought the link `.opencode/skills/quality-loop/tools`, which this layout does not need, because the skill runs its tools from `.metrics/tools`. Remove the link from git. The command does nothing when there is no link. PowerShell or Unix shell, same command:
+An earlier copy brought `.opencode/skills/quality-loop/tools` as a link to `.metrics/tools`, or, on Windows, as a plain text file that holds the link's target. The tools now come in that folder with the skill, so remove the link first, because the copy cannot put a folder where a file stands. The command leaves a real tools folder alone and does nothing when there is no link. PowerShell:
 
-```bash
-git rm -q --ignore-unmatch -- .opencode/skills/quality-loop/tools
+```powershell
+$t = Get-Item -Force -LiteralPath .opencode/skills/quality-loop/tools -ErrorAction SilentlyContinue; if ($t -and ($t.LinkType -or -not $t.PSIsContainer)) { git rm -q --cached --ignore-unmatch -- .opencode/skills/quality-loop/tools; $t.Delete() }
 ```
 
-`git rm` leaves the link when git does not track it. Delete it. PowerShell or Unix shell, same command:
+Unix shell:
 
 ```bash
-git clean -f -d -x -q -- .opencode/skills/quality-loop/tools
+if [ -L .opencode/skills/quality-loop/tools ] || [ -f .opencode/skills/quality-loop/tools ]; then git rm -q --cached --ignore-unmatch -- .opencode/skills/quality-loop/tools; rm -f -- .opencode/skills/quality-loop/tools; fi
+```
+
+The copy below adds and updates files and never deletes one, so remove Robert C. Martin's three tools from that folder first, so a file upstream deleted does not linger. PowerShell:
+
+```powershell
+$t = Get-Item -Force -LiteralPath .opencode/skills/quality-loop/tools -ErrorAction SilentlyContinue; if ($t -and $t.PSIsContainer -and -not $t.LinkType) { git rm -r -q --ignore-unmatch -- .opencode/skills/quality-loop/tools/crapper .opencode/skills/quality-loop/tools/dryer .opencode/skills/quality-loop/tools/mutator; Remove-Item -Recurse -Force -LiteralPath .opencode/skills/quality-loop/tools/crapper, .opencode/skills/quality-loop/tools/dryer, .opencode/skills/quality-loop/tools/mutator -ErrorAction SilentlyContinue }
+```
+
+Unix shell:
+
+```bash
+if [ -d .opencode/skills/quality-loop/tools ] && [ ! -L .opencode/skills/quality-loop/tools ]; then git rm -r -q --ignore-unmatch -- .opencode/skills/quality-loop/tools/crapper .opencode/skills/quality-loop/tools/dryer .opencode/skills/quality-loop/tools/mutator && rm -rf -- .opencode/skills/quality-loop/tools/crapper .opencode/skills/quality-loop/tools/dryer .opencode/skills/quality-loop/tools/mutator; fi
 ```
 
 Copy upstream's `.agents` folders into `.opencode`, renaming every path on the way. Upstream's Claude Code hooks stay out, because OpenCode never runs them. PowerShell:
@@ -486,16 +497,28 @@ Unix shell:
 python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude',);s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
 ```
 
-Pull the files whose paths stay the same. `.metrics/tools` comes too, and you commit it in the project like the rest: the quality-loop skill runs the tools as `.metrics/tools/run` from the project root and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
+Pull the files whose paths stay the same. The quality-loop skill runs its tools as `.opencode/skills/quality-loop/tools/run` from the project and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+```
+
+Move the project to the new layout of the quality tools. An older import put them in `.metrics/tools`, and they now come with the `quality-loop` skill. Remove the old copy and the tool environments inside it. The scores in `.metrics/` stay. The old copy keeps working until this step runs. PowerShell:
+
+```powershell
+if (Test-Path .metrics/tools) { git rm -r -q --ignore-unmatch -- .metrics/tools; Remove-Item -Recurse -Force -LiteralPath .metrics/tools -ErrorAction SilentlyContinue }
+```
+
+Unix shell:
+
+```bash
+if [ -d .metrics/tools ]; then git rm -r -q --ignore-unmatch -- .metrics/tools && rm -rf -- .metrics/tools; fi
 ```
 
 Check that the task list, its widget and their temporary `.tasks.*.tmp` files stay out of git. Each line that is missing is added and the rest is left alone. PowerShell:

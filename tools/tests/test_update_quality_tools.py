@@ -1,7 +1,7 @@
 """Tests for tools/update_quality_tools.py, which copies newer pinned commits of Robert C. Martin's tools.
 
 Every case runs against local git repositories standing in for his three, named in a VERSIONS file of a throwaway
-tools folder, so no case touches the network or the real `.metrics/tools`.
+tools folder, so no case touches the network or the real tools folder in the quality-loop skill.
 """
 
 import importlib.util
@@ -208,3 +208,8 @@ def test_a_tool_that_brings_a_symbolic_link_is_refused(tools, tmp_path):
 
     assert UPDATE.main(["--tools-dir", str(folder), "--no-verify"]) == 2
     assert (folder / "crapper" / "old.py").exists()
+
+
+def test_the_default_tools_folder_is_the_quality_loop_skill_s_own():
+    assert UPDATE.TOOLS_DIR == REPO_ROOT / ".agents" / "skills" / "quality-loop" / "tools"
+    assert (UPDATE.TOOLS_DIR / UPDATE.VERSIONS_NAME).is_file()

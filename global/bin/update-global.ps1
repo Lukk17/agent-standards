@@ -3,8 +3,7 @@
 .SYNOPSIS
     Updates the global agent-standards install in a home directory from the committed state of the repository.
 .DESCRIPTION
-    The install lives in ~/.config/agents. The hook scripts, the plugin, the reply rules, the quality-loop skill's tools in
-    .metrics/tools and this updater are refreshed in full. Only
+    The install lives in ~/.config/agents. The hook scripts, the plugin, the reply rules and this updater are refreshed in full. Only
     the skills and subagents already installed are refreshed, and none is ever added. A file is removed only when the
     previously installed commit shipped it and the new one no longer does. Afterwards the skill links in
     ~/.config/codex/skills of that home are brought in step. From the one source of the reply rules it generates the
@@ -41,7 +40,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-$UpstreamPaths = @('.agents/hooks', '.agents/plugin', '.agents/instructions', 'global/bin', '.metrics/tools', '.agents/skills', '.agents/agents', '.codex/agents', '.github/agents')
+$UpstreamPaths = @('.agents/hooks', '.agents/plugin', '.agents/instructions', 'global/bin', '.agents/skills', '.agents/agents', '.codex/agents', '.github/agents')
 $WiringFiles = @('.codex/config.toml', '.github/hooks/preflight.json', 'docs/GLOBAL_SETUP.md')
 $InstallDir = '.config/agents'
 $CodexHomeDir = '.config/codex'
@@ -174,10 +173,15 @@ function Remove-InstalledFile {
         return
     }
     Remove-Item -LiteralPath $Target -Force
-    $directory = [IO.Path]::GetDirectoryName($Target)
-    while ($directory -ne $Root -and -not (Get-ChildItem -LiteralPath $directory -Force | Select-Object -First 1)) {
-        Remove-Item -LiteralPath $directory
-        $directory = [IO.Path]::GetDirectoryName($directory)
+    Remove-EmptyFolders -Directory ([IO.Path]::GetDirectoryName($Target)) -StopAt $Root
+}
+
+# Removes Directory and then each parent while it is empty, hidden ones included, up to StopAt, which stays.
+function Remove-EmptyFolders([string]$Directory, [string]$StopAt) {
+    while ($Directory -ne $StopAt -and (Test-Path -LiteralPath $Directory -PathType Container) -and
+        -not (Get-ChildItem -LiteralPath $Directory -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $Directory -Force
+        $Directory = [IO.Path]::GetDirectoryName($Directory)
     }
 }
 
@@ -300,6 +304,24 @@ function Test-ShippedBeforeUnder([string]$Prefix) {
     return $false
 }
 
+# Removes each link or plain file directly in the installed skill HomePrefix where the upstream skill UpstreamPrefix
+# ships a folder of that name, without following the link.
+function Remove-LinkInPlaceOfFolder([string]$UpstreamPrefix, [string]$HomePrefix) {
+    foreach ($folder in (Get-ChildItem -LiteralPath (Join-Relative $script:Tree $UpstreamPrefix) -Directory -Force)) {
+        if ($folder.LinkType) {
+            continue
+        }
+        $relative = "$HomePrefix/$($folder.Name)"
+        $item = Get-Item -LiteralPath (Join-Relative $HomeDir $relative) -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.LinkType -or -not $item.PSIsContainer)) {
+            Write-Action -Verb 'remove' -Relative $relative -Note ' (link replaced by folder)'
+            if (-not $DryRun) {
+                $item.Delete()
+            }
+        }
+    }
+}
+
 function Sync-InstalledSkill {
     foreach ($name in (Get-VisibleNameList (Join-Relative $HomeDir "$InstallDir/skills") -Directory)) {
         if ($ReservedSkillNames -contains $name.ToLowerInvariant()) {
@@ -318,6 +340,7 @@ function Sync-InstalledSkill {
             }
         }
         elseif (Test-Path -LiteralPath (Join-Relative $script:Tree $upstream) -PathType Container) {
+            Remove-LinkInPlaceOfFolder $upstream $relative
             Sync-Tree $upstream $relative
         }
         elseif (Test-ShippedBeforeUnder $upstream) {
@@ -905,7 +928,6 @@ try {
     Sync-Tree '.agents/plugin' "$InstallDir/plugin"
     Sync-Tree '.agents/instructions' "$InstallDir/instructions"
     Sync-Tree 'global/bin' "$InstallDir/bin"
-    Sync-Tree '.metrics/tools' "$InstallDir/.metrics/tools"
     Sync-InstalledSkill
     Sync-InstalledSubagent
     Update-ReplyRule

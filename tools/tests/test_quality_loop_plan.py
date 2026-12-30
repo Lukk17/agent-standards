@@ -1,4 +1,4 @@
-"""Tests for .metrics/tools/quality_loop/plan.py: the commands each language gets on each system."""
+"""Tests for quality_loop/plan.py in the quality-loop tools: the commands each language gets on each system."""
 
 import json
 from pathlib import Path

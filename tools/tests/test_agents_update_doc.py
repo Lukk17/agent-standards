@@ -4,8 +4,9 @@ The guide is the only way a project imported with git takes an upstream
 change, so the steps that move or rename upstream paths are run here for real:
 a fake upstream with the current layout, a project imported from an older
 one, and the guide's own fenced bash blocks, picked by a phrase each holds.
-The PowerShell blocks mirror them line for line and are not run here, because
-pwsh is not on every machine the suite runs on.
+The PowerShell blocks mirror them line for line. Most are compared as text,
+and the ones that tell a link from a real folder also run under pwsh where it
+is installed, because that test differs between the two shells.
 """
 
 import json
@@ -21,6 +22,7 @@ from tests.document_support import documented_imports, fenced_block
 
 GUIDE = REPO_ROOT / "docs" / "AGENTS-UPDATE.md"
 BASH = shutil.which("bash")
+PWSH = shutil.which("pwsh")
 IDENTITY = ("-c", "user.name=test", "-c", "user.email=test@example.invalid")
 OLD_FLAT_HOOKS = (
     "preflight_gate.py",
@@ -190,7 +192,8 @@ OPENCODE_UPSTREAM = {
     ".agents/skills/kept/SKILL.md": "skill\n",
     ".agents/skills/quality-loop/SKILL.md": "loop\n",
     ".agents/skills/quality-loop/references/running.md": "running\n",
-    ".metrics/tools/run": "wrapper\n",
+    ".agents/skills/quality-loop/tools/run": "wrapper\n",
+    ".agents/skills/quality-loop/tools/crapper/cli.py": "crapper\n",
     ".agents/agents/pro.md": "agent\n",
     ".agents/hooks/preflight-gate/preflight_gate.py": "gate\n",
     ".agents/hooks/copilot/prompt-reminder/prompt_reminder.py": "reminder\n",
@@ -242,8 +245,9 @@ def test_the_opencode_layout_copy_puts_every_upstream_folder_under_opencode_and_
         ".opencode/skills/kept/SKILL.md",
         ".opencode/skills/quality-loop/SKILL.md",
         ".opencode/skills/quality-loop/references/running.md",
+        ".opencode/skills/quality-loop/tools/crapper/cli.py",
+        ".opencode/skills/quality-loop/tools/run",
     ]
-    assert not os.path.lexists(opencode_project / OPENCODE_QUALITY_LOOP_TOOLS)
     assert not (opencode_project / ".agents").exists()
 
 
@@ -336,91 +340,256 @@ def test_the_opencode_layout_hook_removal_leaves_a_project_without_the_removed_h
     assert git(opencode_project, "status", "--porcelain") == before
 
 
-OPENCODE_TOOLS_LINK_REMOVAL_STEP = f"git rm -q --ignore-unmatch -- {OPENCODE_QUALITY_LOOP_TOOLS}"
-OPENCODE_TOOLS_LINK_CLEAN_STEP = f"git clean -f -d -x -q -- {OPENCODE_QUALITY_LOOP_TOOLS}"
-OPENCODE_TOOLS_LINK_STEPS = (OPENCODE_TOOLS_LINK_REMOVAL_STEP, OPENCODE_TOOLS_LINK_CLEAN_STEP)
+def link_removal(folder: str) -> str:
+    """The Unix shell step that removes an old quality-loop tools link, or the text file Windows made of one."""
+    return f"if [ -L {folder} ] || [ -f {folder} ]; then git rm -q --cached --ignore-unmatch -- {folder}; rm -f -- {folder}; fi"
 
 
-@pytest.mark.parametrize("step", OPENCODE_TOOLS_LINK_STEPS)
-def test_the_readme_gives_the_opencode_layout_the_same_tools_link_removal_as_the_guide(step):
+def link_removal_powershell(folder: str) -> str:
+    return (
+        f"$t = Get-Item -Force -LiteralPath {folder} -ErrorAction SilentlyContinue; if ($t -and ($t.LinkType -or -not $t.PSIsContainer)) "
+        f"{{ git rm -q --cached --ignore-unmatch -- {folder}; $t.Delete() }}"
+    )
+
+
+OPENCODE_TOOLS_LINK_STEP = link_removal(OPENCODE_QUALITY_LOOP_TOOLS)
+OPENCODE_VENDORED_REMOVAL_STEP = f"if [ -d {OPENCODE_QUALITY_LOOP_TOOLS} ] && [ ! -L {OPENCODE_QUALITY_LOOP_TOOLS} ]; then"
+AGENTS_QUALITY_LOOP_TOOLS = ".agents/skills/quality-loop/tools"
+AGENTS_TOOLS_LINK_STEP = link_removal(AGENTS_QUALITY_LOOP_TOOLS)
+AGENTS_VENDORED_REMOVAL_STEP = f"if [ -d {AGENTS_QUALITY_LOOP_TOOLS} ] && [ ! -L {AGENTS_QUALITY_LOOP_TOOLS} ]; then"
+AGENTS_SKILL_PULL = "for d in .agents/skills/*/; do"
+OLD_TOOLS_REMOVAL_STEP = "if [ -d .metrics/tools ]; then git rm -r -q --ignore-unmatch -- .metrics/tools && rm -rf -- .metrics/tools; fi"
+
+
+def test_the_readme_gives_the_opencode_layout_the_same_tools_link_removal_as_the_guide():
     # Given the guide's step that removes the quality-loop tools link an earlier copy left in the .opencode layout
-    guide = bash_block(step)
+    guide = bash_block(OPENCODE_TOOLS_LINK_STEP)
 
     # When
-    readme = fenced_block(README, "bash", step)
+    readme = fenced_block(README, "bash", OPENCODE_TOOLS_LINK_STEP)
 
-    # Then the README's update shows the same step, one command for both shells
-    assert readme == guide == step
+    # Then the README's update shows the same step, in both shells, and the same removal of the vendored tools
+    assert readme == guide == OPENCODE_TOOLS_LINK_STEP
+    powershell = link_removal_powershell(OPENCODE_QUALITY_LOOP_TOOLS)
+    assert fenced_block(README, "powershell", powershell) == fenced_block(GUIDE, "powershell", powershell) == powershell
+    vendored = vendored_removal_powershell(OPENCODE_QUALITY_LOOP_TOOLS)
+    assert fenced_block(README, "powershell", vendored) == vendored
+    assert fenced_block(README, "bash", OPENCODE_VENDORED_REMOVAL_STEP) == bash_block(OPENCODE_VENDORED_REMOVAL_STEP)
 
 
-@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
-def test_the_opencode_layout_refresh_removes_the_tools_link_an_earlier_copy_left(opencode_project, tracked):
+@pytest.mark.parametrize("folder", [AGENTS_QUALITY_LOOP_TOOLS, OPENCODE_QUALITY_LOOP_TOOLS])
+def test_the_guide_gives_powershell_the_link_removal_of_the_unix_shell(folder):
+    powershell = fenced_block(GUIDE, "powershell", link_removal_powershell(folder))
+
+    assert powershell == link_removal_powershell(folder)
+
+
+@pytest.mark.parametrize("kind", ["tracked", "untracked", "windows-text-file"])
+def test_the_opencode_layout_refresh_removes_the_tools_link_an_earlier_copy_left(opencode_project, kind):
     # Given a project of the .opencode layout that holds the quality-loop tools link from an earlier copy
     link = opencode_project / OPENCODE_QUALITY_LOOP_TOOLS
     link.parent.mkdir(parents=True)
-    link.symlink_to("../../../.metrics/tools")
-    if tracked:
+    if kind == "windows-text-file":
+        link.write_text("../../../.metrics/tools", encoding="utf-8")
+    else:
+        link.symlink_to("../../../.metrics/tools")
+    if kind != "untracked":
         git(opencode_project, "add", "--all")
         git(opencode_project, "commit", "--quiet", "-m", "import with the tools link")
 
     # When the removal steps and the folder copy run
-    for step in OPENCODE_TOOLS_LINK_STEPS:
-        run(opencode_project, bash_block(step))
+    run(opencode_project, bash_block(OPENCODE_TOOLS_LINK_STEP))
+    run(opencode_project, bash_block(OPENCODE_VENDORED_REMOVAL_STEP))
     run(opencode_project, bash_block(OPENCODE_COPY))
 
-    # Then the link is gone from the folder and the index, and the skill's own files are in place
-    assert not os.path.lexists(link)
-    assert git(opencode_project, "ls-files", "--", OPENCODE_QUALITY_LOOP_TOOLS) == ""
+    # Then the link is gone and the skill's tools folder is in its place
+    assert not link.is_symlink()
+    assert (link / "run").read_text(encoding="utf-8") == "wrapper\n"
     assert (opencode_project / ".opencode" / "skills" / "quality-loop" / "SKILL.md").read_text(encoding="utf-8") == "loop\n"
 
 
-AGENTS_QUALITY_LOOP_TOOLS = ".agents/skills/quality-loop/tools"
-AGENTS_TOOLS_LINK_STEPS = (
-    f"git rm -q --ignore-unmatch -- {AGENTS_QUALITY_LOOP_TOOLS}",
-    f"git clean -f -d -x -q -- {AGENTS_QUALITY_LOOP_TOOLS}",
-)
-AGENTS_SKILL_PULL = "for d in .agents/skills/*/; do"
+def test_the_opencode_layout_refresh_replaces_the_vendored_tools_and_keeps_the_rest_of_the_folder(opencode_project):
+    # Given a project of the .opencode layout already on the tools folder, with a file upstream since deleted
+    run(opencode_project, bash_block(OPENCODE_COPY))
+    write(opencode_project, f"{OPENCODE_QUALITY_LOOP_TOOLS}/crapper/gone.py", "deleted upstream\n")
+    git(opencode_project, "add", "--all")
+    git(opencode_project, "commit", "--quiet", "-m", "import")
+    before = git(opencode_project, "status", "--porcelain")
+
+    # When the link step, the vendored removal and the copy run
+    run(opencode_project, bash_block(OPENCODE_TOOLS_LINK_STEP))
+    run(opencode_project, bash_block(OPENCODE_VENDORED_REMOVAL_STEP))
+    run(opencode_project, bash_block(OPENCODE_COPY))
+
+    # Then the deleted file is gone, the real folder was never taken for a link, and the rest came back unchanged
+    assert before == ""
+    assert not (opencode_project / OPENCODE_QUALITY_LOOP_TOOLS / "crapper" / "gone.py").exists()
+    assert (opencode_project / OPENCODE_QUALITY_LOOP_TOOLS / "crapper" / "cli.py").read_text(encoding="utf-8") == "crapper\n"
+    assert (opencode_project / OPENCODE_QUALITY_LOOP_TOOLS / "run").read_text(encoding="utf-8") == "wrapper\n"
 
 
-@pytest.mark.parametrize("step", AGENTS_TOOLS_LINK_STEPS)
-def test_the_guide_gives_both_shells_the_same_tools_link_removal(step):
-    # Given the Unix shell step
-    unix = bash_block(step)
-
-    # When
-    powershell = fenced_block(GUIDE, "powershell", step)
-
-    # Then PowerShell runs the same command, and it comes before the skills are pulled
-    assert unix == powershell == step
+def test_the_guide_removes_the_tools_link_before_the_skills_are_pulled():
     text = GUIDE.read_text(encoding="utf-8")
-    assert text.index(step) < text.index(AGENTS_SKILL_PULL)
+
+    assert bash_block(AGENTS_TOOLS_LINK_STEP) == AGENTS_TOOLS_LINK_STEP
+    assert text.index(AGENTS_TOOLS_LINK_STEP) < text.index(AGENTS_SKILL_PULL)
+    assert text.index(link_removal_powershell(AGENTS_QUALITY_LOOP_TOOLS)) < text.index("foreach ($d in Get-ChildItem -Directory .agents/skills)")
 
 
-@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
-def test_the_refresh_removes_the_tools_link_an_earlier_import_left_in_the_skill(opencode_project, tracked):
+@pytest.mark.parametrize("kind", ["tracked", "untracked", "windows-text-file"])
+def test_the_refresh_removes_the_tools_link_an_earlier_import_left_in_the_skill(opencode_project, kind):
     # Given a project that imported the quality-loop skill with its old tools link
     project = opencode_project
-    git(project, "checkout", "--quiet", "agent-standards/master", "--", ".agents/skills/quality-loop")
+    git(project, "checkout", "--quiet", "agent-standards/master", "--", ".agents/skills/quality-loop/SKILL.md", ".agents/skills/quality-loop/references")
     link = project / AGENTS_QUALITY_LOOP_TOOLS
-    link.symlink_to("../../../.metrics/tools")
-    if tracked:
+    if kind == "windows-text-file":
+        link.write_text("../../../.metrics/tools", encoding="utf-8")
+    else:
+        link.symlink_to("../../../.metrics/tools")
+    if kind != "untracked":
         git(project, "add", "--all")
         git(project, "commit", "--quiet", "-m", "import with the tools link")
 
-    # When the removal steps and the skill pull run
-    for step in AGENTS_TOOLS_LINK_STEPS:
-        run(project, bash_block(step))
+    # When the vendored removal, the link removal and the skill pull run
+    run(project, bash_block(AGENTS_VENDORED_REMOVAL_STEP))
+    run(project, bash_block(AGENTS_TOOLS_LINK_STEP))
     run(project, bash_block(AGENTS_SKILL_PULL))
 
-    # Then the link is gone from the folder and the index, and the skill's own files are in place
-    assert not os.path.lexists(link)
-    assert git(project, "ls-files", "--", AGENTS_QUALITY_LOOP_TOOLS) == ""
+    # Then the link is gone, and the skill's tools folder came with the skill
+    assert not link.is_symlink()
+    assert (link / "run").read_text(encoding="utf-8") == "wrapper\n"
     assert (project / ".agents" / "skills" / "quality-loop" / "SKILL.md").read_text(encoding="utf-8") == "loop\n"
 
 
-@pytest.mark.parametrize("step", OPENCODE_TOOLS_LINK_STEPS)
-def test_the_opencode_layout_tools_link_removal_leaves_a_project_without_the_link_alone(opencode_project, step):
-    # Given a project that holds no quality-loop tools link
+def test_the_refresh_leaves_a_real_tools_folder_to_the_skill_pull_and_drops_a_file_upstream_deleted(opencode_project):
+    # Given a project already on the new layout, with a vendored file upstream has since deleted
+    project = opencode_project
+    git(project, "checkout", "--quiet", "agent-standards/master", "--", ".agents/skills/quality-loop")
+    write(project, f"{AGENTS_QUALITY_LOOP_TOOLS}/crapper/gone.py", "deleted upstream\n")
+    git(project, "add", "--all")
+    git(project, "commit", "--quiet", "-m", "import")
+
+    # When the vendored removal, the link removal and the skill pull run
+    for block in (AGENTS_VENDORED_REMOVAL_STEP, AGENTS_TOOLS_LINK_STEP, AGENTS_SKILL_PULL):
+        run(project, bash_block(block))
+
+    # Then only the deleted file is gone
+    assert not (project / AGENTS_QUALITY_LOOP_TOOLS / "crapper" / "gone.py").exists()
+    assert (project / AGENTS_QUALITY_LOOP_TOOLS / "crapper" / "cli.py").read_text(encoding="utf-8") == "crapper\n"
+    assert (project / AGENTS_QUALITY_LOOP_TOOLS / "run").read_text(encoding="utf-8") == "wrapper\n"
+
+
+@pytest.mark.parametrize("layout", ["agents", "opencode"])
+def test_the_move_to_the_new_layout_removes_the_old_tools_copy_and_keeps_the_scores(opencode_project, layout):
+    # Given a project that an older import gave .metrics/tools, with scores beside it and a tool environment inside it
+    project = opencode_project
+    write(project, ".metrics/tools/run", "old wrapper\n")
+    write(project, ".metrics/crap.edn", "{:entries []}\n")
+    git(project, "add", "--all")
+    git(project, "commit", "--quiet", "-m", "older import")
+    write(project, ".metrics/tools/crapper/.venv/bin/python", "env\n")
+
+    # When the step of the section runs
+    guide = GUIDE.read_text(encoding="utf-8")
+    section = guide.split("### OpenCode 2.x with everything in .opencode")[layout == "opencode"]
+    assert section.count(OLD_TOOLS_REMOVAL_STEP) == 1
+    run(project, OLD_TOOLS_REMOVAL_STEP)
+
+    # Then the old copy is gone from the folder and the index, and the scores stay
+    assert not (project / ".metrics" / "tools").exists()
+    assert git(project, "ls-files", "--", ".metrics/tools") == ""
+    assert (project / ".metrics" / "crap.edn").is_file()
+
+
+def test_the_move_to_the_new_layout_does_nothing_in_a_project_without_the_old_copy(opencode_project):
+    before = git(opencode_project, "status", "--porcelain")
+
+    run(opencode_project, OLD_TOOLS_REMOVAL_STEP)
+
+    assert git(opencode_project, "status", "--porcelain") == before
+
+
+def run_powershell(root: Path, block: str) -> None:
+    """Run one pasted PowerShell line. Only its error output counts: a Remove-Item told to stay silent about a path
+    already gone leaves the exit status at 1, which a pasted line never shows."""
+    result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", block], cwd=root, capture_output=True, text=True)
+    assert not result.stderr, result.stderr
+
+
+def vendored_removal_powershell(folder: str) -> str:
+    return fenced_block(GUIDE, "powershell", f"$t.PSIsContainer -and -not $t.LinkType) {{ git rm -r -q --ignore-unmatch -- {folder}/crapper")
+
+
+OLD_TOOLS_REMOVAL_POWERSHELL = "if (Test-Path .metrics/tools) { git rm -r -q --ignore-unmatch -- .metrics/tools; Remove-Item -Recurse -Force -LiteralPath .metrics/tools -ErrorAction SilentlyContinue }"
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
+@pytest.mark.parametrize("folder", [AGENTS_QUALITY_LOOP_TOOLS, OPENCODE_QUALITY_LOOP_TOOLS])
+@pytest.mark.parametrize("kind", ["link", "windows-text-file"])
+def test_the_powershell_steps_remove_an_old_tools_link_and_keep_its_target(opencode_project, folder, kind):
+    # Given a project whose skill holds the old tools link, or the text file Windows made of it, beside the old copy
+    project = opencode_project
+    write(project, ".metrics/tools/run", "old wrapper\n")
+    link = project / folder
+    link.parent.mkdir(parents=True)
+    if kind == "link":
+        link.symlink_to("../../../.metrics/tools")
+    else:
+        link.write_text("../../../.metrics/tools", encoding="utf-8")
+    git(project, "add", "--all")
+    git(project, "commit", "--quiet", "-m", "older import")
+
+    # When the vendored removal and the link removal run in PowerShell
+    run_powershell(project, vendored_removal_powershell(folder))
+    run_powershell(project, link_removal_powershell(folder))
+
+    # Then the link is gone from the folder and the index, and the folder it pointed at was not touched
+    assert not os.path.lexists(link)
+    assert git(project, "ls-files", "--", folder) == ""
+    assert (project / ".metrics" / "tools" / "run").read_text(encoding="utf-8") == "old wrapper\n"
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
+@pytest.mark.parametrize("folder", [AGENTS_QUALITY_LOOP_TOOLS, OPENCODE_QUALITY_LOOP_TOOLS])
+def test_the_powershell_steps_leave_a_real_tools_folder_and_drop_only_the_vendored_tools(opencode_project, folder):
+    # Given a project already on the new layout
+    project = opencode_project
+    write(project, f"{folder}/run", "wrapper\n")
+    write(project, f"{folder}/crapper/gone.py", "deleted upstream\n")
+    git(project, "add", "--all")
+    git(project, "commit", "--quiet", "-m", "import")
+
+    # When the link removal and the vendored removal run in PowerShell
+    run_powershell(project, link_removal_powershell(folder))
+    run_powershell(project, vendored_removal_powershell(folder))
+
+    # Then the folder stays a folder with the wrapper, and only the vendored tool files went
+    assert (project / folder / "run").read_text(encoding="utf-8") == "wrapper\n"
+    assert not (project / folder / "crapper" / "gone.py").exists()
+    assert git(project, "ls-files", "--", f"{folder}/crapper") == ""
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
+def test_the_powershell_move_to_the_new_layout_removes_the_old_copy_and_keeps_the_scores(opencode_project):
+    project = opencode_project
+    write(project, ".metrics/tools/run", "old wrapper\n")
+    write(project, ".metrics/crap.edn", "{:entries []}\n")
+    git(project, "add", "--all")
+    git(project, "commit", "--quiet", "-m", "older import")
+    write(project, ".metrics/tools/crapper/.venv/bin/python", "env\n")
+    assert GUIDE.read_text(encoding="utf-8").count(OLD_TOOLS_REMOVAL_POWERSHELL) == 2
+    assert fenced_block(README, "powershell", OLD_TOOLS_REMOVAL_POWERSHELL) == OLD_TOOLS_REMOVAL_POWERSHELL
+
+    run_powershell(project, OLD_TOOLS_REMOVAL_POWERSHELL)
+
+    assert not (project / ".metrics" / "tools").exists()
+    assert git(project, "ls-files", "--", ".metrics/tools") == ""
+    assert (project / ".metrics" / "crap.edn").is_file()
+
+
+@pytest.mark.parametrize("step", [OPENCODE_TOOLS_LINK_STEP, AGENTS_TOOLS_LINK_STEP, OPENCODE_VENDORED_REMOVAL_STEP, AGENTS_VENDORED_REMOVAL_STEP])
+def test_the_tools_steps_leave_a_project_without_the_skill_alone(opencode_project, step):
+    # Given a project that holds no quality-loop skill
     before = git(opencode_project, "status", "--porcelain")
 
     # When

@@ -2,12 +2,12 @@
 name: quality-loop
 description: 'Measure-and-fix loop: CRAP scores, duplicate pairs, surviving mutants, worst first. Use when the user says "run the quality loop" or "measure the CRAP scores". Not for new feature tests, use `tdd-workflow`.'
 metadata:
-  version: "1.1.1"
+  version: "1.2.0"
 ---
 
 # Quality Loop
 
-Measure the code, fix the worst mess first, and measure again. The method and the three measuring tools are the work of Robert C. Martin (Uncle Bob): [crapper](https://github.com/unclebob/crapper) scores every function by complexity and coverage, [dryer](https://github.com/unclebob/dryer) lists functions with the same shape, and [mutator](https://github.com/unclebob/mutator) plants small bugs and reports the ones the tests miss. A project carries his tools unchanged under `.metrics/tools/`, with a wrapper that runs them, and keeps the scores in `.metrics/`.
+Measure the code, fix the worst mess first, and measure again. The method and the three measuring tools are the work of Robert C. Martin (Uncle Bob): [crapper](https://github.com/unclebob/crapper) scores every function by complexity and coverage, [dryer](https://github.com/unclebob/dryer) lists functions with the same shape, and [mutator](https://github.com/unclebob/mutator) plants small bugs and reports the ones the tests miss. This skill carries his tools unchanged in its own `tools/` folder, with a wrapper that runs them, and the project keeps the scores in `.metrics/`.
 
 | Task | Open |
 |---|---|
@@ -28,9 +28,9 @@ Measure the code, fix the worst mess first, and measure again. The method and th
 
 ### Rules
 
-1. Run the tools only through the wrapper, `.metrics/tools/run` on Linux and macOS and `.metrics\tools\run.cmd` on Windows. Never edit anything under `.metrics/tools/crapper`, `dryer` or `mutator`, which is Robert C. Martin's code copied unchanged.
+1. Run the tools only through the wrapper in this skill's `tools/` folder, `tools/run` on Linux and macOS and `tools\run.cmd` on Windows, started by its path from inside the project. Never edit anything under `tools/crapper`, `dryer` or `mutator`, which is Robert C. Martin's code copied unchanged.
 2. Start with `measure`, a full run of all three tools, and read the result with `summary`. Never run crapper on changed files only: a partial run replaces `.metrics/crap.edn` with a subset.
-3. When `.metrics/tools/run` is missing, get the tools before anything else, the way the running reference says. Never write a tool of your own in their place.
+3. When this skill's `tools/run` is missing, get the tools before anything else, the way the running reference says. Never write a tool of your own in their place.
 4. Fix the worst first: a CRAP score over 30, then every surviving mutant in code the change touched, then the duplicate pairs at or above 0.82.
 5. Fix a high CRAP score by splitting or simplifying the function, or by adding the test that covers it, whichever the function needs. Never raise coverage with a test that asserts nothing.
 6. Kill a surviving mutant with a test that fails on the mutated code and passes on the real code. Never weaken, skip or delete a test to make a score look better.

@@ -21,11 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import HOOK_PYTHON, REPO_ROOT, SYNC_SKILL_LINKS_HOOK
+from tests.conftest import REPO_ROOT, SYNC_SKILL_LINKS_HOOK, hook_python_as
 from tests.process_tree import run_bounded
 
 UPDATER_DIR = REPO_ROOT / "global" / "bin"
-# The POSIX shell the updater runs in: sh, or the one AGENT_STANDARDS_UPDATER_SHELL names, such as /bin/bash 3.2 on macOS or busybox sh.
 SH = os.environ.get("AGENT_STANDARDS_UPDATER_SHELL") or shutil.which("sh")
 PWSH = shutil.which("pwsh")
 
@@ -853,7 +852,7 @@ def test_the_skill_links_run_on_the_first_python_that_starts(tmp_path, implement
     tools.mkdir()
     (tools / "python3").write_text(STORE_ALIAS, encoding="utf-8")
     (tools / "python3").chmod(0o755)
-    (tools / "python").symlink_to(HOOK_PYTHON)
+    hook_python_as(tools / "python")
 
     # When
     result = run_updater(implementation, home, str(repo), environment={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
@@ -879,7 +878,7 @@ def test_the_skill_links_run_on_a_python3_further_down_path_when_the_first_one_d
     for name in ("python3", "python"):
         (alias / name).write_text(STORE_ALIAS, encoding="utf-8")
         (alias / name).chmod(0o755)
-    (real / "python3").symlink_to(HOOK_PYTHON)
+    hook_python_as(real / "python3")
 
     # When
     result = run_updater(implementation, home, str(repo), environment={"PATH": os.pathsep.join([str(alias), str(real), os.environ["PATH"]])})
@@ -911,7 +910,7 @@ def test_the_skill_links_never_run_a_python3_a_relative_path_entry_finds(tmp_pat
     marker = tmp_path / "planted-ran.txt"
     real = tmp_path / "real"
     real.mkdir()
-    (real / "python3").symlink_to(HOOK_PYTHON)
+    hook_python_as(real / "python3")
 
     # When
     path = os.pathsep.join([entry, str(real), os.environ["PATH"]])
@@ -923,39 +922,90 @@ def test_the_skill_links_never_run_a_python3_a_relative_path_entry_finds(tmp_pat
     assert not marker.exists()
 
 
-TOOLS_RELEASE = {
-    ".metrics/tools/run": "#!/bin/sh\necho run v1\n",
-    ".metrics/tools/run.cmd": "@echo run v1\n",
-    ".metrics/tools/crapper/old.py": "old tool\n",
-}
+def files_under(folder: Path) -> dict[str, str]:
+    return {path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8") for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
-def test_the_quality_loop_tools_land_two_folders_above_the_skill_and_follow_upstream(tmp_path, implementation):
-    # Given an upstream that ships the quality-loop tools, and a home installed before they reached it
+@pytest.mark.parametrize("kind", ["dangling-link", "link-to-a-folder", "text-file"])
+def test_a_link_or_file_where_upstream_now_ships_a_folder_is_replaced_by_that_folder(tmp_path, implementation, kind):
+    # Given an installed skill whose tools entry is the old link, dangling or not, or the text file Windows made of it
     repo, first = make_upstream(tmp_path)
     home = install_home(tmp_path, repo, first)
-    write_files(repo, TOOLS_RELEASE)
-    commit_all(repo, "ship the tools")
-    tools = home / ".config" / "agents" / ".metrics" / "tools"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not the install's\n", encoding="utf-8")
+    tools = home / ".config" / "agents" / "skills" / "alpha" / "tools"
+    if kind == "dangling-link":
+        tools.symlink_to("../../../.metrics/tools")
+    elif kind == "link-to-a-folder":
+        tools.symlink_to(outside)
+    else:
+        tools.write_text("../../../.metrics/tools", encoding="utf-8")
 
-    # When the first update runs
-    added = run_updater(implementation, home, repo.as_posix())
-
-    # Then the whole folder is added beside the skills, where the skill finds it two folders above its own
-    assert added.returncode == 0, added.stderr
-    assert "add     ~/.config/agents/.metrics/tools/run" in action_lines(added.stdout)
-    assert (home / ".config" / "agents" / "skills" / "alpha" / ".." / ".." / ".metrics" / "tools" / "run").read_text(encoding="utf-8") == TOOLS_RELEASE[".metrics/tools/run"]
-
-    # When upstream changes one tool file and drops another
-    write_files(repo, {".metrics/tools/run": "#!/bin/sh\necho run v2\n"})
-    (repo / ".metrics" / "tools" / "crapper" / "old.py").unlink()
-    commit_all(repo, "new tools")
+    # When upstream ships the tools as a folder in that skill and the update runs
+    write_files(repo, {".agents/skills/alpha/tools/run": "#!/bin/sh\necho run\n"})
+    commit_all(repo, "ship the tools in the skill folder")
     result = run_updater(implementation, home, repo.as_posix())
 
-    # Then the copy follows: the changed file is updated and the dropped one removed with its empty folder
+    # Then the entry is replaced by the folder, the run finishes, and nothing outside the install was written
     assert result.returncode == 0, result.stderr
-    assert "update  ~/.config/agents/.metrics/tools/run" in action_lines(result.stdout)
-    assert "remove  ~/.config/agents/.metrics/tools/crapper/old.py" in action_lines(result.stdout)
-    assert (tools / "run").read_text(encoding="utf-8") == "#!/bin/sh\necho run v2\n"
-    assert not (tools / "crapper").exists()
+    assert "remove  ~/.config/agents/skills/alpha/tools (link replaced by folder)" in action_lines(result.stdout)
+    assert not tools.is_symlink()
+    assert (tools / "run").read_text(encoding="utf-8") == "#!/bin/sh\necho run\n"
+    assert files_under(outside) == {"keep.txt": "not the install's\n"}
+    assert not (home / ".config" / ".metrics").exists() and not (home / ".config" / "agents" / ".metrics").exists()
+    assert (home / ".config" / "agents" / ".upstream-commit").read_text(encoding="utf-8").strip() == git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_dry_run_reports_the_link_it_would_replace_and_leaves_it(tmp_path, implementation):
+    repo, first = make_upstream(tmp_path)
+    home = install_home(tmp_path, repo, first)
+    tools = home / ".config" / "agents" / "skills" / "alpha" / "tools"
+    tools.symlink_to("../../../.metrics/tools")
+    write_files(repo, {".agents/skills/alpha/tools/run": "#!/bin/sh\necho run\n"})
+    commit_all(repo, "ship the tools in the skill folder")
+
+    result = run_updater(implementation, home, repo.as_posix(), dry_run=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "remove  ~/.config/agents/skills/alpha/tools (link replaced by folder)" in action_lines(result.stdout)
+    assert os.readlink(tools) == "../../../.metrics/tools"
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_real_folder_upstream_still_ships_is_never_reported_as_a_link(tmp_path, implementation):
+    repo, first = make_upstream(tmp_path)
+    write_files(repo, {".agents/skills/alpha/tools/run": "#!/bin/sh\necho run\n"})
+    second = commit_all(repo, "ship the tools in the skill folder")
+    home = install_home(tmp_path, repo, second)
+
+    result = run_updater(implementation, home, repo.as_posix())
+
+    assert result.returncode == 0, result.stderr
+    assert not [line for line in action_lines(result.stdout) if "link replaced by folder" in line]
+    assert (home / ".config" / "agents" / "skills" / "alpha" / "tools" / "run").is_file()
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_a_removed_file_takes_its_emptied_dot_folder_with_it(tmp_path, implementation):
+    # Given a home whose last update installed a hook file inside a folder whose name starts with a dot
+    repo, first = make_upstream(tmp_path)
+    home = install_home(tmp_path, repo, first)
+    write_files(repo, {".agents/hooks/dotted/.data/rule.json": "{}\n"})
+    commit_all(repo, "ship a file in a dot folder")
+    added = run_updater(implementation, home, repo.as_posix())
+    dotted = home / ".config" / "agents" / "hooks" / "dotted"
+    assert added.returncode == 0, added.stderr
+    assert (dotted / ".data" / "rule.json").is_file()
+
+    # When upstream deletes it and the next update runs
+    shutil.rmtree(repo / ".agents" / "hooks" / "dotted")
+    commit_all(repo, "drop the dot folder")
+    result = run_updater(implementation, home, repo.as_posix())
+
+    # Then the file goes with every folder it emptied, the hidden one included, and the hooks folder stays
+    assert result.returncode == 0, result.stderr
+    assert not dotted.exists()
+    assert (home / ".config" / "agents" / "hooks").is_dir()

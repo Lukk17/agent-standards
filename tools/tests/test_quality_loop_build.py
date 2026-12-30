@@ -1,4 +1,4 @@
-"""Tests for .metrics/tools/quality_loop/build.py: the Java build and the Gradle JaCoCo report block."""
+"""Tests for quality_loop/build.py in the quality-loop tools: the Java build and the Gradle JaCoCo report block."""
 
 import pytest
 from tests.quality_loop_support import write

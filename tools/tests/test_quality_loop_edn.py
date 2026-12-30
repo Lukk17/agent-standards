@@ -1,4 +1,4 @@
-"""Tests for .metrics/tools/quality_loop/edn.py: reading the score files the three tools write."""
+"""Tests for quality_loop/edn.py in the quality-loop tools: reading the score files the three tools write."""
 
 import pytest
 from tests.quality_loop_support import QUALITY_TOOLS  # noqa: F401  puts quality_loop on the path

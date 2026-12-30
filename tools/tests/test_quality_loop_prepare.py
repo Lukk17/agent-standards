@@ -1,4 +1,4 @@
-"""Tests for .metrics/tools/quality_loop/prepare.py: the ignore line, the project Python and the npm packages."""
+"""Tests for quality_loop/prepare.py in the quality-loop tools: the ignore line, the project Python and the npm packages."""
 
 import json
 import subprocess

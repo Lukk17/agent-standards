@@ -8,24 +8,30 @@ name: Plugins
 # validate runs the pinned Claude Code validator on the marketplace. install
 # serves the repository over smart HTTP and installs single plugins and a
 # bundle with the same pinned release, checking what lands in the plugin cache.
-# On a push to master only, after both, tag-plan lists every plugin version
-# with no <name>--v<version> tag yet, read-only and with no package installed,
-# and tag creates those tags at the tested commit and pushes them. The default
-# token reaches the push step alone, and no checkout keeps credentials.
+# On a push to master or a manual run on master only, after both, tag-plan
+# lists every plugin version master shipped with no <name>--v<version> tag yet,
+# each with the newest master commit that shipped it, read-only and with no
+# package installed, and tag creates those tags at those commits and pushes
+# them. Reading master's history, not only the tested commit, tags a version a
+# later commit raised again before any run tagged it, such as one inside a push
+# of several commits or one whose run failed. The default token reaches the
+# push step alone, and no checkout keeps credentials.
 
 on:
   push:
     branches:
       - master
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A pull request keeps one run, the newest. Every push to master gets its own
-# group, by commit, and is never cancelled, so each tagging run finishes.
+# A pull request keeps one run, the newest. Every push to master and every
+# manual run gets its own group, by commit, and is never cancelled, so each
+# tagging run finishes.
 concurrency:
-  group: plugins-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: plugins-${{ github.event_name != 'pull_request' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -98,7 +104,7 @@ jobs:
 
   tag-plan:
     needs: [validate, install]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -113,13 +119,13 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: List every plugin version that has no tag yet
+      - name: List every plugin version that has no tag yet, with the newest master commit that shipped it
         id: plan
         run: |
           set -euo pipefail
           tags="$(python3 tools/plugin_tags.py | tr '\n' ' ')"
           echo "tags=${tags% }" >> "$GITHUB_OUTPUT"
-          echo "New plugin tags at ${GITHUB_SHA}: ${tags:-none}"
+          echo "New plugin tags up to ${GITHUB_SHA}: ${tags:-none}"
 
   tag:
     needs: tag-plan
@@ -129,24 +135,31 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout the tested commit, keeping no credentials
+      - name: Checkout the tested commit with its history, keeping no credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Create each planned tag at the tested commit
+      - name: Create each planned tag at the newest master commit that shipped it
         env:
           TAGS: ${{ needs.tag-plan.outputs.tags }}
         run: |
           set -euo pipefail
           set -f
-          pattern='^[a-z0-9]+(-[a-z0-9]+)*--v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
-          for tag in $TAGS; do
-            if [[ ! "$tag" =~ $pattern ]]; then
-              echo "::error::refusing to create the tag ${tag}, which is not <name>--v<version>"
+          pattern='^([a-z0-9]+(-[a-z0-9]+)*--v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*))@([0-9a-f]{40})$'
+          for planned in $TAGS; do
+            if [[ ! "$planned" =~ $pattern ]]; then
+              echo "::error::refusing to create the tag ${planned}, which is not <name>--v<version>@<commit>"
               exit 1
             fi
-            git tag "$tag" "$GITHUB_SHA"
+            tag="${BASH_REMATCH[1]}"
+            commit="${BASH_REMATCH[6]}"
+            if ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+              echo "::error::refusing to create the tag ${tag} at ${commit}, which is not in the tested commit's history"
+              exit 1
+            fi
+            git tag "$tag" "$commit"
           done
 
       - name: Push the new tags, the only step that holds the token
@@ -159,8 +172,8 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth}"
           refs=()
-          for tag in $TAGS; do
-            refs+=("refs/tags/${tag}")
+          for planned in $TAGS; do
+            refs+=("refs/tags/${planned%@*}")
           done
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push --atomic origin "${refs[@]}"
-          echo "Pushed ${#refs[@]} plugin tags at ${GITHUB_SHA}."
+          echo "Pushed ${#refs[@]} plugin tags up to ${GITHUB_SHA}."

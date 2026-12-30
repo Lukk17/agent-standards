@@ -25,10 +25,7 @@ that cannot be read is an error.
 
 What a plugin ships is its marketplace entry without the version, plus every
 file under the paths gen_plugins.owned_paths names for it, read through any
-symlink that stays inside the repository, the way Claude Code copies it. A
-skill that ships files from outside its folder takes their paths from the
-skill_files key of the same tree's plugin map, read on its own, so a base whose
-map lacks the key or breaks a newer rule still reads.
+symlink that stays inside the repository, the way Claude Code copies it.
 
 Usage:
   python tools/check_versions.py                   compare against the merge base with origin/master
@@ -159,23 +156,12 @@ def shipped_files(root: pathlib.Path, path: pathlib.PurePosixPath) -> Iterator[t
                 yield relative.as_posix(), file
 
 
-def skill_files(root: pathlib.Path) -> dict[str, tuple[str, ...]]:
-    """The skill_files key of root's plugin map, or none when the map lacks it or cannot be read."""
-    import yaml
-
-    try:
-        raw = yaml.safe_load((root / gen_plugins.MAP_FILE).read_text(encoding="utf-8"))
-        return gen_plugins.skill_files_of(raw, root / gen_plugins.MAP_FILE)
-    except (OSError, yaml.YAMLError, gen_plugins.PluginMapError):
-        return {}
-
-
-def digest(root: pathlib.Path, entry: dict[str, object], files: dict[str, tuple[str, ...]] | None = None) -> str:
+def digest(root: pathlib.Path, entry: dict[str, object]) -> str:
     """A digest of what one plugin ships: its entry without the version, and its files."""
     hasher = hashlib.sha256()
     described = {key: value for key, value in entry.items() if key != "version"}
     hasher.update(json.dumps(described, sort_keys=True).encode("utf-8"))
-    for path in gen_plugins.owned_paths(entry, files):
+    for path in gen_plugins.owned_paths(entry):
         for relative, file in shipped_files(root, path):
             executable = b"x" if os.access(file, os.X_OK) else b"-"
             for part in (relative.encode("utf-8"), executable, file.read_bytes()):
@@ -194,8 +180,7 @@ def preloads(entry: dict[str, object]) -> tuple[str, ...]:
 
 def shipped(root: pathlib.Path, document: dict) -> dict[str, Shipped]:
     """Every plugin of a marketplace document, by name, with what it ships under root."""
-    files = skill_files(root)
-    return {str(entry["name"]): Shipped(str(entry["version"]), digest(root, entry, files), preloads(entry)) for entry in document["plugins"]}
+    return {str(entry["name"]): Shipped(str(entry["version"]), digest(root, entry), preloads(entry)) for entry in document["plugins"]}
 
 
 def catalog(root: pathlib.Path) -> dict[str, Shipped]:

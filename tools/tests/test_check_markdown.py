@@ -1420,8 +1420,8 @@ def test_generated_subagent_trees_are_out_of_front_matter_scope():
 
 
 def test_every_subagent_source_and_every_skill_file_passes_every_rule(capsys):
-    # Given every file of every skill and every subagent source in the actual repository
-    targets = sorted(SKILLS_ROOT.glob("*/**/*.md"))
+    # Given every file of every skill, apart from Robert C. Martin's vendored tools, and every subagent source in the actual repository
+    targets = sorted(path for path in SKILLS_ROOT.glob("*/**/*.md") if not MARKDOWN.vendored(REPO_ROOT, path))
     targets.extend(sorted((REPO_ROOT / "subagents").glob("*.md")))
 
     # When
@@ -1549,8 +1549,8 @@ def test_a_document_outside_the_skills_tree_may_link_anywhere(tmp_path, capsys):
 
 
 def test_no_real_skill_links_outside_its_own_folder(capsys):
-    # Given every markdown file of every skill this repository ships
-    targets = sorted(SKILLS_ROOT.glob("**/*.md"))
+    # Given every markdown file of every skill this repository ships, apart from Robert C. Martin's vendored tools
+    targets = sorted(path for path in SKILLS_ROOT.glob("**/*.md") if not MARKDOWN.vendored(REPO_ROOT, path))
 
     # When
     failures = sum(MARKDOWN.check_lines(path.read_text(encoding="utf-8").splitlines(), path) for path in targets)
@@ -1744,11 +1744,11 @@ def test_the_generated_agent_trees_are_in_the_default_targets(tmp_path):
 
 def test_the_quality_tools_readme_is_linted_and_the_vendored_tools_are_not(tmp_path):
     # Given the agent-standards readme beside Robert C. Martin's three vendored tools, each with its own readme
-    readme = tmp_path / ".metrics" / "tools" / "README.md"
+    readme = tmp_path / ".agents" / "skills" / "quality-loop" / "tools" / "README.md"
     readme.parent.mkdir(parents=True)
     readme.write_text("### Heading\n\nProse.\n", encoding="utf-8")
     for tool in ("crapper", "dryer", "mutator"):
-        vendored = tmp_path / ".metrics" / "tools" / tool / "README.md"
+        vendored = readme.parent / tool / "README.md"
         vendored.parent.mkdir(parents=True)
         vendored.write_text("## His heading\n\nHis prose \u2014 in his style.\n", encoding="utf-8")
 

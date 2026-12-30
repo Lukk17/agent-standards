@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pathlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 MAP_FILE = pathlib.PurePosixPath("tools/plugins.yaml")
@@ -20,15 +20,6 @@ SUBAGENTS_DIR = pathlib.PurePosixPath("subagents")
 CLAUDE_AGENTS_DIR = pathlib.PurePosixPath(".claude/agents")
 
 ENTRY_ONLY_SOURCE = "./.claude-plugin"
-# The marketplace root, the source of a skill plugin that ships files from outside its own folder.
-ROOT_SOURCE = "./"
-# What Claude Code loads from a plugin root on its own, the standard layout of
-# https://code.claude.com/docs/en/plugins/manifest-reference, plus settings.json. None of it may sit at the repository
-# root while a skill plugin ships from there, because that plugin would then load it as well.
-ROOT_DISCOVERED = (
-    ".claude-plugin/plugin.json", "skills", "commands", "agents", "hooks", ".mcp.json", ".lsp.json", "output-styles",
-    "workflows", "themes", "monitors", "bin", "settings.json",
-)
 AGENT_PREFIX = "agent-"
 HOOK_PREFIX = "hook-"
 MCP_PREFIX = "mcp-"
@@ -138,7 +129,6 @@ class PluginMap:
     hooks: tuple[Hook, ...]
     servers: tuple[Server, ...]
     bundles: tuple[Bundle, ...]
-    skill_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     repository_plugins: tuple[str, ...] = ()
 
     def bundle(self, name: str) -> Bundle | None:
@@ -228,30 +218,6 @@ def _wiring(value: object, where: str) -> dict[str, list[dict[str, object]]]:
     return value
 
 
-def skill_files_of(raw: object, path: pathlib.Path) -> dict[str, tuple[str, ...]]:
-    """The 'skill_files' mapping: a skill name to the repository paths outside its folder it ships.
-
-    Each path is relative to the repository root, written with forward
-    slashes, and never climbs out of it.
-    """
-    value = raw.get("skill_files") if isinstance(raw, dict) else None
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise PluginMapError(f"{path} 'skill_files' must map a skill name to a list of paths")
-    found: dict[str, tuple[str, ...]] = {}
-    for skill, paths in value.items():
-        names = _names(paths, f"{path} 'skill_files' of {skill!r}")
-        for name in names:
-            parts = pathlib.PurePosixPath(name).parts
-            if not parts or name.startswith("/") or "\\" in name or ".." in parts or "." in parts:
-                raise PluginMapError(f"{path} 'skill_files' of {skill!r} names {name!r}, which is not a plain path inside the repository")
-        if not names:
-            raise PluginMapError(f"{path} 'skill_files' of {skill!r} lists no path")
-        found[str(skill)] = names
-    return found
-
-
 def _entries(raw: object, key: str, allowed: frozenset[str], path: pathlib.Path) -> list[tuple[dict, str]]:
     """The mappings under one top-level list, each with the name it is reported by."""
     if not isinstance(raw, dict) or key not in raw:
@@ -322,7 +288,7 @@ def parse_map(raw: object, path: pathlib.Path) -> PluginMap:
         for item, where in _entries(raw, "bundles", BUNDLE_KEYS, path)
     )
     repository = _names(raw.get("repository_plugins"), f"{path} 'repository_plugins'")
-    return PluginMap(market, hooks, servers, bundles, skill_files_of(raw, path), repository)
+    return PluginMap(market, hooks, servers, bundles, repository)
 
 
 def load_map(path: pathlib.Path) -> PluginMap:

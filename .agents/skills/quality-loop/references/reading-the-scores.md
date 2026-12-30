@@ -64,5 +64,5 @@ The namespace is the dotted module path or the class, so find the file by search
 ### When a score looks wrong
 
 - Every function of one language at 0% coverage: the coverage run failed. `measure` says "No <language> coverage report was written" and exits 1. Fix the build or the tests and measure again.
-- A file missing from `.metrics/crap.edn`: it sits in a folder the tools skip, such as `test`, `tests`, `target`, `build`, `vendor` or `node_modules`, or its language is not supported.
+- A file missing from `.metrics/crap.edn`: it sits in a folder the tools skip, such as `test`, `tests`, `target`, `build`, `vendor` or `node_modules`, in a folder agents read their own files from, `.agents`, `.claude`, `.opencode`, `.kilo`, `.codex` or `.github/agents`, or its language is not supported.
 - "Baseline failed" from mutator: a project test fails without any mutant. Fix it first.

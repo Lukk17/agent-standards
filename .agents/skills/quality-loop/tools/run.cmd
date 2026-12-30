@@ -1,6 +1,7 @@
 @echo off
 rem run.cmd: the quality loop wrapper around Robert C. Martin's crapper, dryer and mutator, for Windows.
-rem Usage: .metrics\tools\run.cmd measure, mutate [--changed] or summary [--limit N]
+rem Usage, with TOOLS the folder that holds this file: TOOLS\run.cmd measure, mutate [--changed] or summary [--limit N], each with [--root PROJECT]
+rem Measures the git repository of the current folder, or the current folder outside one, unless --root names one.
 rem Exit codes: 0 done, 1 a tool or a setup step failed, 2 usage error or no Python 3.11, 3 a mutant survived.
 rem Needs Python 3.11 or newer as python on PATH or through the py launcher.
 setlocal

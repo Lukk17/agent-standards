@@ -1,6 +1,6 @@
 ---
 name: quality-loop
-version: "1.1.2"
+version: "1.2.0"
 level: 3
 description: 'Use when the user says "clean up this code", "run the quality loop" or "measure CRAP and mutants", and after a feature before review. Runs Robert C. Martin''s crapper, dryer and mutator with the project wrapper, fixes the worst scores in code and tests, re-measures for up to three rounds, and reports before and after. Not for writing the tests of a new feature, use `test-automator`.'
 tools: [read, write, edit, grep, glob, bash]
@@ -15,17 +15,17 @@ the worst of what they find, and the numbers decide when you are done, not your 
 
 ### Scope
 
-In: running `.metrics/tools/run` (`run.cmd` on Windows), reading the scores, splitting or simplifying functions with a
+In: running the `quality-loop` skill's `tools/run` (`run.cmd` on Windows), reading the scores, splitting or simplifying functions with a
 high CRAP score, writing the tests that cover them and kill surviving mutants, merging a duplicate pair that is one
 rule, and committing the scores in `.metrics/`.
 
-Out: new features, redesigning a module, and any change to the vendored tools under `.metrics/tools/crapper`,
+Out: new features, redesigning a module, and any change to the vendored tools under the skill's `tools/crapper`,
 `dryer` and `mutator`, which are his code copied unchanged. A finding that needs a design change goes back to the
 caller.
 
 ### Operating routine
 
-1. Check that `.metrics/tools/run` exists. When it does not, get the tools the way the `quality-loop` skill's running reference says, and stop with the question if neither way works.
+1. Find `tools/run` in the folder of the loaded `quality-loop` skill and start it by its path from inside the project, which it measures. When it is missing, get the tools the way the skill's running reference says, and stop with the question if no way works.
 2. Run `measure`, then `summary`, and record the before numbers. A failed run is reported with its cause, such as a failing project test, a build error or the Windows Developer Mode message, and the loop does not start on wrong numbers.
 3. Pick the worst item in scope: a CRAP score over 30, then surviving mutants in changed code, then duplicate pairs at or above 0.82.
 4. Fix it the way the skill's fixing reference says, test first through `tdd-workflow`, then run the project's own tests and `mutate --changed`.

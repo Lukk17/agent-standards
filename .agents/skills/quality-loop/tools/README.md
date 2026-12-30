@@ -13,7 +13,7 @@ The three measuring tools of the quality loop, by Robert C. Martin (Uncle Bob), 
 | [mutator/](mutator/) | Plants small bugs, runs the tests, and records every mutant the tests miss under `.metrics/mutate/`. Source: [github.com/unclebob/mutator](https://github.com/unclebob/mutator) | Robert C. Martin, 0BSD |
 | [VERSIONS](VERSIONS) | The upstream repository and the pinned commit of each tool | agent-standards |
 | [constraints.txt](constraints.txt) | The pinned Python library versions every tool environment is installed with | agent-standards |
-| [.gitignore](.gitignore) | Keeps each tool's `.venv`, caches and build metadata out of git | agent-standards |
+| [.gitignore](.gitignore) | Keeps the `.venv`, caches and build metadata a tool's own launcher or test run leaves here out of git | agent-standards |
 | [.gitattributes](.gitattributes) | Checks `run.cmd` out with CRLF and `run` with LF in any project, and marks the folder vendored for GitHub | agent-standards |
 | [run](run), [run.cmd](run.cmd), [run.py](run.py), [quality_loop/](quality_loop/) | The wrapper that builds each tool's environment, readies the project and runs the tools | agent-standards |
 
@@ -23,31 +23,33 @@ Each tool keeps its own `LICENSE` file, the BSD Zero Clause License, Copyright R
 
 ### How to run
 
-The `quality-loop` subagent runs these. Each command works from any folder and measures the project that holds this `.metrics/` folder. On Linux and macOS:
+The `quality-loop` subagent runs these. This folder sits inside the `quality-loop` skill, wherever the skill is installed: `.agents/skills/quality-loop/tools` in a project, under `~/.config/agents/skills/quality-loop/tools` in a global install, or in the Claude Code plugin cache. Start `run` by its path from inside the project. It measures the git repository of the folder it is started in, or that folder outside a repository, and `--root <project>` names another. It leaves out the folders agents read their skills, subagents and settings from (`.agents`, `.claude`, `.opencode`, `.kilo`, `.codex` and `.github/agents`), so it never measures these tools. In a project with the skill in `.agents/skills/quality-loop/tools`, on Linux and macOS:
 
 ```bash
-.metrics/tools/run measure
+.agents/skills/quality-loop/tools/run measure
 ```
 
 ```bash
-.metrics/tools/run summary
+.agents/skills/quality-loop/tools/run summary
 ```
 
 ```bash
-.metrics/tools/run mutate --changed
+.agents/skills/quality-loop/tools/run mutate --changed
 ```
 
 On Windows, from PowerShell or cmd:
 
 ```powershell
-.metrics\tools\run.cmd measure
+.agents\skills\quality-loop\tools\run.cmd measure
 ```
 
-From Git Bash, the shell Claude Code's Bash tool uses on Windows, run `.metrics/tools/run measure`. With only the `py` launcher installed, `run` stops with exit 2, so go through `cmd`:
+From Git Bash, the shell Claude Code's Bash tool uses on Windows, run `.agents/skills/quality-loop/tools/run measure`. With only the `py` launcher installed, `run` stops with exit 2, so go through `cmd`:
 
 ```bash
-cmd //c .metrics\\tools\\run.cmd measure
+cmd //c .agents\\skills\\quality-loop\\tools\\run.cmd measure
 ```
+
+A project imported before the tools moved here keeps a copy in `.metrics/tools`. That copy still runs, as `.metrics/tools/run`, and measures the project that holds it, until the project's update moves it to this layout, as [docs/AGENTS-UPDATE.md](https://github.com/Lukk17/agent-standards/blob/master/docs/AGENTS-UPDATE.md) shows.
 
 | Command | What it does |
 | --- | --- |
@@ -57,7 +59,7 @@ cmd //c .metrics\\tools\\run.cmd measure
 
 Exit status: 0 the run finished, 1 a tool or a setup step failed, 2 a usage error or no Python 3.11, 3 `mutate` left a surviving mutant.
 
-The first run on a machine needs network access. It builds `<tool>/.venv` for each tool with the pinned [constraints.txt](constraints.txt), and the parsing library downloads about 23 MB of grammars into the machine's shared cache, once per machine. It also readies the project: a `target/` line in `.gitignore`, because the tools write their working files there, a `.venv` beside a Python project that has none, with its own `.gitignore` line, `npm ci` when `node_modules` is missing, and for Gradle a JaCoCo report block appended to `build.gradle` or `build.gradle.kts` once.
+The first run on a machine needs network access. It copies the three tools into this user's cache folder, `~/.cache/agent-standards/quality-loop/<digest>` on Linux (`$XDG_CACHE_HOME` when it is set), `~/Library/Caches/agent-standards/quality-loop/<digest>` on macOS and `%LOCALAPPDATA%\agent-standards\quality-loop\<digest>` on Windows, and builds a `.venv` for each there with the pinned [constraints.txt](constraints.txt), so nothing is written into this folder and every project with the same copy shares one build. A newer Python, a changed constraint or a changed tool file builds a new entry, and an entry no run used for 30 days is removed. The parsing library downloads about 23 MB of grammars into the machine's shared cache, once per machine. It also readies the project: a `target/` line in `.gitignore`, because the tools write their working files there, a `.venv` beside a Python project that has none, with its own `.gitignore` line, `npm ci` when `node_modules` is missing, and for Gradle a JaCoCo report block appended to `build.gradle` or `build.gradle.kts` once.
 
 ---
 
@@ -71,7 +73,11 @@ The first run on a machine needs network access. It builds `<tool>/.venv` for ea
 | A Java mutant whose fresh worker compiles from scratch can outrun ten times an up-to-date baseline, and count as killed | Passes `--rerun-tasks` to Gradle and `--timeout-factor 30` for Java |
 | A failed coverage command makes crapper score every function at 0% without failing | Removes stale reports first, and fails the run when no new report was written |
 | crapper installs Vitest's coverage provider with `npm install --no-package-lock`, which resolves the whole tree from the registry again, and npm 10 stops in that resolution with "Cannot read properties of null (reading 'edgesOut')" once a newer Vitest is published than the one the project pins ([npm/cli#9787](https://github.com/npm/cli/issues/9787)) | Installs `@vitest/coverage-v8` at the project's Vitest version with `npm install --no-save` against the project's lockfile before crapper runs, on every system, and restores `package.json` and the lockfile |
-| A partial crapper run replaces `.metrics/crap.edn` with a subset, and `crapper --changed` scans this folder | Runs crapper in full every time, never with `--changed` |
+| A partial crapper run replaces `.metrics/crap.edn` with a subset | Runs crapper in full every time, never with `--changed` |
+| The tools skip only their own list of folders, so they would measure these tools and the agents' own folders | Hands every tool the project's folders and source files with `--source-root`, leaving out `.agents`, `.claude`, `.opencode`, `.kilo`, `.codex` and `.github/agents`, and gives `mutate --changed` the changed source files outside them |
+| A run started outside a git repository in the home folder or at a file system root would walk all of it, and write `.gitignore` and a `.venv` there | Stops with exit 2 and names `--root` before anything runs. A plain project folder outside git is still measured |
+| Two first runs at once would copy and build into the same cache entry, and one could delete the other's work | Holds the entry's lock file, `<entry>.lock`, while it copies and builds, never replaces an entry another run finished first, and prunes only an entry no run holds |
+| The cache entry's path is predictable, so a cache folder someone else can write to could hand a run changed tools | On Linux and macOS creates the cache folder for the user alone and refuses one another user owns or others can write to, naming the `chmod 700` that fixes it |
 | mutator runs Python tests with its own interpreter when the project has no `.venv` | Creates the project's `.venv` with the pinned `coverage` and `pytest`, and adds it to the root `.gitignore` unless git already ignores it |
 | On Windows the tools start `mvn`, `npm` and `npx` without a shell, which cannot run `mvn.cmd` or `npm.cmd`, and look for the project's Python only under `.venv/bin` | Passes the Maven, npm and Python commands through `--coverage-command` and `--test-command`, which run in a shell |
 | On Windows mutator stops a timed-out mutant with `os.killpg` and `signal.SIGKILL`, which Python offers on Unix only | Starts mutator through [quality_loop/mutator_windows.py](quality_loop/mutator_windows.py), which kills the process tree with `taskkill` instead |
@@ -92,12 +98,12 @@ This folder holds about 15,700 lines of Python, Robert C. Martin's and the wrapp
 
 | Tool | Setting | Source |
 | --- | --- | --- |
-| Ruff | `extend-exclude = [".metrics"]` under `[tool.ruff]` | [extend-exclude](https://docs.astral.sh/ruff/settings/#extend-exclude) |
-| Black | `extend-exclude = '^/\.metrics/'` under `[tool.black]` | [--extend-exclude](https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#extend-exclude) |
-| mypy | `exclude = ['^\.metrics/']` under `[tool.mypy]` | [exclude](https://mypy.readthedocs.io/en/stable/config_file.html#confval-exclude) |
-| CodeQL | `paths-ignore: [.metrics/tools]` in the code scanning configuration file | [Specifying directories to scan](https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/customizing-your-advanced-setup-for-code-scanning#specifying-directories-to-scan) |
+| Ruff | `extend-exclude = [".agents/skills/quality-loop/tools"]` under `[tool.ruff]` | [extend-exclude](https://docs.astral.sh/ruff/settings/#extend-exclude) |
+| Black | `extend-exclude = '^/\.agents/skills/quality-loop/tools/'` under `[tool.black]` | [--extend-exclude](https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#extend-exclude) |
+| mypy | `exclude = ['^\.agents/skills/quality-loop/tools/']` under `[tool.mypy]` | [exclude](https://mypy.readthedocs.io/en/stable/config_file.html#confval-exclude) |
+| CodeQL | `paths-ignore: [.agents/skills/quality-loop/tools]` in the code scanning configuration file | [Specifying directories to scan](https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/customizing-your-advanced-setup-for-code-scanning#specifying-directories-to-scan) |
 
-mypy already skips a folder whose name starts with a dot when it walks a directory, so its `exclude` matters only when its `files` setting or its command line names `.metrics`. CodeQL honours `paths-ignore` for Python, JavaScript and TypeScript, and for a compiled language only when it analyses without building.
+mypy already skips a folder whose name starts with a dot when it walks a directory, so its `exclude` matters only when its `files` setting or its command line names `.agents`. CodeQL honours `paths-ignore` for Python, JavaScript and TypeScript, and for a compiled language only when it analyses without building.
 
 ---
 
@@ -109,4 +115,4 @@ Fixes for running his tools in a project belong in the agent-standards wrapper b
 
 ### How to update
 
-Never edit anything under [crapper/](crapper/), [dryer/](dryer/) or [mutator/](mutator/) by hand. In agent-standards, the maintainer script `tools/update_quality_tools.py` copies a newer pinned commit of each repository, rewrites [VERSIONS](VERSIONS) and [constraints.txt](constraints.txt), and runs the checks. A project that imported agent-standards takes the new copy with its normal update, which removes the three tool folders and checks out `.metrics/tools` again, so a file upstream deleted goes too. The script replaces only the three tool folders and keeps every other file here.
+Never edit anything under [crapper/](crapper/), [dryer/](dryer/) or [mutator/](mutator/) by hand. In agent-standards, the maintainer script `tools/update_quality_tools.py` copies a newer pinned commit of each repository, rewrites [VERSIONS](VERSIONS) and [constraints.txt](constraints.txt), and runs the checks. A project that imported agent-standards takes the new copy with its normal update, which removes the three tool folders and checks the skill out again, so a file upstream deleted goes too. A new copy raises the `quality-loop` skill's version, because the tools ship inside that skill's plugin. The script replaces only the three tool folders and keeps every other file here.

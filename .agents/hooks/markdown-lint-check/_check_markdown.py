@@ -1104,15 +1104,26 @@ def check_file(path: Path) -> int:
     )
 
 
+VENDORED_DIRECTORIES = tuple(f".agents/skills/quality-loop/tools/{tool}/" for tool in ("crapper", "dryer", "mutator"))
+
+
+def vendored(base: Path, path: Path) -> bool:
+    """True for a file inside one of the VENDORED_DIRECTORIES under base: Robert C. Martin's three tools inside the
+    quality-loop skill, copied unchanged in his own style. The agent-standards readme beside them is linted."""
+    try:
+        relative = path.resolve().relative_to(base.resolve()).as_posix()
+    except ValueError:
+        return False
+    return relative.startswith(VENDORED_DIRECTORIES)
+
+
 def default_targets(repo_root: Path) -> list[Path]:
     targets = [
         repo_root / "README.md",
         repo_root / "AGENTS.md.example",
-        # Only the agent-standards readme. The tools beside it are Robert C. Martin's, vendored in his own style.
-        repo_root / ".metrics" / "tools" / "README.md",
     ]
     targets.extend(sorted((repo_root / "docs").glob("*.md")))
-    targets.extend(sorted((repo_root / ".agents" / "skills").glob("**/*.md")))
+    targets.extend(sorted(path for path in (repo_root / ".agents" / "skills").glob("**/*.md") if not vendored(repo_root, path)))
     targets.extend(sorted((repo_root / "global").glob("*.md")))
     targets.extend(sorted((repo_root / "global").glob("*.md.example")))
     targets.extend(sorted((repo_root / "subagents").glob("*.md")))
@@ -1137,7 +1148,7 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parents[3]
 
     if len(sys.argv) > 1:
-        targets = [Path(arg) for arg in sys.argv[1:]]
+        targets = [Path(arg) for arg in sys.argv[1:] if not vendored(Path.cwd(), Path(arg))]
     else:
         targets = default_targets(repo_root)
 

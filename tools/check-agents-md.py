@@ -33,7 +33,7 @@ NESTED_MAX_LINES = 60
 AGENTS_FILE_NAME = "AGENTS.md"
 TEMPLATE_FILE_NAME = "AGENTS.md.example"
 FORBIDDEN_FILE_NAME = "CLAUDE.md"
-VENDORED_TREE = ".metrics/tools/"
+VENDORED_TREE = ".agents/skills/quality-loop/tools/"
 
 
 def tracked_files(root: Path) -> list[str]:

@@ -108,3 +108,20 @@ def test_the_tag_guard_header_says_a_tag_push_runs_the_tagged_commit_s_workflow(
     header = (REPO_ROOT / ".github" / "workflows" / "plugin-tags.yml").read_text(encoding="utf-8").split("\non:")[0]
 
     assert "as it is at\n# the tagged commit" in header
+
+
+def test_a_manual_run_on_master_creates_the_missing_tags():
+    triggers = WORKFLOW[True]  # YAML 1.1 reads the key `on` as True
+
+    assert "workflow_dispatch" in triggers
+    assert "github.event_name == 'workflow_dispatch'" in JOBS["tag-plan"]["if"]
+    assert "github.event_name != 'pull_request' && github.sha" in WORKFLOW["concurrency"]["group"]
+
+
+def test_the_tag_job_tags_each_planned_commit_only_inside_the_tested_history():
+    checkout = steps("tag")[0]
+    create = next(step["run"] for step in steps("tag") if "git tag " in step.get("run", ""))
+
+    assert checkout["with"]["fetch-depth"] == 0
+    assert '@([0-9a-f]{40})$' in create
+    assert create.index('git merge-base --is-ancestor "$commit" "$GITHUB_SHA"') < create.index('git tag "$tag" "$commit"')

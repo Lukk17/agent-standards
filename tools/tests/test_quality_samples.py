@@ -5,9 +5,11 @@ so each failure it exists to catch is seen to fire, and hold the sample folders 
 """
 
 import importlib.util
+import os
 import re
 
 import pytest
+import yaml
 from tests.conftest import REPO_ROOT
 from tests.quality_loop_support import QUALITY_TOOLS  # noqa: F401  puts quality_loop on the path
 
@@ -80,3 +82,28 @@ def test_every_sample_ci_runs_has_a_folder():
 
 def test_the_suite_never_collects_a_samples_own_tests():
     assert "quality_samples" in (REPO_ROOT / "tools" / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_ci_runs_one_sample_with_the_tools_where_an_older_import_put_them():
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["quality-loop"]
+    layouts = {entry["layout"] for entry in job["strategy"]["matrix"]["include"]}
+    run = job["steps"][-1]["run"]
+
+    assert layouts == {"skill", "old"}
+    assert '"$SAMPLE" --old-layout' in run
+    assert RUN_SAMPLE.OLD_TOOLS_FOLDER == ".metrics/tools"
+    assert RUN_SAMPLE.TOOLS_FOLDER == ".agents/skills/quality-loop/tools"
+
+
+def test_a_sample_is_staged_with_the_tools_in_the_folder_asked_for(tmp_path, monkeypatch):
+    monkeypatch.setattr(RUN_SAMPLE, "HERE", tmp_path / "samples")
+    (tmp_path / "samples" / "python").mkdir(parents=True)
+    (tmp_path / "samples" / "python" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    for folder in (RUN_SAMPLE.TOOLS_FOLDER, RUN_SAMPLE.OLD_TOOLS_FOLDER):
+        project = RUN_SAMPLE.stage("python", tmp_path / folder.replace("/", "_"), folder)
+
+        assert (project / folder / "run").is_file()
+        assert (project / folder / "quality_loop" / "cli.py").is_file()
+        assert RUN_SAMPLE.launcher(project, folder)[-1].endswith("run" if os.name != "nt" else "run.cmd")

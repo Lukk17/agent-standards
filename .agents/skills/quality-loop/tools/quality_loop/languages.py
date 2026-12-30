@@ -3,12 +3,17 @@
 The extension map, the skipped directories and the test-file rules repeat crapper's
 `discover.py`, with the `.cljd` extension dryer adds. The wrapper runs under the user's
 own Python and cannot import the tools from their environments, so it keeps this copy.
+
+The wrapper also leaves out the folders AI agents read their skills, subagents and settings
+from, which the tools do not know: a project that carries the quality-loop skill holds the
+tools themselves there. It hands the tools every other top-level folder and source file as a
+`--source-root`, so they walk the same files.
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 CLOJURE = "clojure"
 GO = "go"
@@ -66,6 +71,8 @@ SKIPPED_DIRECTORIES = frozenset(
     }
 )
 
+AGENT_FOLDERS = frozenset({".agents", ".claude", ".opencode", ".kilo", ".codex", ".github/agents"})
+
 _TEST_SUFFIXES = (
     "_test.go",
     "_test.clj",
@@ -108,16 +115,56 @@ def is_test_file(path: Path) -> bool:
     return name.startswith("test_") and name.endswith(".py")
 
 
+def _skipped(relative: PurePosixPath) -> bool:
+    """True for a folder the measuring leaves out: one the tools skip by name, or an agent folder."""
+    return relative.name in SKIPPED_DIRECTORIES or relative.as_posix() in AGENT_FOLDERS
+
+
+def _measured(path: Path) -> bool:
+    return language_of(path) is not None and not is_test_file(path)
+
+
 def source_files(root: Path) -> list[Path]:
-    """Every source file under root that the tools would measure, sorted."""
+    """Every source file under root that the tools measure, sorted."""
     found: list[Path] = []
     for directory, subdirectories, names in os.walk(root):
-        subdirectories[:] = sorted(name for name in subdirectories if name not in SKIPPED_DIRECTORIES)
-        for name in sorted(names):
-            path = Path(directory) / name
-            if language_of(path) is not None and not is_test_file(path):
-                found.append(path)
+        here = PurePosixPath(Path(directory).relative_to(root).as_posix())
+        subdirectories[:] = sorted(name for name in subdirectories if not _skipped(here / name))
+        found.extend(path for name in sorted(names) if _measured(path := Path(directory) / name))
     return found
+
+
+def source_roots(root: Path) -> list[str]:
+    """The `--source-root` paths that make the tools walk exactly the files `source_files` finds.
+
+    Every top-level folder that is not skipped and every top-level source file, and inside a folder that holds an agent
+    folder deeper down, such as `.github`, the same one level further. A linked folder is left out, as the tools' own
+    walk leaves it out.
+    """
+    return _roots_in(root, PurePosixPath())
+
+
+def _roots_in(root: Path, relative: PurePosixPath) -> list[str]:
+    roots: list[str] = []
+    for path in sorted((root / relative).iterdir(), key=lambda entry: entry.name):
+        inner = relative / path.name
+        if path.is_dir() and not path.is_symlink():
+            if _skipped(inner):
+                continue
+            if any(PurePosixPath(folder).is_relative_to(inner) for folder in AGENT_FOLDERS):
+                roots.extend(_roots_in(root, inner))
+            else:
+                roots.append(inner.as_posix())
+        elif path.is_file() and _measured(path):
+            roots.append(inner.as_posix())
+    return roots
+
+
+def measured(root: Path, path: Path) -> bool:
+    """True for a file under root the tools measure: a source file outside every skipped folder."""
+    relative = PurePosixPath(path.relative_to(root).as_posix())
+    folders = [relative.parents[index] for index in range(len(relative.parts) - 1)]
+    return _measured(path) and not any(_skipped(folder) for folder in folders)
 
 
 def detect_languages(root: Path) -> tuple[str, ...]:

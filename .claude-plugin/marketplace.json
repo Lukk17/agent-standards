@@ -1677,7 +1677,7 @@
       "name": "agent-quality-loop",
       "source": "./.claude/agents/quality-loop",
       "strict": false,
-      "version": "1.1.2",
+      "version": "1.2.0",
       "description": "Use when the user says \"clean up this code\", \"run the quality loop\" or \"measure CRAP and mutants\", and after a feature before review. Runs Robert C. Martin's crapper, dryer and mutator with the project wrapper, fixes the worst scores in code and tests, re-measures for up to three rounds, and reports before and after. Not for writing the tests of a new feature, use `test-automator`.",
       "category": "agent",
       "author": {
@@ -3313,8 +3313,8 @@
     },
     {
       "name": "quality-loop",
-      "source": "./",
-      "version": "1.1.1",
+      "source": "./.agents/skills/quality-loop",
+      "version": "1.2.0",
       "description": "Measure-and-fix loop: CRAP scores, duplicate pairs, surviving mutants, worst first. Use when the user says \"run the quality loop\" or \"measure the CRAP scores\". Not for new feature tests, use `tdd-workflow`.",
       "category": "skill",
       "author": {
@@ -3333,9 +3333,6 @@
         "skill",
         "testing",
         "quality-loop"
-      ],
-      "skills": [
-        "./.agents/skills/quality-loop"
       ]
     },
     {
@@ -3846,7 +3843,7 @@
     {
       "name": "hook-markdown-lint-check",
       "source": "./.agents/hooks/markdown-lint-check",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "description": "Lints a markdown file in the lint scope right after an edit and hands the violations back to the model.",
       "category": "hook",
       "author": {

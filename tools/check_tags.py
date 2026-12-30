@@ -2,7 +2,7 @@
 """Check every plugin release tag against the marketplace on master. Never writes anything.
 
 The Plugins workflow tags each plugin version `<name>--v<version>` at the
-master commit that first ships it, and Claude Code resolves a dependency's
+newest master commit that still ships it, and Claude Code resolves a dependency's
 version range against those tags
 (https://code.claude.com/docs/en/plugins/dependencies, "Tag plugin releases
 for version resolution"). A tag that moved, or one that was deleted, would
@@ -104,14 +104,59 @@ def tag_problems(root: pathlib.Path, tags: list[Tag], master: str) -> list[str]:
     return problems
 
 
-def shipped_since(root: pathlib.Path, oldest: str, master: str) -> set[tuple[str, str]]:
-    """Every plugin version master's marketplace held at the oldest tagged commit or after it."""
-    changed = git(root, "rev-list", "--ancestry-path", f"{oldest}..{master}", "--", str(MARKETPLACE_FILE)).stdout.split()
-    return {pair for commit in [oldest, *changed] for pair in listed_versions(root, commit).items()}
+@dataclass(frozen=True, slots=True)
+class Release:
+    """One plugin version master shipped, as its tag name, and the newest commit of master whose marketplace lists it."""
+
+    name: str
+    version: str
+    commit: str
+
+    @property
+    def tag(self) -> str:
+        return f"{self.name}{TAG_SEPARATOR}{self.version}"
 
 
-def missing_problems(root: pathlib.Path, tags: list[Tag], master: str) -> list[str]:
-    """Every version that should have kept its tag and has none."""
+def first_parent_chain(root: pathlib.Path, oldest: str, master: str) -> list[str]:
+    """Every commit that was master's tip, oldest first, from the first one that holds the oldest tagged commit."""
+    chain = git(root, "rev-list", "--first-parent", "--reverse", master).stdout.split()
+    if oldest in chain:
+        return chain[chain.index(oldest):]
+    descendants = set(git(root, "rev-list", "--ancestry-path", f"{oldest}..{master}").stdout.split())
+    return [commit for commit in chain if commit in descendants]
+
+
+def marketplace_blobs(root: pathlib.Path, commits: list[str]) -> list[str | None]:
+    """The object of each commit's committed marketplace, None where a commit has none, read in one git call."""
+    lines = "".join(f"{commit}:{MARKETPLACE_FILE}\n" for commit in commits)
+    try:
+        listed = subprocess.run(["git", "-C", str(root), "cat-file", "--batch-check=%(objectname) %(objecttype)"], input=lines, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise TagCheckError(f"git cat-file failed: {exc}") from exc
+    return [line.split()[0] if line.endswith(" blob") else None for line in listed.stdout.splitlines()]
+
+
+def shipped_since(root: pathlib.Path, oldest: str, master: str) -> dict[tuple[str, str], str]:
+    """Every plugin version master's marketplace held at the oldest tagged commit or after it, with the newest commit
+    that was master's tip and still held it: master itself for a version it lists, the last commit before the raise
+    for one it moved past."""
+    chain = first_parent_chain(root, oldest, master)
+    versions_of: dict[str | None, dict[str, str]] = {None: {}}
+    newest: dict[tuple[str, str], str] = {}
+    for commit, blob in zip(chain, marketplace_blobs(root, chain), strict=True):
+        if blob not in versions_of:
+            versions_of[blob] = listed_versions(root, commit)
+        for pair in versions_of[blob].items():
+            newest[pair] = commit
+    return newest
+
+
+def untagged_releases(root: pathlib.Path, tags: list[Tag], master: str) -> list[Release]:
+    """Every version that should have a tag and has none, each at the newest commit of master that shipped it.
+
+    That is a version master's marketplace listed at the oldest tagged commit or after it, of a plugin master still
+    lists at that version or a higher one. A repository with no valid tag on master asks for none.
+    """
     tagged = [tag for tag in tags if TAG_PATTERN.fullmatch(tag.name) and on_master(root, tag.commit, master)]
     if not tagged:
         return []
@@ -120,13 +165,21 @@ def missing_problems(root: pathlib.Path, tags: list[Tag], master: str) -> list[s
     oldest = next(commit for commit in history if commit in tagged_commits)
     current = listed_versions(root, master)
     names = {tag.name for tag in tags}
-    problems = []
-    for name, version in sorted(shipped_since(root, oldest, master)):
-        if name in current and version_key(version) <= version_key(current[name]):
-            expected = f"{name}{TAG_SEPARATOR}{version}"
-            if expected not in names:
-                problems.append(f"tag {expected}: missing, though {master} shipped {name} {version} after the first tag and lists it at {current[name]}")
-    return problems
+    releases = [
+        Release(name, version, commit)
+        for (name, version), commit in sorted(shipped_since(root, oldest, master).items())
+        if name in current and version_key(version) <= version_key(current[name])
+    ]
+    return [release for release in releases if release.tag not in names]
+
+
+def missing_problems(root: pathlib.Path, tags: list[Tag], master: str) -> list[str]:
+    """Every version that should have kept its tag and has none."""
+    current = listed_versions(root, master)
+    return [
+        f"tag {release.tag}: missing, though {master} shipped {release.name} {release.version} after the first tag and lists it at {current[release.name]}"
+        for release in untagged_releases(root, tags, master)
+    ]
 
 
 def check(root: pathlib.Path, master: str) -> list[str]:

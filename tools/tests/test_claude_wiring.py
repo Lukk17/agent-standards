@@ -39,7 +39,7 @@ import yaml
 import gen_plugins
 
 from tests import claude_wiring_support as wiring
-from tests.conftest import HOOK_PYTHON, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS
+from tests.conftest import HOOK_PYTHON, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS, hook_python_as
 from tests.document_support import fenced_block
 from tests.process_tree import run_bounded
 from tests.reminder_support import posix_shell
@@ -187,7 +187,7 @@ def interpreter_folder(folder: pathlib.Path, python3: str | None, python: str | 
     folder.mkdir(parents=True, exist_ok=True)
     for name, kind in (("python3", python3), ("python", python)):
         if kind == "real":
-            (folder / name).symlink_to(HOOK_PYTHON)
+            hook_python_as(folder / name)
         elif kind in ("alias", "old"):
             stub = folder / name
             stub.write_text(STORE_ALIAS if kind == "alias" else TOO_OLD, encoding="utf-8")

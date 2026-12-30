@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import shutil
 import stat
 import sys
@@ -136,8 +137,23 @@ def installed_gate(tmp_path):
     return copy_gate(folder)
 
 
+CACHE_FOLDER_CODE = "import importlib.util, os, sys; print(os.path.dirname(importlib.util.cache_from_source(sys.argv[1])))"
+
+
 def compiled_rules(folder):
-    return sorted((folder / "__pycache__").glob(f"{GATE_RULES.stem}.*.pyc"))
+    """Every compiled copy of the rules file in folder, wherever the hook Python started with the wiring flags keeps it:
+    in __pycache__ beside it, or under the pycache prefix the interpreter carries, as the Python behind macOS's
+    /usr/bin/python3 does."""
+    found = run_bounded(
+        [HOOK_PYTHON, *WIRING_FLAGS, "-c", CACHE_FOLDER_CODE, str(folder / GATE_RULES.name)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=SUBPROCESS_TIMEOUT_SECONDS,
+    )
+
+    return sorted(pathlib.Path(found.stdout.rstrip("\n")).glob(f"{GATE_RULES.stem}.*.pyc"))
 
 
 @pytest.mark.parametrize(
@@ -582,23 +598,24 @@ def test_a_rules_file_replaced_by_one_of_the_same_size_takes_effect_on_the_next_
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user that a folder mode can stop")
 def test_a_gate_in_a_folder_that_cannot_be_written_still_decides(tmp_path):
-    # Given an installed gate whose folder is read-only, so no compiled copy can be kept
+    # Given an installed gate whose folder is read-only, so no compiled copy can be kept beside the rules
     starter = installed_gate(tmp_path)
     root = project(tmp_path)
+    before = sorted(path.name for path in starter.parent.iterdir())
     starter.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
 
     # When it runs
     try:
         denied = start(WRITE, "claude", script=starter, cwd=root)
         allowed = start(STATUS, "claude", script=starter, cwd=root)
-        kept = compiled_rules(starter.parent)
+        after = sorted(path.name for path in starter.parent.iterdir())
     finally:
         starter.parent.chmod(stat.S_IRWXU)
 
-    # Then it decides as usual and complains about nothing
+    # Then it decides as usual, complains about nothing, and left the folder as it was
     assert is_denial(denied, "claude")
     assert allowed == ALLOWED
-    assert kept == []
+    assert after == before
 
 
 @pytest.mark.skipif(GIT is None, reason="git is not installed")

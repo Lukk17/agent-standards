@@ -14,10 +14,12 @@ the code builds from the environment always lands under that folder and never
 in the user's real ~/.config/codex, ~/.claude or ~/.local/state.
 HOOK_PYTHON is the interpreter the suites start a hook with: this one, or the
 one AGENT_STANDARDS_HOOK_PYTHON names, so the hooks can be run on the oldest
-Python they support while the suite itself runs on a newer one.
+Python they support while the suite itself runs on a newer one, and
+hook_python_as puts it on a PATH under any name.
 """
 
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -68,6 +70,21 @@ def copy_gate(folder: Path) -> Path:
         shutil.copy2(source, folder / source.name)
 
     return folder / PREFLIGHT_GATE.name
+
+
+def hook_python_as(path: Path) -> Path:
+    """Write a POSIX launcher at path that starts HOOK_PYTHON, whatever name path has.
+
+    A link would not do: macOS's /usr/bin/python3 is a shim that starts the developer tool its own name names, so a
+    link to it named `python` starts no Python at all.
+
+    Returns:
+        The launcher's path.
+    """
+    path.write_text(f'#!/bin/sh\nexec {shlex.quote(HOOK_PYTHON)} "$@"\n', encoding="utf-8")
+    path.chmod(0o755)
+
+    return path
 
 
 @pytest.fixture(autouse=True)

@@ -3,6 +3,7 @@
 import json
 import subprocess
 
+import check_tags
 import plugin_tags
 from tests.conftest import REPO_ROOT
 
@@ -79,3 +80,146 @@ def test_the_tag_lister_needs_no_third_party_package():
     result = subprocess.run([sys.executable, "-c", probe, str(REPO_ROOT / "tools")], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
+
+
+def git(root, *args):
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    return subprocess.run(["git", "-C", str(root), *identity, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def release(root, versions):
+    """Commit a marketplace listing these plugin versions and return the commit."""
+    path = root / ".claude-plugin" / "marketplace.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"plugins": [{"name": n, "version": v} for n, v in versions.items()]}), encoding="utf-8")
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "-m", "release")
+    return git(root, "rev-parse", "HEAD")
+
+
+def marketplace(root):
+    return json.loads((root / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+
+
+def edit(root, text):
+    """Commit a change to a plugin's content that leaves the marketplace as it is, and return the commit."""
+    path = root / "plugins" / "core" / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "-m", "edit")
+    return git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    git(tmp_path, "init", "--quiet", "--initial-branch=master", str(root))
+    return root
+
+
+def test_a_repository_with_no_tag_gets_the_tested_versions_at_the_tested_commit(repo):
+    release(repo, {"core": "0.9.0"})
+    head = release(repo, {"core": "1.0.0", "skill": "1.0.0"})
+
+    assert plugin_tags.plan(repo, marketplace(repo)) == [f"core--v1.0.0@{head}", f"skill--v1.0.0@{head}"]
+
+
+def test_a_version_raised_again_before_any_run_tagged_it_is_tagged_at_the_last_commit_that_shipped_it(repo):
+    # Given a tagged release, then one push of three commits that raise core twice and add a plugin
+    first = release(repo, {"core": "1.0.0"})
+    git(repo, "tag", "core--v1.0.0", first)
+    release(repo, {"core": "1.0.1"})
+    last_before_raise = release(repo, {"core": "1.0.1", "skill": "1.0.0"})
+    head = release(repo, {"core": "1.1.0", "skill": "1.0.0"})
+
+    # When the run for the last commit plans its tags
+    planned = plugin_tags.plan(repo, marketplace(repo))
+
+    # Then the version raised again is tagged at the last commit that still listed it, the current ones at the head
+    assert planned == [f"core--v1.0.1@{last_before_raise}", f"core--v1.1.0@{head}", f"skill--v1.0.0@{head}"]
+
+
+def test_a_version_whose_content_changed_after_the_raise_is_tagged_at_the_finished_content(repo):
+    # Given a tagged release, then a raise of core and a later commit on the same change that edits core's content
+    first = release(repo, {"core": "1.0.0"})
+    git(repo, "tag", "core--v1.0.0", first)
+    release(repo, {"core": "1.0.1"})
+    edit(repo, "half done\n")
+    finished = edit(repo, "finished\n")
+    release(repo, {"core": "1.0.2"})
+
+    # When the plan runs
+    planned = plugin_tags.plan(repo, marketplace(repo))
+
+    # Then 1.0.1 is tagged at the second edit, the last content master held at that version
+    assert f"core--v1.0.1@{finished}" in planned
+    assert check_tags.tag_problems(repo, [check_tags.Tag("core--v1.0.1", finished)], "master") == []
+
+
+def test_a_version_from_a_merged_branch_is_tagged_at_the_merge_master_held_never_on_the_branch(repo):
+    # Given a tagged release, and a branch that raises core in two commits, merged into master with a merge commit
+    first = release(repo, {"core": "1.0.0"})
+    git(repo, "tag", "core--v1.0.0", first)
+    git(repo, "checkout", "--quiet", "-b", "feature")
+    release(repo, {"core": "1.0.1"})
+    edit(repo, "branch work\n")
+    git(repo, "checkout", "--quiet", "master")
+    git(repo, "merge", "--quiet", "--no-ff", "-m", "merge feature", "feature")
+    merge = git(repo, "rev-parse", "HEAD")
+
+    # When the plan runs
+    planned = plugin_tags.plan(repo, marketplace(repo))
+
+    # Then the tag goes on the merge, the only commit of the change that was master's tip
+    assert planned == [f"core--v1.0.1@{merge}"]
+
+
+def test_a_version_the_history_walk_misses_is_still_tagged_at_the_tested_commit(repo, monkeypatch):
+    # Given a branch forked before the oldest tag that adds a plugin, merged after the tag
+    base = release(repo, {"core": "0.9.0"})
+    git(repo, "checkout", "--quiet", "-b", "old-branch", base)
+    release(repo, {"core": "0.9.0", "extra": "1.0.0"})
+    git(repo, "checkout", "--quiet", "master")
+    tagged = release(repo, {"core": "1.0.0"})
+    git(repo, "tag", "core--v1.0.0", tagged)
+    git(repo, "merge", "--quiet", "--no-ff", "-X", "theirs", "-m", "merge old-branch", "old-branch")
+    release(repo, {"core": "1.0.0", "extra": "1.0.0"})
+    head = git(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(check_tags, "untagged_releases", lambda _root, _tags, _master: [])
+
+    # When the history plan finds nothing, as a walk that misses the merged branch would
+    planned = plugin_tags.plan(repo, marketplace(repo))
+
+    # Then the tested marketplace still gets every missing tag, at the tested commit
+    assert planned == [f"extra--v1.0.0@{head}"]
+
+
+def test_the_plan_asks_for_exactly_the_tags_the_tag_check_reports_missing(repo):
+    first = release(repo, {"core": "1.0.0", "skill": "1.0.0"})
+    git(repo, "tag", "core--v1.0.0", first)
+    release(repo, {"core": "1.0.1", "skill": "1.0.0"})
+    release(repo, {"core": "1.0.2", "skill": "1.0.1"})
+    missing = [line.split()[1].rstrip(":") for line in check_tags.missing_problems(repo, check_tags.plugin_tags(repo), "master")]
+
+    planned = [entry.split("@")[0] for entry in plugin_tags.plan(repo, marketplace(repo))]
+
+    assert sorted(planned) == sorted(missing) == ["core--v1.0.1", "core--v1.0.2", "skill--v1.0.0", "skill--v1.0.1"]
+
+
+def test_a_fully_tagged_history_plans_nothing(repo):
+    first = release(repo, {"core": "1.0.0"})
+    git(repo, "tag", "core--v1.0.0", first)
+    head = release(repo, {"core": "1.0.1"})
+    git(repo, "tag", "core--v1.0.1", head)
+
+    assert plugin_tags.plan(repo, marketplace(repo)) == []
+
+
+def test_the_command_line_prints_each_planned_tag_with_its_commit(repo, monkeypatch, capsys):
+    head = release(repo, {"core": "1.0.0"})
+    monkeypatch.setattr(plugin_tags, "ROOT", repo)
+    monkeypatch.setattr(plugin_tags, "MARKETPLACE", repo / ".claude-plugin" / "marketplace.json")
+
+    assert plugin_tags.main([]) == 0
+    assert capsys.readouterr().out == f"core--v1.0.0@{head}\n"

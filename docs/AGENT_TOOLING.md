@@ -86,7 +86,7 @@ git fetch agent-standards
 Pull the production-ready paths. They leave out `.claude/skills`, `.claude/agents` and `.claude/settings.json`, because Claude Code takes its skills, subagents and hooks from the plugin marketplace, as [Claude Code plugins](#claude-code-plugins) explains:
 
 ```bash
-git checkout agent-standards/master -- .agents .claude/workflows .opencode .kilo .codex .github/agents .github/hooks .vscode/mcp.json .github/mcp.json opencode.json .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md AGENTS.md.example
+git checkout agent-standards/master -- .agents .claude/workflows .opencode .kilo .codex .github/agents .github/hooks .vscode/mcp.json .github/mcp.json opencode.json docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md AGENTS.md.example
 ```
 
 Rename the one template. PowerShell:
@@ -212,7 +212,7 @@ If either came through as a small text file instead of a link, go back to Step 0
 
 [docs/AGENTS-UPDATE.md](AGENTS-UPDATE.md) ships from upstream, holds the per-shell update commands, and refreshes
 itself on every run. Open it and run the block for your shell. It refreshes the shipped documents, all four hook
-scripts and the plugin, the Copilot hook file, the quality tools in `.metrics/tools`, and only the skills, subagents
+scripts and the plugin, the Copilot hook file, and only the skills, subagents
 and saved Claude Code workflows already present in your tree. Nothing new appears behind your back. Claude Code's plugins update through the marketplace instead, with the two update commands under [Installing the plugins](#installing-the-plugins).
 
 It deliberately leaves your `AGENTS.md`, your five MCP config files, and `.claude/settings.json` alone. Those are
@@ -474,15 +474,16 @@ first, measures again, and stops when nothing is over the limits or after three 
 surviving mutant in changed code, and every duplicate pair at or above 0.82 reviewed. `code-reviewer` then cites the
 scores in later reviews without running anything.
 
-The import brings his tools, copied unchanged, and the wrapper that runs them into
-[.metrics/tools/](../.metrics/tools/README.md). The scores go into `.metrics/` beside them and are committed. Ask for a
+The `quality-loop` skill carries his tools, copied unchanged, and the wrapper that runs them in its own
+[tools/](../.agents/skills/quality-loop/tools/README.md) folder, so every agent that loads the skill has them, from a git import, a global install or
+a Claude Code plugin alike. The scores go into `.metrics/` at the project root and are committed. Ask for a
 cleanup, or hand finished work to the subagent, rather than running the wrapper from the main conversation, which the
 preflight gate keeps from running scripts. The first run on a machine needs network access to build each tool's
 environment and download the parsing grammars, and it readies the project: a `target/` line in `.gitignore`, a `.venv`
 for a Python project with its own `.gitignore` line, and for Gradle a JaCoCo report block added to the build file once.
 
 It measures Clojure, Java with Maven or Gradle, Go, TypeScript and JavaScript, Rust, and Python. Kotlin and other
-languages are not measured. On Windows the wrapper is `.metrics\tools\run.cmd`, and mutator needs Developer Mode on
+languages are not measured. On Windows the wrapper is `run.cmd` in that folder, and mutator needs Developer Mode on
 (Settings, System, For developers), because it builds each mutant's copy of the project from symbolic links, the same
 setting the symlinks in [Step 0](#step-0-prerequisites) need. The wrapper says so when it is missing.
 
@@ -490,19 +491,19 @@ setting the symlinks in [Step 0](#step-0-prerequisites) need. The wrapper says s
 
 #### If your linters see it
 
-`.metrics/tools` holds about 15,700 lines of Python, Robert C. Martin's and the wrapper's, in their own style. Its own
+`.agents/skills/quality-loop/tools` holds about 15,700 lines of Python, Robert C. Martin's and the wrapper's, in their own style. Its own
 `.gitattributes` marks every file `linguist-vendored`, which keeps it out of GitHub's language statistics, but a linter
 or a scanner pointed at the whole project still reads it. Leave it out in each tool's own setting:
 
 | Tool | Setting | Source |
 | --- | --- | --- |
-| Ruff | `extend-exclude = [".metrics"]` under `[tool.ruff]` | [extend-exclude](https://docs.astral.sh/ruff/settings/#extend-exclude) |
-| Black | `extend-exclude = '^/\.metrics/'` under `[tool.black]` | [--extend-exclude](https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#extend-exclude) |
-| mypy | `exclude = ['^\.metrics/']` under `[tool.mypy]` | [exclude](https://mypy.readthedocs.io/en/stable/config_file.html#confval-exclude) |
-| CodeQL | `paths-ignore: [.metrics/tools]` in the code scanning configuration file | [Specifying directories to scan](https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/customizing-your-advanced-setup-for-code-scanning#specifying-directories-to-scan) |
+| Ruff | `extend-exclude = [".agents/skills/quality-loop/tools"]` under `[tool.ruff]` | [extend-exclude](https://docs.astral.sh/ruff/settings/#extend-exclude) |
+| Black | `extend-exclude = '^/\.agents/skills/quality-loop/tools/'` under `[tool.black]` | [--extend-exclude](https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#extend-exclude) |
+| mypy | `exclude = ['^\.agents/skills/quality-loop/tools/']` under `[tool.mypy]` | [exclude](https://mypy.readthedocs.io/en/stable/config_file.html#confval-exclude) |
+| CodeQL | `paths-ignore: [.agents/skills/quality-loop/tools]` in the code scanning configuration file | [Specifying directories to scan](https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/customizing-your-advanced-setup-for-code-scanning#specifying-directories-to-scan) |
 
 mypy already skips a folder whose name starts with a dot when it walks a directory, so its `exclude` matters only when
-its `files` setting or its command line names `.metrics`. CodeQL honours `paths-ignore` for Python, JavaScript and
+its `files` setting or its command line names `.agents`. CodeQL honours `paths-ignore` for Python, JavaScript and
 TypeScript, and for a compiled language only when it analyses without building.
 
 ---

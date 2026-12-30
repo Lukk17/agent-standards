@@ -170,17 +170,7 @@ Unix shell:
 cp -R "$src/global/bin" ~/.config/agents/
 ```
 
-Copy Robert C. Martin's measuring tools into `~/.config/agents/.metrics/tools`, where the `quality-loop` skill finds them two folders above its own folder and copies them into a project that lacks them. PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force "$HOME\.config\agents\.metrics" | Out-Null; Copy-Item -Recurse -Force "$src\.metrics\tools" "$HOME\.config\agents\.metrics\"
-```
-
-Unix shell:
-
-```bash
-mkdir -p ~/.config/agents/.metrics && cp -R "$src/.metrics/tools" ~/.config/agents/.metrics/
-```
+Robert C. Martin's measuring tools come with the skills, in `~/.config/agents/skills/quality-loop/tools`, where the `quality-loop` skill runs them by path from inside the project it measures.
 
 Delete what you do not want before you go on. A skill folder or a subagent file you remove now stays removed, because
 the update below refreshes only what you already have and never adds anything.
@@ -1611,7 +1601,7 @@ report, and [tools/tests/test_update_global.py](https://github.com/Lukk17/agent-
 
 What it changes:
 
-- The hook scripts in `~/.config/agents/hooks`, the plugin in `~/.config/agents/plugin`, the reply rules in `~/.config/agents/instructions`, the `quality-loop` skill's tools in `~/.config/agents/.metrics/tools`, and the updater itself in `~/.config/agents/bin`
+- The hook scripts in `~/.config/agents/hooks`, the plugin in `~/.config/agents/plugin`, the reply rules in `~/.config/agents/instructions`, and the updater itself in `~/.config/agents/bin`
   are refreshed in full, including a file upstream added since your last update. OpenCode and Kilo Code name the
   plugin by path, so this reaches both.
 - Every skill folder you already have in `~/.config/agents/skills` is refreshed file by file, when upstream still ships a
@@ -1626,6 +1616,7 @@ What it changes:
   `keep`. One that never came from upstream is reported as `skip` and left alone.
 - A hook file upstream moved or removed stays in place when your own wiring, `~/.config/codex/hooks.json`, `~/.config/codex/config.toml`, a hook file in `~/.config/copilot/hooks` or `~/.copilot/hooks`, or a `hooks` block an older install left in `~/.claude/settings.json`, still names it. It is reported as `keep (still wired)`, and a `WARNING` line at the end says that hook stays on the old copy until you take the new wiring in. When the file is one the OpenCode and Kilo Code plugin runs, a `.py` file directly in `~/.config/agents/hooks` or one folder down, outside `claude/` and `copilot/`, the line also says that those two agents run it on every tool call, beside the new hooks, because their plugin runs every such script and no wiring file names it. The kept file is listed in `~/.config/agents/.upstream-kept`, so every later update looks at it again, whatever commit it records, and removes it once no wiring names it.
 - A skill upstream renamed, such as `security-review`, now `application-security-review`, moves to its new name.
+- A link or a plain file in an installed skill where upstream now ships a folder of that name, such as the old `quality-loop` tools link, or the text file Windows made of it, in `~/.config/agents/skills/quality-loop/tools`, is removed without following it and reported as `remove ... (link replaced by folder)`, and the folder takes its place. A dry run only reports it.
 - The reply rules copies are generated again from the one source, `.agents/instructions/reply-rules.md` of the new commit: the claude.ai profile text `~/.config/agents/instructions/claude-ai-profile.md`, and the block between the reply rules markers in `~/.config/agents/AGENTS.md`, which carries the rules without their title line. The first run on a file that has no block yet saves it as `AGENTS.md.bak-` and the date and time, then puts the block in place of the old sections `### No AI tells` and `### Plain, common words` after a yes, or at the end of the file with a line naming those sections when the answer is no or the run has no terminal. A later run replaces only the text between the markers, with the file's own line endings. A file that does not hold exactly one begin marker above one end marker is left alone with a line that says so, and a missing `AGENTS.md` gets no block.
 - The Claude Code output style `~/.claude/output-styles/reply-rules.md` is written with `--output-style` or `-OutputStyle`, after a yes to the question an interactive run asks, or when the file is already there. Otherwise a line names the flag that writes it.
 - The new commit is written to `~/.config/agents/.upstream-commit`.

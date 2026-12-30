@@ -180,9 +180,9 @@ def test_an_uncommitted_change_counts(repository):
 
 
 def test_a_change_behind_a_link_inside_the_repository_counts(repository):
-    # Given the quality-loop layout: a skill whose tools folder is a link to a folder elsewhere in the repository
-    write(repository / ".metrics" / "tools" / "run", "#!/bin/sh\n")
-    os.symlink("../../../.metrics/tools", repository / ".agents" / "skills" / "solo" / "tools")
+    # Given a skill whose tools folder is a link to a folder elsewhere in the repository
+    write(repository / "shared" / "tools" / "run", "#!/bin/sh\n")
+    os.symlink("../../../shared/tools", repository / ".agents" / "skills" / "solo" / "tools")
     bump_skill(repository, "solo", "1.1.0")
     bump_agent(repository, "front", "1.0.1")
     write_marketplace(repository)
@@ -192,17 +192,16 @@ def test_a_change_behind_a_link_inside_the_repository_counts(repository):
     git(repository, "switch", "--quiet", "-c", "second")
 
     # When only the linked file changes
-    append(repository / ".metrics" / "tools" / "run", "echo changed\n")
+    append(repository / "shared" / "tools" / "run", "echo changed\n")
     bump_agent(repository, "front", "1.0.2")
 
     # Then the skill that ships it has to raise its version
     assert [p.split(":")[0] for p in run(repository)[0]] == ["solo"]
 
 
-def test_a_change_to_a_file_a_skill_ships_from_outside_its_folder_counts(repository):
-    # Given the quality-loop layout: a skill that ships a folder elsewhere in the repository from the marketplace root
-    write(repository / ".metrics" / "tools" / "run", "#!/bin/sh\n")
-    edit_map(repository, "hooks:\n", "skill_files:\n  solo: [.metrics/tools]\nhooks:\n")
+def test_a_change_to_a_file_in_a_skill_s_tools_folder_counts(repository):
+    # Given the quality-loop layout: a skill that carries its tools in a folder of its own
+    write(repository / ".agents" / "skills" / "solo" / "tools" / "run", "#!/bin/sh\n")
     bump_skill(repository, "solo", "1.1.0")
     bump_agent(repository, "front", "1.0.1")
     write_marketplace(repository)
@@ -212,30 +211,11 @@ def test_a_change_to_a_file_a_skill_ships_from_outside_its_folder_counts(reposit
     git(repository, "switch", "--quiet", "-c", "second")
 
     # When only a file of that folder changes
-    append(repository / ".metrics" / "tools" / "run", "echo changed\n")
+    append(repository / ".agents" / "skills" / "solo" / "tools" / "run", "echo changed\n")
     bump_agent(repository, "front", "1.0.2")
 
     # Then the skill that ships it has to raise its version, and no other plugin does
     assert [p.split(":")[0] for p in run(repository)[0]] == ["solo"]
-
-
-def test_a_change_elsewhere_under_the_root_leaves_a_skill_that_ships_from_the_root_alone(repository):
-    # Given a skill that ships from the marketplace root
-    write(repository / ".metrics" / "tools" / "run", "#!/bin/sh\n")
-    edit_map(repository, "hooks:\n", "skill_files:\n  solo: [.metrics/tools]\nhooks:\n")
-    bump_skill(repository, "solo", "1.1.0")
-    bump_agent(repository, "front", "1.0.1")
-    write_marketplace(repository)
-    run(repository)
-    git(repository, "switch", "--quiet", "master")
-    git(repository, "merge", "--quiet", "--ff-only", "feature")
-    git(repository, "switch", "--quiet", "-c", "second")
-
-    # When a file outside its folder and its listed paths changes
-    write(repository / "README.md", "# Lab\n")
-
-    # Then it needs no raise
-    assert run(repository)[0] == []
 
 
 def test_a_base_whose_map_breaks_a_rule_the_head_added_is_still_compared(repository, monkeypatch):

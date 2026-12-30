@@ -202,17 +202,16 @@ jobs:
           system_path=$PATH
           if [ "$RUNNER_OS" = macOS ]; then updater_shell=/bin/bash; system_path="/usr/bin:/bin:/usr/sbin:/sbin"; fi
           home="$RUNNER_TEMP/updater-home"
-          mkdir -p "$home/.config/agents/.metrics"
+          mkdir -p "$home/.config/agents"
           for d in skills agents hooks plugin instructions; do cp -R ".agents/$d" "$home/.config/agents/"; done
           cp -R global/bin "$home/.config/agents/"
-          cp -R .metrics/tools "$home/.config/agents/.metrics/"
           git rev-parse HEAD~1 > "$home/.config/agents/.upstream-commit"
           for run in first second; do
             PATH="$system_path" HOME="$home" "$updater_shell" global/bin/update-global.sh --source "$GITHUB_WORKSPACE" --home-dir "$home" > "$RUNNER_TEMP/$run.txt"
             cat "$RUNNER_TEMP/$run.txt"
           done
           grep -qx "Recorded $(git rev-parse HEAD) in ~/.config/agents/.upstream-commit." "$RUNNER_TEMP/second.txt"
-          test -f "$home/.config/agents/.metrics/tools/run"
+          test -f "$home/.config/agents/skills/quality-loop/tools/run"
 
       - name: On Windows, run the PowerShell updater end to end into a temporary home
         if: runner.os == 'Windows'
@@ -220,10 +219,9 @@ jobs:
         run: |
           $homeDir = Join-Path $env:RUNNER_TEMP 'updater-home'
           $agents = Join-Path $homeDir '.config\agents'
-          New-Item -ItemType Directory -Force (Join-Path $agents '.metrics') | Out-Null
+          New-Item -ItemType Directory -Force $agents | Out-Null
           foreach ($d in 'skills', 'agents', 'hooks', 'plugin', 'instructions') { Copy-Item -Recurse -Force ".agents\$d" "$agents\" }
           Copy-Item -Recurse -Force global\bin "$agents\"
-          Copy-Item -Recurse -Force .metrics\tools (Join-Path $agents '.metrics\')
           git rev-parse HEAD~1 | Set-Content (Join-Path $agents '.upstream-commit')
           foreach ($run in 'first', 'second') {
             $out = pwsh -NoProfile -NonInteractive -File global\bin\update-global.ps1 -Source $env:GITHUB_WORKSPACE -HomeDir $homeDir
@@ -232,7 +230,7 @@ jobs:
           }
           $head = git rev-parse HEAD
           if ($out -notcontains "Recorded $head in ~/.config/agents/.upstream-commit.") { throw 'the second update did not record the new commit' }
-          if (-not (Test-Path (Join-Path $agents '.metrics\tools\run'))) { throw 'the quality-loop tools were not installed' }
+          if (-not (Test-Path (Join-Path $agents 'skills\quality-loop\tools\run'))) { throw 'the quality-loop tools were not installed' }
 
   sandbox:
     runs-on: ubuntu-24.04
@@ -263,7 +261,7 @@ jobs:
         run: docker compose run --rm -T -e SANDBOX_SKIP_UPDATE=1 sandbox /sandbox/verify-global.sh --scoped codex
 
   quality-loop:
-    name: quality-loop (${{ matrix.sample }}, ${{ matrix.os }})
+    name: quality-loop (${{ matrix.sample }}, ${{ matrix.os }}, ${{ matrix.layout }} layout)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -274,16 +272,25 @@ jobs:
         include:
           - os: ubuntu-24.04
             sample: python
+            layout: skill
+          - os: ubuntu-24.04
+            sample: python
+            layout: old
           - os: ubuntu-24.04
             sample: typescript
+            layout: skill
           - os: ubuntu-24.04
             sample: java-maven
+            layout: skill
           - os: ubuntu-24.04
             sample: java-gradle
+            layout: skill
           - os: windows-2025
             sample: python
+            layout: skill
           - os: windows-2025
             sample: java-gradle
+            layout: skill
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -316,4 +323,10 @@ jobs:
         shell: bash
         env:
           SAMPLE: ${{ matrix.sample }}
-        run: python tools/tests/quality_samples/run_sample.py "$SAMPLE"
+          LAYOUT: ${{ matrix.layout }}
+        run: |
+          if [ "$LAYOUT" = old ]; then
+            python tools/tests/quality_samples/run_sample.py "$SAMPLE" --old-layout
+          else
+            python tools/tests/quality_samples/run_sample.py "$SAMPLE"
+          fi

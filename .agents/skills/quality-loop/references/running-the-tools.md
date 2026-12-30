@@ -9,37 +9,41 @@ Contents:
 - [Windows](#windows)
 - [What to commit](#what-to-commit)
 
-How to run Robert C. Martin's crapper, dryer and mutator through the wrapper in `.metrics/tools/`, and what each run leaves behind.
+How to run Robert C. Martin's crapper, dryer and mutator through the wrapper in this skill's `tools/` folder, and what each run leaves behind.
 
 ---
 
 ### The three commands
 
-Every command measures the project that holds the `.metrics/` folder, from any working directory. On Linux and macOS:
+The wrapper is `tools/run` in this skill's folder, the one that holds its `SKILL.md`, and `tools/run.cmd` on Windows. Start it by its path from inside the project: it measures the git repository of the folder it starts in, or that folder outside a repository, and `--root <project>` names another. Outside a repository it refuses the home folder and a file system root, with exit 2, so start it inside the project or pass `--root`. It writes the scores to `.metrics/` at the project root and leaves out the folders agents read their own files from, `.agents`, `.claude`, `.opencode`, `.kilo`, `.codex` and `.github/agents`, so it never measures itself. In a project that holds the skill in `.agents/skills/quality-loop/tools`, on Linux and macOS:
 
 ```bash
-.metrics/tools/run measure
+.agents/skills/quality-loop/tools/run measure
 ```
 
 ```bash
-.metrics/tools/run summary
+.agents/skills/quality-loop/tools/run summary
 ```
 
 ```bash
-.metrics/tools/run mutate --changed
+.agents/skills/quality-loop/tools/run mutate --changed
 ```
 
 On Windows, from PowerShell or cmd, call `run.cmd` instead:
 
 ```powershell
-.metrics\tools\run.cmd measure
+.agents\skills\quality-loop\tools\run.cmd measure
 ```
 
-From Git Bash, which is the shell Claude Code's Bash tool runs on Windows, call the POSIX launcher, `.metrics/tools/run measure`, which hands the path to `run.py` through Git Bash's own path conversion. When it stops with exit 2 because only the `py` launcher is installed, go through `cmd` instead:
+With the skill elsewhere, such as `.opencode/skills/quality-loop`, `~/.config/agents/skills/quality-loop` or the Claude Code plugin cache, put that folder's path in front of `tools/run` instead.
+
+From Git Bash, which is the shell Claude Code's Bash tool runs on Windows, call the POSIX launcher, `.agents/skills/quality-loop/tools/run measure`, which hands the path to `run.py` through Git Bash's own path conversion. When it stops with exit 2 because only the `py` launcher is installed, go through `cmd` instead:
 
 ```bash
-cmd //c .metrics\\tools\\run.cmd measure
+cmd //c .agents\\skills\\quality-loop\\tools\\run.cmd measure
 ```
+
+A project imported before the tools moved into the skill keeps a copy in `.metrics/tools`. When this skill's `tools/run` is missing and `.metrics/tools/run` exists, run that one the same way. It measures the project that holds it, wherever it starts.
 
 | Command | Use it for |
 |---|---|
@@ -65,7 +69,7 @@ A failing project test makes mutator stop with "Baseline failed". Fix the tests 
 
 ### The first run on a machine
 
-The first run needs network access to PyPI and to GitHub releases. The wrapper builds one virtual environment per tool, under `.metrics/tools/<tool>/.venv`, from the pinned `constraints.txt`, and the parsing library downloads its grammars, about 23 MB, into the machine's shared cache once. Later runs reuse both, and a newer Python or a newer pinned version rebuilds them.
+The first run needs network access to PyPI and to GitHub releases. The wrapper copies the three tools into this user's cache folder, `~/.cache/agent-standards/quality-loop/` on Linux, `~/Library/Caches/agent-standards/quality-loop/` on macOS and `%LOCALAPPDATA%\agent-standards\quality-loop\` on Windows, and builds one virtual environment per tool there from the pinned `constraints.txt`, so it never writes into the skill's folder. The parsing library downloads its grammars, about 23 MB, into the machine's shared cache once. Later runs reuse both, and a newer Python or a newer copy of the tools builds a new one.
 
 It also readies the project without asking:
 
@@ -80,10 +84,10 @@ It also readies the project without asking:
 
 ### When the tools are missing
 
-`.metrics/tools/run` missing means the project has the skill but not the tools. Get them before anything else, in this order:
+This skill's `tools/run` missing means the skill was copied without its `tools/` folder. Get them before anything else, in this order:
 
-1. This skill carries them in a `.metrics/tools` folder above its own folder, the one that holds this `SKILL.md`: three folders up as a Claude Code plugin, `<this skill's folder>/../../../.metrics/tools`, and two folders up in the global install under `~/.config/agents`, `<this skill's folder>/../../.metrics/tools`. Copy the first of the two that holds `run` to `.metrics/tools/` in the project. With a POSIX shell, from the project root: `mkdir -p .metrics && cp -R "<this skill's folder>/../../../.metrics/tools" .metrics/tools`. With PowerShell: `New-Item -ItemType Directory -Force .metrics; Copy-Item -Recurse "<this skill's folder>\..\..\..\.metrics\tools" .metrics\tools`. Use `../..` in place of `../../..` for the global install.
-2. A project that imports agent-standards with git takes them from its `agent-standards` remote: `git checkout agent-standards/master -- .metrics/tools`.
+1. A project that imports agent-standards with git takes the whole skill folder from its `agent-standards` remote, the tools included: `git checkout agent-standards/master -- .agents/skills/quality-loop`, with the project's own skills folder in place of `.agents/skills` when it keeps them elsewhere.
+2. A project imported before the tools moved into the skill still holds them in `.metrics/tools`. Run `.metrics/tools/run` the same way until the project's update moves it to the new layout.
 3. None of these works: stop and return the question to the caller. Never fetch the tools from anywhere else or write a substitute.
 
 ---
@@ -102,7 +106,7 @@ The wrapper runs on Windows, and builds each tool's environment with `Scripts\py
 | Path | Commit it |
 |---|---|
 | `.metrics/crap.edn`, `.metrics/dry.edn`, `.metrics/mutate/` | Yes, from a `measure` run, so later reviews can cite them |
-| `.metrics/tools/` | Yes, as the import delivered it, never edited |
+| The skill's `tools/` folder in a project that imports the skills with git | Yes, as the import delivered it, never edited |
 | The JaCoCo block in a Gradle build file | Yes, in its own commit |
 | The `target/` and `.venv/` lines the wrapper added to the root `.gitignore` | Yes, with the first scores |
-| `target/`, the project `.venv` the wrapper created, each tool's `.venv` | Never. The ignore lines keep them out |
+| `target/` and the project `.venv` the wrapper created | Never. The ignore lines keep them out. The tools' own environments live in the user's cache folder, outside the project |

@@ -1,4 +1,4 @@
-"""Tests for .metrics/tools/quality_loop/mutator_windows.py, the starter that gives mutator a process-group kill."""
+"""Tests for quality_loop/mutator_windows.py in the quality-loop tools, the starter that gives mutator a process-group kill."""
 
 import os
 import signal

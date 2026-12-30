@@ -4,14 +4,19 @@ When every language present runs on the tools' own commands, each tool runs once
 language needs a command of the wrapper's, and the project holds more than one language, the tools run once per
 language, selected by the file extensions they accept as filters, because a `--coverage-command` or a
 `--test-command` applies to every file of a run. crapper then runs once more in full on the coverage already
-written, because a partial run replaces `.metrics/crap.edn` with only what it measured. crapper never runs with
-`--changed`, which also scans files under `.metrics/tools`.
+written, because a partial run replaces `.metrics/crap.edn` with only what it measured.
+
+Every run names what to walk with `--source-root`, from `languages.source_roots`, so the tools never measure the
+agent folders, the quality-loop tools included. crapper never runs with `--changed`, and `mutate --changed` hands
+mutator the changed source files the wrapper found itself, because the tools' own `--changed` reads git status
+without those folders left out.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,11 +52,17 @@ class Session:
     run: Runner
     say: Callable[[str], None]
 
+    @property
+    def launcher(self) -> str:
+        """The wrapper's own command, as the user in the project types it."""
+        return self.host.launcher(self.tools_dir, self.root)
+
 
 @dataclass(frozen=True, slots=True)
 class Prepared:
     plans: list[LanguagePlan]
     pythons: dict[str, Path]
+    roots: tuple[str, ...] = ()
 
     @property
     def split(self) -> bool:
@@ -92,17 +103,18 @@ def prepare_project(session: Session) -> Prepared | None:
     for item in plans:
         if item.warning:
             session.say(item.warning)
-    pythons: dict[str, Path] = {}
-    for tool in environments.TOOLS:
-        python = environments.tool_python(session.tools_dir, tool, session.host, session.run, session.say)
-        if python is None:
-            return None
-        pythons[tool] = python
-    return Prepared(plans, pythons)
+    try:
+        pythons = environments.ready_tools(session.tools_dir, session.host, session.run, session.say)
+    except OSError as exc:
+        session.say(f"Could not copy the tools into the cache folder: {exc}")
+        return None
+    if pythons is None:
+        return None
+    return Prepared(plans, pythons, tuple(languages.source_roots(root)))
 
 
 def tool_argv(session: Session, prepared: Prepared, tool: str, *arguments: str) -> list[str]:
-    """One tool started from its own environment against the project root.
+    """One tool started from its own environment against the project root, with no `--source-root` of its own.
 
     On Windows mutator starts through `mutator_windows.py`, which gives it the process-group kill a timed-out
     mutant needs and Windows lacks.
@@ -140,8 +152,18 @@ def _report_missing(session: Session, item: LanguagePlan | None) -> bool:
     return True
 
 
+def source_root_arguments(prepared: Prepared) -> list[str]:
+    """The `--source-root` of every path the tools walk, so they leave out what the wrapper leaves out."""
+    return [part for root in prepared.roots for part in ("--source-root", root)]
+
+
 def _execute(session: Session, prepared: Prepared, tool: str, arguments: Sequence[str]) -> int:
     return session.run(tool_argv(session, prepared, tool, *arguments), session.root, tool_environment())
+
+
+def _walking(session: Session, prepared: Prepared, tool: str, arguments: Sequence[str]) -> int:
+    """One tool run over the project's measured paths."""
+    return _execute(session, prepared, tool, [*source_root_arguments(prepared), *arguments])
 
 
 def _coverage_arguments(session: Session, item: LanguagePlan | None) -> list[str]:
@@ -171,15 +193,15 @@ def run_crapper(session: Session, prepared: Prepared) -> bool:
     """crapper in full, writing the whole `.metrics/crap.edn`. True when every run exited 0."""
     if not prepared.split:
         item = _only(prepared)
-        ok = _execute(session, prepared, "crapper", _coverage_arguments(session, item)) == 0
+        ok = _walking(session, prepared, "crapper", _coverage_arguments(session, item)) == 0
         return ok and not _report_missing(session, item)
     ok = True
     for item in prepared.plans:
         session.say(f"crapper: coverage for {item.language}")
-        ok &= _execute(session, prepared, "crapper", [*_coverage_arguments(session, item), *item.filters]) == 0
+        ok &= _walking(session, prepared, "crapper", [*_coverage_arguments(session, item), *item.filters]) == 0
         ok &= not _report_missing(session, item)
     session.say("crapper: every language together, on the coverage just written")
-    return _execute(session, prepared, "crapper", ["--use-existing-coverage"]) == 0 and ok
+    return _walking(session, prepared, "crapper", ["--use-existing-coverage"]) == 0 and ok
 
 
 def symlinks_work(root: Path) -> str | None:
@@ -200,25 +222,75 @@ def symlinks_work(root: Path) -> str | None:
     return None
 
 
-def run_mutator(session: Session, prepared: Prepared, leading: Sequence[str], own_coverage: bool) -> tuple[bool, bool]:
+class ChangedFilesError(Exception):
+    """git could not say which files changed."""
+
+
+def _git(root: Path, *arguments: str) -> bytes:
+    try:
+        result = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, check=False)
+    except OSError as exc:
+        raise ChangedFilesError(f"git could not start: {exc}") from exc
+    if result.returncode != 0:
+        raise ChangedFilesError(os.fsdecode(result.stderr).strip() or f"git {arguments[0]} failed")
+    return result.stdout
+
+
+def changed_sources(root: Path) -> list[Path]:
+    """The added and modified source files under root that the tools measure, the way mutator's `--changed` reads
+    git status: a deleted file is left out and a renamed one counts as its new name.
+
+    Raises:
+        ChangedFilesError: git cannot read the project.
+    """
+    root = root.resolve()
+    toplevel = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).strip())
+    status = _git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", ".")
+    found: list[Path] = []
+    for entry in status.split(b"\0"):
+        if len(entry) <= 3:
+            continue
+        path = (toplevel / os.fsdecode(entry[3:])).resolve()
+        if path.is_file() and path.is_relative_to(root) and languages.measured(root, path):
+            found.append(path)
+    return sorted(set(found))
+
+
+def run_mutator(
+    session: Session,
+    prepared: Prepared,
+    leading: Sequence[str],
+    own_coverage: bool,
+    files: Sequence[Path] | None = None,
+) -> tuple[bool, bool]:
     """mutator once, or once per language. Returns (every run worked, some mutant survived).
 
     Args:
-        leading: the arguments every run starts with, such as `--changed` or `--reuse-coverage`.
+        leading: the arguments every run starts with, such as `--reuse-coverage`.
         own_coverage: True when mutator produces coverage itself, so the wrapper's coverage command goes with it.
+        files: the source files to mutate, or None for every measured file. A language with none of them is not run.
     """
     if (error := symlinks_work(session.root)) is not None:
         session.say(SYMLINK_FIX.format(error=error))
         return False, False
+    walk = source_root_arguments(prepared) if files is None else []
+
+    def selected(language: str | None) -> list[str]:
+        return [str(path) for path in files or () if language is None or languages.language_of(path) == language]
+
     runs: list[list[str]] = []
     if not prepared.split:
         item = _only(prepared)
         coverage = _coverage_arguments(session, item) if own_coverage else []
-        runs.append([*leading, *coverage, *_test_arguments(item), *_timeout_arguments(prepared.plans)])
+        runs.append([*walk, *leading, *coverage, *_test_arguments(item), *_timeout_arguments(prepared.plans), *selected(None)])
     else:
         for item in prepared.plans:
+            if files is not None and not selected(item.language):
+                continue
             coverage = _coverage_arguments(session, item) if own_coverage else []
-            runs.append([*leading, *coverage, *_test_arguments(item), *_timeout_arguments([item]), *item.filters])
+            runs.append(
+                [*walk, *leading, *coverage, *_test_arguments(item), *_timeout_arguments([item]), *item.filters, *selected(item.language)]
+            )
     ok, survived = True, False
     for arguments in runs:
         code = _execute(session, prepared, "mutator", arguments)
@@ -235,10 +307,10 @@ def measure(session: Session) -> int:
     if not prepared.plans:
         return SUCCESS
     ok = run_crapper(session, prepared)
-    ok &= _execute(session, prepared, "dryer", []) == 0
+    ok &= _walking(session, prepared, "dryer", []) == 0
     mutated, survived = run_mutator(session, prepared, ["--reuse-coverage"], own_coverage=False)
     ok &= mutated
-    session.say("Scores are in .metrics/. Read the worst with: .metrics/tools/run summary")
+    session.say(f"Scores are in .metrics/. Read the worst with: {session.launcher} summary")
     if survived:
         session.say("Some mutants survived. Each one is a test the project is missing.")
     return SUCCESS if ok else FAILED
@@ -246,12 +318,22 @@ def measure(session: Session) -> int:
 
 def mutate(session: Session, changed: bool) -> int:
     """mutator alone with fresh coverage, on the changed files when `changed` is set. Exit 3 when a mutant survives."""
+    files: list[Path] | None = None
+    if changed:
+        try:
+            files = changed_sources(session.root)
+        except ChangedFilesError as exc:
+            session.say(f"mutate --changed reads git status, and git could not: {exc}")
+            return FAILED
+        if not files:
+            session.say("No changed source file to mutate.")
+            return SUCCESS
     prepared = prepare_project(session)
     if prepared is None:
         return FAILED
     if not prepared.plans:
         return SUCCESS
-    ok, survived = run_mutator(session, prepared, ["--changed"] if changed else [], own_coverage=True)
+    ok, survived = run_mutator(session, prepared, [], own_coverage=True, files=files)
     if not ok:
         return FAILED
     return SURVIVED if survived else SUCCESS

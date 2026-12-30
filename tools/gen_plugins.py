@@ -67,7 +67,7 @@ from plugin_model import (  # noqa: F401, the names tools/check_versions.py and 
     CORE, DEVELOPMENT, DOMAIN_CATEGORIES, ENTRY_ONLY_SOURCE, GITHUB_REPOSITORY, HOOKS_ALL,
     HOOKS_DIR, HOOK_CATEGORY, HOOK_FOLDER, HOOK_KEYS, HOOK_PREFIX, HOST, Hook, KEBAB, MAP_FILE,
     MARKETPLACE_FILE, MARKETPLACE_KEYS, PROJECT_SETTINGS_FILE, MCP_ALL, MCP_CATEGORY, MCP_PREFIX, PLUGIN_SCRIPT, PROJECT_SCRIPT,
-    PROJECT_START, PYTHON_FLOOR, PYTHON_PICK, FAILURE_FIELD, FAIL_OPEN, PluginMap, PluginMapError, ROOT_DISCOVERED, ROOT_SOURCE, SEMVER, skill_files_of, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
+    PROJECT_START, PYTHON_FLOOR, PYTHON_PICK, FAILURE_FIELD, FAIL_OPEN, PluginMap, PluginMapError, SEMVER, SERVER_KEYS, SKILLS_DIR, SKILL_CATEGORY, SUBAGENTS_DIR, Server,
     Skill, Sources,
     load_map, parse_map, _version,
 )
@@ -181,24 +181,15 @@ def agent_entry(agent: Agent, market: dict[str, object], bundle: str | None) -> 
     return entry
 
 
-def skill_entry(skill: Skill, market: dict[str, object], bundle: str | None, files: tuple[str, ...] = ()) -> dict[str, object]:
-    """One skill's entry. A skill that ships files from outside its folder ships from the marketplace root.
-
-    Claude Code copies a plugin's source folder into its cache and nothing
-    outside it, so such a skill's source is the root, and its 'skills' list
-    loads that one skill and nothing else from it.
-    """
-    entry: dict[str, object] = {
+def skill_entry(skill: Skill, market: dict[str, object], bundle: str | None) -> dict[str, object]:
+    return {
         "name": skill.name,
-        "source": ROOT_SOURCE if files else _source(SKILLS_DIR / skill.name),
+        "source": _source(SKILLS_DIR / skill.name),
         "version": skill.version,
         "description": skill.description,
         "category": SKILL_CATEGORY,
         **listing(market, SKILL_CATEGORY, bundle, skill.name),
     }
-    if files:
-        entry["skills"] = [_source(SKILLS_DIR / skill.name)]
-    return entry
 
 
 def hook_entry(hook: Hook, market: dict[str, object]) -> dict[str, object]:
@@ -239,7 +230,7 @@ def entries(sources: Sources) -> list[dict[str, object]]:
     return [
         *(bundle_entry(bundle, market) for bundle in plugin_map.bundles),
         *(agent_entry(agent, market, agent_bundle.get(agent.name)) for agent in sources.agents.values()),
-        *(skill_entry(skill, market, skill_bundle.get(skill.name), plugin_map.skill_files.get(skill.name, ())) for skill in sources.skills.values()),
+        *(skill_entry(skill, market, skill_bundle.get(skill.name)) for skill in sources.skills.values()),
         *(hook_entry(hook, market) for hook in plugin_map.hooks),
         *(server_entry(server, market) for server in plugin_map.servers),
     ]
@@ -261,22 +252,16 @@ def marketplace(sources: Sources) -> dict[str, object]:
     return document
 
 
-def owned_paths(entry: dict[str, object], skill_files: dict[str, tuple[str, ...]] | None = None) -> list[pathlib.PurePosixPath]:
+def owned_paths(entry: dict[str, object]) -> list[pathlib.PurePosixPath]:
     """The repository paths whose content an entry ships, besides the entry itself.
 
     A skill, an agent and a hook ship their source folder, and an agent also
-    the canonical file its folder is generated from. A skill that ships from
-    the marketplace root owns the skill folders its entry lists and the paths
-    skill_files of the plugin map names for it, never the whole root. A server
-    and a bundle point at the marketplace folder and ship nothing but their
-    entry.
+    the canonical file its folder is generated from. A server and a bundle
+    point at the marketplace folder and ship nothing but their entry.
     """
     source = str(entry["source"])
     if source == ENTRY_ONLY_SOURCE:
         return []
-    if source == ROOT_SOURCE:
-        listed = [pathlib.PurePosixPath(str(path).removeprefix("./")) for path in entry.get("skills") or ()]
-        return listed + [pathlib.PurePosixPath(path) for path in (skill_files or {}).get(str(entry["name"]), ())]
     paths = [pathlib.PurePosixPath(source.removeprefix("./"))]
     if entry.get("category") == AGENT_CATEGORY:
         paths.append(SUBAGENTS_DIR / (str(entry["name"]).removeprefix(AGENT_PREFIX) + ".md"))

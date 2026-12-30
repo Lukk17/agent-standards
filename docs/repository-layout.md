@@ -21,8 +21,8 @@ Three categories, and mixing them up is the one mistake that breaks a rebuild.
 | Generated, this repo only | `.claude/settings.json`, which names the marketplace on GitHub and switches on at project scope the skill, hook and server plugins this repository's own sessions use | never hand-edit, run `python tools/gen_plugins.py`, which CI checks. Never shipped |
 | Symlink | `.opencode/agents`, `.kilo/agents` | never edit through the link, fix the link itself |
 | Canonical, global install only | `global/bin/update-global.sh`, `global/bin/update-global.ps1` | edit both together, verified by `tools/tests/test_update_global.py`, shipped to `~/.config/agents/bin` by the global install and never by a project import |
-| Vendored | `.metrics/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt`: Robert C. Martin's tools copied unchanged at pinned commits | never hand-edit, only `tools/update_quality_tools.py` changes them. Shipped by the import |
-| Canonical | `.metrics/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `README.md`, `.gitattributes`: the wrapper that builds the tools' environments and runs them | edit directly, verified by `tools/tests/test_quality_loop_*.py`. Shipped by the import |
+| Vendored | `.agents/skills/quality-loop/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt`: Robert C. Martin's tools copied unchanged at pinned commits, inside the `quality-loop` skill | never hand-edit, only `tools/update_quality_tools.py` changes them. Shipped with the skill by the import, the global install and the plugin |
+| Canonical | `.agents/skills/quality-loop/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `README.md`, `.gitattributes`: the wrapper that builds the tools' environments in the user's cache folder and runs them | edit directly, verified by `tools/tests/test_quality_loop_*.py`. Shipped with the skill |
 | Canonical, this repo only | `main-thread-allowlist.txt` | edit directly, verified by the pytest suite under `tools/tests/`, never shipped |
 | Runtime state | `tasks.md` at the project root | written by `task_list_sync.py` and by the model, git-ignored, never committed |
 | Runtime state | `.agents/tasks.widget.json` beside `tasks.md` | generated widget snapshot, git-ignored, never committed |
@@ -77,7 +77,7 @@ agent-standards/
     mcp_pins.py                  # Whether an MCP server command names one exact release
     plugins.yaml                 # CANONICAL plugin map: hook, server and bundle versions, every hook's Claude Code wiring, every server block, every skill and subagent in one bundle
     check_versions.py            # Fails a changed plugin whose version did not go up since the merge base
-    plugin_tags.py               # Lists the <name>--v<version> tags the Plugins workflow creates
+    plugin_tags.py               # Lists the <name>--v<version> tags the Plugins workflow creates, each with its commit
     check_tags.py                # Fails a plugin tag that moved, points off master or was deleted
     git_http.py                  # Smart HTTP git server for the marketplace install test
     check-markdown.py            # Markdown lint used by CI, runs .agents/hooks/markdown-lint-check/_check_markdown.py
@@ -87,7 +87,7 @@ agent-standards/
     check-skill-mentions.py      # every skill a skill file names has a folder, used by CI
     check-shared-wording.py      # every wording in shared-wording.yaml is the same in each file it lists, used by CI
     shared-wording.yaml          # CANONICAL map of wording kept word for word the same in several files
-    update_quality_tools.py      # Copies newer pinned commits of the quality tools into .metrics/tools, this repo only
+    update_quality_tools.py      # Copies newer pinned commits of the quality tools into the quality-loop skill, this repo only
     tests/                       # CANONICAL pytest suite for the hook scripts, the linters and the global updater
       quality_samples/           # Sample projects the quality-loop CI job measures, never collected by pytest
   e2e/                           # Capability test specs, templates and run records, this repo only

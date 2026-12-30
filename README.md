@@ -125,13 +125,13 @@ git fetch agent-standards
 Check out the production-ready paths. They leave out `.claude/skills`, `.claude/agents` and `.claude/settings.json`, because Claude Code takes its skills, subagents and hooks from the plugin marketplace in the last three steps. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents .claude/workflows .opencode .kilo .codex .github/agents .github/hooks .vscode/mcp.json .github/mcp.json opencode.json .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md AGENTS.md.example
+git checkout agent-standards/master -- .agents .claude/workflows .opencode .kilo .codex .github/agents .github/hooks .vscode/mcp.json .github/mcp.json opencode.json docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md AGENTS.md.example
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents .claude/workflows .opencode .kilo .codex .github/agents .github/hooks .vscode/mcp.json .github/mcp.json opencode.json .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md AGENTS.md.example
+git checkout agent-standards/master -- .agents .claude/workflows .opencode .kilo .codex .github/agents .github/hooks .vscode/mcp.json .github/mcp.json opencode.json docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md AGENTS.md.example
 ```
 
 Rename the one template. PowerShell:
@@ -295,13 +295,13 @@ and [.codex/config.toml](.codex/config.toml) carries both the `[mcp_servers]` ta
 Pull what Codex reads. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/hooks .codex AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .codex AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/hooks .codex AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .codex AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Rename the template. PowerShell:
@@ -336,13 +336,13 @@ share that one file, so take an upstream change to its hook tables with the `.co
 [Taking only the gate half](docs/AGENTS-UPDATE.md#taking-only-the-gate-half). PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/hooks .codex/agents .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .codex/agents docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/hooks .codex/agents .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .codex/agents docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 #### OpenCode
@@ -368,13 +368,13 @@ The Unix shells need nothing here.
 Pull what OpenCode reads. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .opencode opencode.json AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .opencode opencode.json AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .opencode opencode.json AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .opencode opencode.json AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Rename the template. PowerShell:
@@ -418,13 +418,13 @@ Then pull upstream's half back. `opencode.json` stays out, because it holds your
 declaration together. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 #### OpenCode 2.x with everything in .opencode
@@ -453,16 +453,16 @@ Unix shell:
 python3 -c "import io,subprocess,tarfile;r='agent-standards/master';m={'.agents/skills':'.opencode/skills','.agents/agents':'.opencode/agents','.agents/hooks':'.opencode/hooks','.agents/instructions':'.opencode/instructions','.agents/plugin':'.opencode/plugins/agent-standards'};t=tarfile.open(fileobj=io.BytesIO(subprocess.run(['git','archive',r,*m],capture_output=True,check=True).stdout));d=lambda n:next((v+n[len(k):] for k,v in m.items() if n==k or n.startswith(k+'/')),None);e=('.agents/hooks/claude',);s=[x for x in t.getmembers() if d(x.name) and not (x.name in e or x.name.startswith(tuple(p+'/' for p in e)))];[setattr(x,'name',d(x.name)) for x in s];t.extractall('.',members=s,filter='data')"
 ```
 
-Pull the files whose paths stay the same. `.metrics/tools` comes too, and you commit it in the project like the rest: the quality-loop skill runs the tools as `.metrics/tools/run` from the project root and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
+Pull the files whose paths stay the same. The quality-loop skill brings its tools in `.opencode/skills/quality-loop/tools`, runs them as `.opencode/skills/quality-loop/tools/run` from the project, and writes its scores to `.metrics/crap.edn`, `.metrics/dry.edn` and `.metrics/mutate/`. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Rename the template. PowerShell:
@@ -537,28 +537,52 @@ Unix shell:
 if [ -d .opencode/hooks/status-block-check ] || [ -d .opencode/hooks/task-watchdog ]; then git rm -r -q --ignore-unmatch -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog && rm -rf -- .opencode/hooks/status-block-check .opencode/hooks/task-watchdog; fi
 ```
 
-An earlier copy also brought the link `.opencode/skills/quality-loop/tools`, which this layout does not need, because the skill runs its tools from `.metrics/tools`. Remove the link from git. The command does nothing when there is no link. PowerShell or Unix shell, same command:
-
-```bash
-git rm -q --ignore-unmatch -- .opencode/skills/quality-loop/tools
-```
-
-`git rm` leaves the link when git does not track it. Delete it. PowerShell or Unix shell, same command:
-
-```bash
-git clean -f -d -x -q -- .opencode/skills/quality-loop/tools
-```
-
-Then run the folder copy above again, and pull the files whose paths stay the same, this time without the template. `.opencode/opencode.json` stays out, because it holds your MCP servers. Running the command that wrote it again rebuilds it from upstream and drops your own changes. PowerShell:
+An earlier copy brought `.opencode/skills/quality-loop/tools` as a link to `.metrics/tools`, or, on Windows, as a plain text file that holds the link's target. The tools now come in that folder with the skill, so remove the link first, because the copy cannot put a folder where a file stands. The command leaves a real tools folder alone and does nothing when there is no link. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+$t = Get-Item -Force -LiteralPath .opencode/skills/quality-loop/tools -ErrorAction SilentlyContinue; if ($t -and ($t.LinkType -or -not $t.PSIsContainer)) { git rm -q --cached --ignore-unmatch -- .opencode/skills/quality-loop/tools; $t.Delete() }
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+if [ -L .opencode/skills/quality-loop/tools ] || [ -f .opencode/skills/quality-loop/tools ]; then git rm -q --cached --ignore-unmatch -- .opencode/skills/quality-loop/tools; rm -f -- .opencode/skills/quality-loop/tools; fi
+```
+
+The copy adds and updates files and never deletes one, so remove Robert C. Martin's three tools from that folder first, so a file upstream deleted does not linger. PowerShell:
+
+```powershell
+$t = Get-Item -Force -LiteralPath .opencode/skills/quality-loop/tools -ErrorAction SilentlyContinue; if ($t -and $t.PSIsContainer -and -not $t.LinkType) { git rm -r -q --ignore-unmatch -- .opencode/skills/quality-loop/tools/crapper .opencode/skills/quality-loop/tools/dryer .opencode/skills/quality-loop/tools/mutator; Remove-Item -Recurse -Force -LiteralPath .opencode/skills/quality-loop/tools/crapper, .opencode/skills/quality-loop/tools/dryer, .opencode/skills/quality-loop/tools/mutator -ErrorAction SilentlyContinue }
+```
+
+Unix shell:
+
+```bash
+if [ -d .opencode/skills/quality-loop/tools ] && [ ! -L .opencode/skills/quality-loop/tools ]; then git rm -r -q --ignore-unmatch -- .opencode/skills/quality-loop/tools/crapper .opencode/skills/quality-loop/tools/dryer .opencode/skills/quality-loop/tools/mutator && rm -rf -- .opencode/skills/quality-loop/tools/crapper .opencode/skills/quality-loop/tools/dryer .opencode/skills/quality-loop/tools/mutator; fi
+```
+
+Then run the folder copy above again, and pull the files whose paths stay the same, this time without the template. `.opencode/opencode.json` stays out, because it holds your MCP servers. Running the command that wrote it again rebuilds it from upstream and drops your own changes. PowerShell:
+
+```powershell
+git checkout agent-standards/master -- docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+```
+
+Unix shell:
+
+```bash
+git checkout agent-standards/master -- docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+```
+
+An older import put the quality tools in `.metrics/tools`. Move the project to the new layout by removing that copy and the tool environments inside it. The scores in `.metrics/` stay. PowerShell:
+
+```powershell
+if (Test-Path .metrics/tools) { git rm -r -q --ignore-unmatch -- .metrics/tools; Remove-Item -Recurse -Force -LiteralPath .metrics/tools -ErrorAction SilentlyContinue }
+```
+
+Unix shell:
+
+```bash
+if [ -d .metrics/tools ]; then git rm -r -q --ignore-unmatch -- .metrics/tools && rm -rf -- .metrics/tools; fi
 ```
 
 #### Kilo Code
@@ -588,13 +612,13 @@ The Unix shells need nothing here.
 Pull what Kilo Code reads. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .kilo opencode.json AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .kilo opencode.json AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .kilo opencode.json AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .kilo opencode.json AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Rename the template. PowerShell:
@@ -624,13 +648,13 @@ git fetch agent-standards
 Then pull upstream's half back, leaving `opencode.json` alone for the same reason as OpenCode. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/agents .agents/hooks .agents/plugin .agents/instructions docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 #### GitHub Copilot
@@ -654,13 +678,13 @@ all, measured on 1.0.103 on 2026-10-25. So no root `.mcp.json` ships, and a proj
 Pull what Copilot reads. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks .vscode/mcp.json .github/mcp.json AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks .vscode/mcp.json .github/mcp.json AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks .vscode/mcp.json .github/mcp.json AGENTS.md.example .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks .vscode/mcp.json .github/mcp.json AGENTS.md.example docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Rename the template. PowerShell:
@@ -690,13 +714,13 @@ git fetch agent-standards
 Then pull upstream's half back, leaving both MCP files alone because they are yours after the import. PowerShell:
 
 ```powershell
-git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 Unix shell:
 
 ```bash
-git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks .metrics/tools docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
+git checkout agent-standards/master -- .agents/skills .agents/hooks .github/agents .github/hooks docs/AGENT_TOOLING.md docs/MCP_SETUP.md docs/GLOBAL_SETUP.md docs/AGENTS-UPDATE.md
 ```
 
 #### Once you have customised the set
@@ -713,7 +737,7 @@ Claude Code takes its skills, subagents and hooks as plugins from the marketplac
 
 | Plugin | What it installs |
 | --- | --- |
-| The skill's own name, such as `python-patterns` or `quality-loop` | That one skill. `quality-loop` also carries Robert C. Martin's tools from [.metrics/tools/](.metrics/tools/) |
+| The skill's own name, such as `python-patterns` or `quality-loop` | That one skill. `quality-loop` also carries Robert C. Martin's tools in its own [tools/](.agents/skills/quality-loop/tools/) folder |
 | `agent-<name>`, such as `agent-python-pro` | That one subagent and every skill it preloads |
 | `hook-<name>`, such as `hook-preflight-gate` or `hook-preflight-reminder` | One Claude Code hook, wired from its `wiring` entry in [tools/plugins.yaml](tools/plugins.yaml). `hook-preflight-reminder`, `hook-background-subagent-reminder` and `hook-subagent-reminder` print its three reminders |
 | `mcp-<server>`, such as `mcp-mongodb` | One MCP server, on a pinned version. Install it at project scope only |
@@ -957,12 +981,13 @@ including what each hook surface can actually block, lives in
   repository's own marketplace, the plugins the `repository_plugins` key of [tools/plugins.yaml](tools/plugins.yaml)
   names, so this repository's sessions take their skills, hooks and servers like a consumer's. The hook plugins
   render from [tools/plugins.yaml](tools/plugins.yaml), and the skill and subagent plugins from these files. A consumer project installs the plugins and does not check the folder out. It holds no `CLAUDE.md`, because any `CLAUDE.md` stops Claude Code reading `AGENTS.md`.
-- [.metrics/tools/](.metrics/tools/): the quality loop's three measuring tools by Robert C. Martin (Uncle Bob),
+- [.agents/skills/quality-loop/tools/](.agents/skills/quality-loop/tools/): the quality loop's three measuring tools by Robert C. Martin (Uncle Bob),
   [crapper](https://github.com/unclebob/crapper), [dryer](https://github.com/unclebob/dryer) and
   [mutator](https://github.com/unclebob/mutator), copied unchanged at pinned commits under their 0BSD licence, and the
   wrapper `run` (`run.cmd` on Windows) the `quality-loop` subagent runs to score the code by CRAP, duplicate shape and
-  surviving mutants. The scores land in `.metrics/` and are committed. The method is his too. See
-  [.metrics/tools/README.md](.metrics/tools/README.md).
+  surviving mutants. They travel inside the `quality-loop` skill, so every agent that loads the skill has them. The
+  scores land in `.metrics/` at the project root and are committed. The method is his too. See
+  [.agents/skills/quality-loop/tools/README.md](.agents/skills/quality-loop/tools/README.md).
 - [.claude/workflows/skill-audit.js](.claude/workflows/skill-audit.js): a saved Claude Code workflow, run as
   `/skill-audit`, that audits the skills. See [docs/AGENT_TOOLING.md](docs/AGENT_TOOLING.md#auditing-the-skills).
 - OpenSpec scaffold (consumer side only, this repo ships no `openspec-*` skills of its own, because OpenSpec is a
@@ -1122,7 +1147,7 @@ filenames stay in this repo only.
 | [docs/MCP_SETUP.md](docs/MCP_SETUP.md) | The real MCP config files, prerequisites, keys, env-var export per OS, the manual JetBrains and cloud-agent blocks, verification. |
 | [docs/AGENTS-UPDATE.md](docs/AGENTS-UPDATE.md) | Per-shell selective update commands including the diff-first configuration-file pair, the Windows symlink prerequisite, and the OpenSpec init and update guidance. Refreshes itself. |
 | [docs/GLOBAL_SETUP.md](docs/GLOBAL_SETUP.md) | Installing the skills, subagents and gate for every project on the machine: the shared folder in your home directory for Codex, OpenCode, Kilo Code and Copilot, and plugins with the user scope for Claude Code, per shell, with the move from an older install. |
-| [.metrics/tools/README.md](.metrics/tools/README.md) | Robert C. Martin's crapper, dryer and mutator, the wrapper that runs them on Linux, macOS and Windows, what it fixes, and how the copies are updated. It travels with `.metrics/tools`, so every import delivers it. |
+| [.agents/skills/quality-loop/tools/README.md](.agents/skills/quality-loop/tools/README.md) | Robert C. Martin's crapper, dryer and mutator, the wrapper that runs them on Linux, macOS and Windows, what it fixes, and how the copies are updated. It travels with the `quality-loop` skill, so every import and plugin install delivers it. |
 
 #### This repo only
 

@@ -88,8 +88,8 @@ script and must never be hand-edited, and some are symlinks the generator create
 | `.codex/agents/*.toml` | generated (Codex TOML) | never hand-edit, run the generator |
 | `.github/agents/*.agent.md` | generated (Copilot `*.agent.md`) | never hand-edit, run the generator |
 | `.opencode/agents`, `.kilo/agents` | symlinks to `../.agents/agents` | created and repaired by the generator |
-| `.metrics/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt` | vendored: Robert C. Martin's tools copied unchanged at the commits `VERSIONS` pins | never hand-edit, only `tools/update_quality_tools.py` changes them |
-| `.metrics/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `.gitattributes` | canonical: the wrapper that builds the tools' environments and runs them | edit directly, then run the pytest suite |
+| `.agents/skills/quality-loop/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt` | vendored: Robert C. Martin's tools copied unchanged at the commits `VERSIONS` pins | never hand-edit, only `tools/update_quality_tools.py` changes them |
+| `.agents/skills/quality-loop/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `.gitattributes` | canonical: the wrapper that builds the tools' environments and runs them | edit directly, then run the pytest suite |
 
 Regenerate the subagent trees and repair the symlinks after any `subagents/*.md` change:
 

@@ -32,6 +32,7 @@ from tests.conftest import (
     RUNNER_DRIVER,
     TASK_LIST_SYNC_HOOK,
     copy_gate,
+    hook_python_as,
 )
 from tests.process_tree import run_bounded
 from tests.reminder_support import CLAUDE_MARKER, MARKER, canonical_subagent_reminder
@@ -2250,13 +2251,13 @@ def test_every_shipped_declaration_sits_inside_the_part_the_runner_reads():
 
 
 def interpreter_dir(tmp_path, python3=None, python=None, name="bin"):
-    """A PATH directory holding only the named interpreters, as symlinks or failing stubs."""
+    """A PATH directory holding only the named interpreters, as launchers of HOOK_PYTHON or failing stubs."""
     directory = tmp_path / name
     directory.mkdir()
 
     for program, kind in (("python3", python3), ("python", python)):
         if kind == "real":
-            (directory / program).symlink_to(HOOK_PYTHON)
+            hook_python_as(directory / program)
         elif kind == "stub":
             stub = directory / program
             stub.write_text("#!/bin/sh\necho 'Python was not found'\nexit 9009\n", encoding="utf-8")

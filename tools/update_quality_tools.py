@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Copy newer pinned commits of Robert C. Martin's crapper, dryer and mutator into .metrics/tools/.
+"""Copy newer pinned commits of Robert C. Martin's crapper, dryer and mutator into the quality-loop skill's tools/.
 
 His code is copied unchanged: every file git tracks at the chosen commit, byte for byte from the object store,
-with its mode, and nothing else. The script reads each tool's repository from .metrics/tools/VERSIONS, takes the
+with its mode, and nothing else. The script reads each tool's repository from .agents/skills/quality-loop/tools/VERSIONS, takes the
 commit, tag or branch named on the command line or else the upstream HEAD, resolves it to the full commit,
 refuses a commit whose LICENSE is no longer the BSD Zero Clause License or that brings a CLAUDE.md, and only then
-replaces the three folders and rewrites VERSIONS. Nothing changes when one tool fails. Every other file in
-.metrics/tools, such as .gitattributes, README.md and the wrapper, belongs to agent-standards and is kept.
+replaces the three folders and rewrites VERSIONS. Nothing changes when one tool fails. Every other file in the
+tools folder, such as .gitattributes, README.md and the wrapper, belongs to agent-standards and is kept. The tools
+ship inside the quality-loop skill plugin, so a new copy raises that skill's metadata.version, as
+tools/check_versions.py demands.
 
 With verification on, the default, it then resolves the newest tree-sitter and tree-sitter-language-pack the three
 tools install with into a scratch environment, pins them in constraints.txt, runs each tool's own test suite there,
@@ -39,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TOOLS_DIR = REPO_ROOT / ".metrics" / "tools"
+TOOLS_DIR = REPO_ROOT / ".agents" / "skills" / "quality-loop" / "tools"
 TOOLS = ("crapper", "dryer", "mutator")
 VERSIONS_NAME = "VERSIONS"
 CONSTRAINTS_NAME = "constraints.txt"
@@ -194,7 +196,7 @@ def resolve_and_test(tools_dir: Path, scratch: Path) -> tuple[dict[str, str] | N
 
 def parser() -> argparse.ArgumentParser:
     commands = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands.add_argument("--tools-dir", type=Path, default=TOOLS_DIR, help="the .metrics/tools folder to update")
+    commands.add_argument("--tools-dir", type=Path, default=TOOLS_DIR, help="the tools folder to update, the quality-loop skill's by default")
     for tool in TOOLS:
         commands.add_argument(f"--{tool}", metavar="REV", help=f"the {tool} commit, tag or branch, default its upstream HEAD")
     commands.add_argument("--no-verify", action="store_true", help="copy and pin only, without tests or constraints")
