@@ -767,10 +767,24 @@ def test_a_reference_linked_only_from_another_reference_is_reported(tmp_path, ca
     assert "is not linked from SKILL.md" in capsys.readouterr().out
 
 
-def test_a_reference_in_a_subfolder_of_references_is_reported(tmp_path, capsys):
-    # Given a reference one folder deeper than references/, linked from the manifest
-    _write_manifest(tmp_path, "Open [topic](references/deep/topic.md) for the depth.\n")
-    path = _write_reference(tmp_path, "deep/topic.md", "# Topic\n\nPlain reference prose.\n")
+@pytest.mark.parametrize("relative", ["java/spring.md", "java/spring/security.md"], ids=["one-subfolder", "two-subfolders"])
+def test_a_reference_in_a_topic_subfolder_linked_from_its_manifest_passes(tmp_path, capsys, relative):
+    # Given a manifest linking the checklist directly in references/ and a reference in a topic subfolder
+    _write_manifest(tmp_path, f"Open [checklist](references/checklist.md) and [topic](references/{relative}).\n")
+    _write_reference(tmp_path, "checklist.md", "# Checklist\n\n- [ ] Plain item.\n")
+    path = _write_reference(tmp_path, relative, "# Topic\n\nPlain reference prose.\n")
+
+    # When
+    failures = MARKDOWN.check_file(path)
+
+    # Then
+    assert failures == 0, capsys.readouterr().out
+
+
+def test_a_reference_in_a_topic_subfolder_not_linked_from_its_manifest_is_reported(tmp_path, capsys):
+    # Given a manifest linking one reference and a second reference in a topic subfolder it never names
+    _write_manifest(tmp_path, "Open [topic](references/topic.md) for the depth.\n")
+    path = _write_reference(tmp_path, "java/spring.md", "# Spring\n\nPlain reference prose.\n")
 
     # When
     failures = MARKDOWN.check_file(path)
@@ -778,7 +792,34 @@ def test_a_reference_in_a_subfolder_of_references_is_reported(tmp_path, capsys):
     # Then
     out = capsys.readouterr().out
     assert failures == 1
-    assert "references/deep/topic.md sits deeper than one level under references/. Move it directly into that folder" in out
+    assert "references/java/spring.md is not linked from SKILL.md. Add it to the routing table with a cue saying when to open it, or delete the file" in out
+
+
+def test_a_reference_in_a_topic_subfolder_linked_only_from_another_reference_is_reported(tmp_path, capsys):
+    # Given a chain: the manifest links one reference, and only that reference links a second one in a topic subfolder
+    _write_manifest(tmp_path, "Open [java](references/java.md) for the depth.\n")
+    _write_reference(tmp_path, "java.md", "# Java\n\nSee [spring](java/spring.md).\n")
+    path = _write_reference(tmp_path, "java/spring.md", "# Spring\n\nPlain reference prose.\n")
+
+    # When
+    failures = MARKDOWN.check_file(path)
+
+    # Then the second file is one hop too far from the manifest
+    assert failures == 1
+    assert "references/java/spring.md is not linked from SKILL.md" in capsys.readouterr().out
+
+
+def test_a_reference_in_a_topic_subfolder_links_a_file_one_folder_up(tmp_path, capsys):
+    # Given a linked reference in a topic subfolder that links the checklist one folder up
+    _write_manifest(tmp_path, "Open [spring](references/java/spring.md) and [checklist](references/checklist.md).\n")
+    _write_reference(tmp_path, "checklist.md", "# Checklist\n\n- [ ] Plain item.\n")
+    path = _write_reference(tmp_path, "java/spring.md", "# Spring\n\nBefore done, open [checklist](../checklist.md).\n")
+
+    # When
+    failures = MARKDOWN.check_file(path)
+
+    # Then the link resolves from the subfolder
+    assert failures == 0, capsys.readouterr().out
 
 
 @pytest.mark.parametrize("manifest", [None, b"\xff\xfe\x00"], ids=["missing", "not-utf-8"])
@@ -796,18 +837,16 @@ def test_a_reference_whose_manifest_cannot_be_read_is_not_reported_as_unlinked(t
     assert capsys.readouterr().out == ""
 
 
-def test_a_reference_in_a_subfolder_is_reported_even_when_its_manifest_is_missing(tmp_path, capsys):
-    # Given a reference one folder too deep in a folder with no SKILL.md
-    path = _write_reference(tmp_path, "deep/topic.md", "# Topic\n\nPlain reference prose.\n")
+def test_a_reference_in_a_topic_subfolder_whose_manifest_is_missing_is_not_reported(tmp_path, capsys):
+    # Given a reference in a topic subfolder of a folder with no SKILL.md
+    path = _write_reference(tmp_path, "java/spring.md", "# Spring\n\nPlain reference prose.\n")
 
     # When
     failures = MARKDOWN.check_file(path)
 
-    # Then the place is reported and the link is not
-    out = capsys.readouterr().out
-    assert failures == 1
-    assert "sits deeper than one level under references/" in out
-    assert "is not linked from" not in out
+    # Then neither its place nor its link is reported
+    assert failures == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_a_markdown_file_directly_in_the_skills_folder_is_held_to_no_layout_rule(tmp_path, capsys):

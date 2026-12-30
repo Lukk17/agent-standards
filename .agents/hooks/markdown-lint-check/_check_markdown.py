@@ -31,8 +31,9 @@ Enforces a subset of the `markdown-writer` skill rules:
   and nothing else: no prose, no fenced block and no deeper heading.
 
 - A file inside `.agents/skills/<name>/` links only to files that exist. A
-  file under `references/` sits directly in that folder, is linked from its
-  `SKILL.md`, and opens with a Contents list that links its sections once it
+  file under `references/`, directly or in a topic subfolder at any depth, is
+  linked from its `SKILL.md`, so none is reachable only through another
+  reference, and opens with a Contents list that links its sections once it
   runs past 100 lines. Each of those links matches the anchor GitHub makes
   from a heading of the same file.
 
@@ -873,33 +874,23 @@ def _manifest_link_locations(folder: Path) -> set[str] | None:
     return {os.path.normpath(_location(target)) for _, target in _body_link_targets(lines) if _location(target)}
 
 
-def check_reference_placement(path: Path, folder: Path, relative: Path) -> int:
-    """Report a reference that sits in a subfolder or that its manifest never links. Returns the violation count.
+def check_reference_linked(path: Path, folder: Path, relative: Path) -> int:
+    """Report a reference, at any depth under `references/`, that its manifest never links. Returns the violation count.
 
     A reference whose manifest cannot be read is left alone, because the folder
     is then no skill this rule can speak for.
     """
-    shown = relative.as_posix()
-    failures = 0
-
-    if len(relative.parts) > 2:
-        failures += _violation(
-            path,
-            1,
-            f"{shown} sits deeper than one level under {REFERENCES_DIRECTORY}/. Move it directly into that folder",
-        )
-
     linked = _manifest_link_locations(folder)
 
-    if linked is not None and os.path.normpath(relative) not in linked:
-        failures += _violation(
-            path,
-            1,
-            f"{shown} is not linked from {SKILL_MANIFEST}. Add it to the routing table with a cue saying "
-            "when to open it, or delete the file",
-        )
+    if linked is None or os.path.normpath(relative) in linked:
+        return 0
 
-    return failures
+    return _violation(
+        path,
+        1,
+        f"{relative.as_posix()} is not linked from {SKILL_MANIFEST}. Add it to the routing table with a cue saying "
+        "when to open it, or delete the file",
+    )
 
 
 def _contents_items(lines: list[str]) -> list[tuple[int, str]]:
@@ -1056,7 +1047,7 @@ def check_skill_layout(text: str, lines: list[str], path: Path) -> int:
     """Run the layout rules of a skill folder on one of its files. Returns the violation count.
 
     A manifest is held to its size and its sections. A file under
-    `references/` is held to its place, its link from the manifest and its
+    `references/`, at any depth, is held to its link from the manifest and its
     Contents list. Every file in the folder is held to links that resolve. A
     path outside a skill folder returns 0, and so does a file that sits
     directly in `.agents/skills/`, in no skill of its own.
@@ -1078,7 +1069,7 @@ def check_skill_layout(text: str, lines: list[str], path: Path) -> int:
         )
 
     if relative.parts[:1] == (REFERENCES_DIRECTORY,) and path.suffix == ".md":
-        return failures + check_reference_placement(path, folder, relative) + check_reference_contents(lines, path)
+        return failures + check_reference_linked(path, folder, relative) + check_reference_contents(lines, path)
 
     return failures
 

@@ -586,7 +586,7 @@ The markdown lint that runs after an agent edits a file holds every skill under 
 2. `SKILL.md` is at most 4,500 characters, front matter included.
 3. `SKILL.md` has no "When to activate", "Related skills" or "Checklist" section.
 4. "When not to activate" holds at most 3 items, each on one line and each naming a skill or an agent in backticks, as in use `bash`.
-5. Every file in `references/` sits directly in that folder and is linked from `SKILL.md`.
+5. Every file in `references/`, directly or in a topic subfolder at any depth, is linked from `SKILL.md`.
 6. Every link inside the skill folder points at a file that exists.
 7. A reference file over 100 lines opens with a `Contents:` list whose items link its own sections, as in `[Setup](#setup)`.
 

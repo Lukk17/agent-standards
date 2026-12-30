@@ -13,7 +13,7 @@ Three categories, and mixing them up is the one mistake that breaks a rebuild.
 
 | Category | Paths | How to change it |
 | --- | --- | --- |
-| Canonical | `subagents/*.md`, `.agents/skills/*/SKILL.md` and their `references/*.md`, `.agents/hooks/<hook>/*.py`, one folder per hook, `.agents/hooks/claude/<hook>/*.py`, `.agents/hooks/copilot/<hook>/*.py`, `.agents/plugin/hooks.js`, `.agents/plugin/index.js`, `docs/*.md` | edit directly |
+| Canonical | `subagents/*.md`, `.agents/skills/*/SKILL.md` and their `references/**/*.md`, `.agents/hooks/<hook>/*.py`, one folder per hook, `.agents/hooks/claude/<hook>/*.py`, `.agents/hooks/copilot/<hook>/*.py`, `.agents/plugin/hooks.js`, `.agents/plugin/index.js`, `docs/*.md` | edit directly |
 | Canonical config | `opencode.json`, `.opencode/opencode.json`, `.opencode/opencode.json.v1`, `.codex/config.toml`, `.vscode/mcp.json`, `.github/mcp.json`, `.claude/settings.json`, `.github/hooks/preflight.json` | edit directly, keep the server set of the four files, the pinned versions and the gate wording in sync, never add a root `.mcp.json`, and keep `.claude/settings.json` on the GitHub marketplace with the hook plugins and `mcp-context7` switched on |
 | Generated | `.claude/agents/<name>/<name>.md`, `.agents/agents/*.md`, `.codex/agents/*.toml`, `.github/agents/*.agent.md` | never hand-edit, run `python tools/gen_subagents.py` |
 | Canonical, this repo only | `tools/plugins.yaml`, the plugin map: the hook, server and bundle versions, the Claude Code wiring of every hook, every server block on its pinned version, and the one bundle each skill and subagent sits in | edit directly, then run `python tools/gen_plugins.py`, never shipped |

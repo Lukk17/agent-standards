@@ -76,7 +76,7 @@ script and must never be hand-edited, and some are symlinks the generator create
 | Tree | Status | How to edit |
 | --- | --- | --- |
 | `subagents/*.md` | canonical | edit directly, then regenerate |
-| `.agents/skills/*/SKILL.md` and its `references/*.md` | canonical | edit directly, keep the manifest short and the depth in `references/` |
+| `.agents/skills/*/SKILL.md` and its `references/**/*.md` | canonical | edit directly, keep the manifest short and the depth in `references/` |
 | `.agents/hooks/<hook>/*.py`, one folder per hook, and the Claude-only and Copilot-only hooks in `.agents/hooks/claude/<hook>/` and `.agents/hooks/copilot/<hook>/` | canonical | edit directly, then run the pytest suite |
 | `tasks.md` | runtime state, git-ignored | written by the hook and by the model, never committed |
 | `.agents/plugin/hooks.js`, `.agents/plugin/index.js` | canonical | edit directly, `index.js` only re-exports |
