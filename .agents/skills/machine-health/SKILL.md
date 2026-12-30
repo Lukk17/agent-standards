@@ -2,7 +2,7 @@
 name: machine-health
 description: 'Read-only health check on Linux, macOS or Windows: a MACHINE.md baseline, then drift. Use when the user says "check the health of this machine" or "what drifted since last time". Not for Arch fixes, use `arch-linux`.'
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Machine Health

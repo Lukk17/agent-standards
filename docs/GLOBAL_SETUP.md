@@ -555,9 +555,9 @@ Choose the user-wide set by the size of the skill listing. Claude Code loads the
 | --- | --- |
 | `core` | 3,579 |
 | `core` and one domain bundle | 3,802 to 5,082 |
-| `core`, `agent-tooling`, `linux`, `personal-tools` and `homelab` | 8,212 |
+| `core`, `agent-tooling`, `linux`, `personal-tools` and `homelab` | 8,223 |
 | the bundle `all` | 13,276 |
-| every skill of the marketplace | 17,885 |
+| every skill of the marketplace | 17,896 |
 
 Claude Code's own built-in skills, such as `code-review` and `dataviz`, which differ by account and model, take room in the same budget of 6,000 characters on a 200k token window and 30,000 on a 1M window, so on a 200k window some descriptions get dropped anyway, and a 1M window is the setup where all of ours stay.
 

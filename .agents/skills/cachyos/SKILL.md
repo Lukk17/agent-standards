@@ -1,8 +1,8 @@
 ---
 name: cachyos
-description: 'CachyOS administration: kernels, v3 and v4 repositories, NVIDIA, sched-ext, Limine. Use when the user says "black screen after the nvidia update" or "switch to the bore kernel". Not for plain pacman, use `arch-linux`.'
+description: 'CachyOS administration: kernels, repositories, NVIDIA, sleep, hibernation, wake sources, BIOS, Limine. Use when the user says "black screen after resume" or "it wakes by itself". Not for plain pacman, use `arch-linux`.'
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # CachyOS Administration
@@ -15,12 +15,16 @@ The commands that ran were run on one CachyOS host, and commands that were not e
 
 | You are about to | Open |
 |---|---|
-| Edit `/etc/pacman.conf`, add or change a CachyOS repository, rank mirrors, consider v4 or znver4 | [repos-v3.md](references/repos-v3.md) |
-| Install, switch, remove or upgrade a kernel, use `kerver` | [kernel.md](references/kernel.md) |
-| Touch the NVIDIA driver, run `chwd`, change the GPU, fix a black screen after an upgrade | [hardware-nvidia.md](references/hardware-nvidia.md) |
-| Change the scheduler, `scx_loader`, `ananicy-cpp`, the power profile, sysctl, zram, the I/O scheduler | [performance.md](references/performance.md) |
-| Touch the bootloader, the kernel command line, snapshot boot entries, recover from a live ISO | [boot-limine.md](references/boot-limine.md) |
-| Change something a `cachyos-*-settings` package owns, the login manager, `/etc/skel` | [desktop-defaults.md](references/desktop-defaults.md) |
+| Edit `/etc/pacman.conf`, add or change a CachyOS repository, rank mirrors, consider v4 or znver4 | [repos-v3.md](references/packages/repos-v3.md) |
+| Install, switch, remove or upgrade a kernel, use `kerver` | [kernel.md](references/packages/kernel.md) |
+| Touch the bootloader, the kernel command line, snapshot boot entries, check a Limine deploy, add a memtest entry, recover from a live ISO | [boot-limine.md](references/system/boot-limine.md) |
+| Change the scheduler, `scx_loader`, `ananicy-cpp`, the power profile, sysctl, zram, the I/O scheduler | [performance.md](references/system/performance.md) |
+| Change something a `cachyos-*-settings` package owns, journald limits, the login manager, `/etc/skel` | [desktop-defaults.md](references/system/desktop-defaults.md) |
+| Touch the NVIDIA driver, run `chwd`, fix a black screen after an upgrade, Flatpak GL, the boot monitor | [nvidia-driver.md](references/hardware/nvidia-driver.md) |
+| Black screen after resume, NVIDIA sleep services, `fbdev`, early KMS and hibernation | [nvidia-suspend-resume.md](references/hardware/nvidia-suspend-resume.md) |
+| Set up hibernation, a swapfile beside zram, a resume that fails, s2idle or S3 | [sleep-and-hibernation.md](references/hardware/sleep-and-hibernation.md) |
+| The machine wakes by itself, allow or block a wake source, Wake on LAN | [wake-sources.md](references/hardware/wake-sources.md) |
+| Read a BIOS setting from Linux, save a BIOS settings profile | [bios-settings.md](references/hardware/bios-settings.md) |
 | Finish a kernel, driver, repository or boot change | [checklist.md](references/checklist.md) |
 
 ---

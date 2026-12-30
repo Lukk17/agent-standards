@@ -250,13 +250,16 @@ GPU driver, displays and the refresh rate actually applied, audio devices, netwo
 
 | Applies to | Command | Wrong looks like | Status |
 |---|---|---|---|
-| all | `lspci -nnk \| grep -A3 -E 'VGA\|3D\|Display'` | `Kernel driver in use` missing, or a fallback driver such as `nouveau` or `simpledrm` where the baseline had the vendor driver, `fail` | verified, `nvidia` |
+| all | `lspci -nnk \| grep -A3 -E 'VGA\|3D\|Display'` | `Kernel driver in use` missing, or a fallback driver such as `nouveau` where the baseline had the vendor driver, `fail` | verified, `nvidia` |
+| all | `for c in /sys/class/drm/card[0-9]; do echo "$(basename $c) $(basename "$(readlink -f $c/device/driver)")"; done`, then `kscreen-doctor -o` on Plasma | A boot framebuffer card (`simple-framebuffer`, the simpledrm driver) next to a vendor card is expected when `/sys/module/nvidia_drm/parameters/fbdev` reads `N`, `pass`. `fail` only when no vendor card is listed, or when a monitor is driven by the simpledrm card: the desktop lists an output of that card, such as `Unknown-1` | verified, a `simple-framebuffer` card beside `nvidia` with `fbdev` `N`, and the desktop using only the NVIDIA outputs |
 | NVIDIA | `cat /proc/driver/nvidia/version` and `nvidia-smi --query-gpu=name,driver_version,pstate --format=csv` | The kernel module version differs from the user space version, which happens after an upgrade without a reboot and makes `nvidia-smi` fail, `fail` | verified, both versions matched on the test machine |
 | AMD or Intel | `glxinfo -B` or `vulkaninfo --summary` where installed | Renderer `llvmpipe`, which is software rendering, `fail` | UNVERIFIED |
 
 On Arch and CachyOS, also run the GPU driver package row in [pacman.md](pacman.md).
 
 #### Displays
+
+An extra output with no monitor name, such as `Unknown-1`, in the desktop's list is a simpledrm card that the compositor was not limited away from. It is a `warn` with a pointer to the `kde-plasma` skill, not a GPU fault.
 
 On KDE Plasma, compare the current mode with the highest refresh at the same resolution:
 
