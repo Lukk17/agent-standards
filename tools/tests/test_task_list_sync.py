@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -332,9 +333,15 @@ def test_a_refused_write_names_the_path_on_stderr_and_still_exits_0(project, tmp
     assert outside.read_text(encoding="utf-8") == "kept\n"
 
 
-def test_a_refused_path_with_a_line_break_still_prints_one_line(tmp_path):
+# Every line break a folder name can hold here: Windows refuses the characters 1 to 31 in a name, a LF among them,
+# and keeps the Unicode line separator (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+NAME_LINE_BREAKS = ["\u2028"] if sys.platform == "win32" else ["\n", "\u2028"]
+
+
+@pytest.mark.parametrize("line_break", NAME_LINE_BREAKS, ids=ascii)
+def test_a_refused_path_with_a_line_break_still_prints_one_line(tmp_path, line_break):
     # Given a project whose folder name holds a line break, with tasks.md a link
-    project = tmp_path / "two\nlines"
+    project = tmp_path / f"two{line_break}lines"
     (project / ".agents" / "hooks").mkdir(parents=True)
     (project / TASK_LIST).symlink_to(tmp_path / "elsewhere.md")
 

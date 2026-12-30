@@ -487,7 +487,7 @@ def git_repository(path, git_entry_is_file=False):
     path.mkdir(parents=True, exist_ok=True)
 
     if git_entry_is_file:
-        (path / ".git").write_text("gitdir: /elsewhere/.git/worktrees/linked\n", encoding="utf-8")
+        (path / ".git").write_text("gitdir: /elsewhere/.git/worktrees/linked\n", encoding="utf-8", newline="\n")
     else:
         (path / ".git").mkdir()
 
@@ -1081,6 +1081,80 @@ def test_unreadable_hook_is_skipped_rather_than_read_as_a_denial(tmp_path):
     # Then
     assert results == [{"ok": True}]
     assert hooks_run(log) == ["b_healthy.py"]
+
+
+REMOVER = """import os
+import sys
+
+HOOK_ORDER = 10
+
+
+def main():
+    sys.stdin.buffer.read()
+    os.remove({target})
+
+    return 0
+
+
+sys.exit(main())
+"""
+
+
+def test_a_hook_gone_between_the_listing_and_its_run_is_skipped_rather_than_read_as_a_denial(tmp_path):
+    # Given a hook that removes the next one, which the runner already listed and read
+    log = tmp_path / "log.jsonl"
+    gone = recorder(tmp_path, "b_gone.py", 20, log, deny=True)
+    write_hook(tmp_path, "a_remover.py", REMOVER.format(target=json.dumps(str(gone))))
+    recorder(tmp_path, "c_healthy.py", 30, log)
+
+    # When
+    results = drive(tmp_path, [call()])
+
+    # Then Python's exit 2 for a script it cannot open is no denial, and the hooks after it still run
+    assert not gone.exists()
+    assert results == [{"ok": True}]
+    assert hooks_run(log) == ["c_healthy.py"]
+
+
+WINDOWS_HOOK = r"C:\Users\u\proj\.agents\hooks\preflight-gate\preflight_gate.py"
+WINDOWS_PYTHON = r"C:\hostedtoolcache\windows\Python\3.14.11\x64\python3.EXE"
+
+
+def could_not_open(stderr, path, platform):
+    """What the runner's pure reader makes of one hook's stderr."""
+    script = (
+        "const m = await import(process.argv[1]); const a = JSON.parse(process.argv[2]);"
+        "process.stdout.write(JSON.stringify(m.couldNotOpen(a.stderr, a.path, a.platform)))"
+    )
+    inputs = json.dumps({"stderr": stderr, "path": path, "platform": platform})
+    result = run_bounded([NODE, "--input-type=module", "-e", script, PLUGIN.as_uri(), inputs], capture_output=True, text=True, encoding="utf-8")
+
+    assert result.returncode == 0, result.stderr
+
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "path", "platform", "expected"),
+    [
+        pytest.param("/usr/bin/python3: can't open file '/p/.agents/hooks/g.py': [Errno 2] No such file or directory\n", "/p/.agents/hooks/g.py", "linux", True, id="posix"),
+        pytest.param(
+            WINDOWS_PYTHON + ": can't open file '" + WINDOWS_HOOK.replace("\\", "\\\\") + "': [Errno 13] Permission denied\r\n",
+            WINDOWS_HOOK, "win32", True, id="windows-3.14-repr",
+        ),
+        pytest.param(WINDOWS_PYTHON + ": can't open file '" + WINDOWS_HOOK + "': [Errno 13] Permission denied\r\n", WINDOWS_HOOK, "win32", True, id="windows-3.9-as-written"),
+        pytest.param("/usr/bin/python3: can't open file '/p/other.py': [Errno 2] No such file or directory\n", "/p/.agents/hooks/g.py", "linux", False, id="another-script"),
+        pytest.param(
+            "PREFLIGHT: blocked /bin/x: can't open file '/p/.agents/hooks/g.py': [Errno 2] x\n", "/p/.agents/hooks/g.py", "linux", False,
+            id="a-reason-quoting-the-line",
+        ),
+        pytest.param("/usr/bin/python3: can't open file '/p/.agents/hooks/g.py': [Errno 2] x\nPREFLIGHT: no\n", "/p/.agents/hooks/g.py", "linux", False, id="a-second-line"),
+        pytest.param("python3: can't open file '/p/.agents/hooks/g.py': [Errno 2] x\n", "/p/.agents/hooks/g.py", "linux", False, id="a-relative-interpreter"),
+        pytest.param("", "/p/.agents/hooks/g.py", "linux", False, id="nothing"),
+    ],
+)
+def test_only_pythons_own_line_for_the_hook_it_could_not_open_counts_as_not_run(stderr, path, platform, expected):
+    assert could_not_open(stderr, path, platform) is expected
 
 
 def test_a_hook_deleted_mid_session_is_skipped(tmp_path):
@@ -1774,7 +1848,7 @@ def global_reply_rules(root, content="Global rules.\n"):
     home = isolated_home(root)
     rules = home / ".config" / "agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text(content, encoding="utf-8")
+    rules.write_text(content, encoding="utf-8", newline="\n")
 
     return home, rules
 
@@ -1795,7 +1869,7 @@ def test_opencode_1_and_kilo_code_prefer_the_project_reply_rules(tmp_path):
     home, _ = global_reply_rules(tmp_path)
     rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
 
     results = drive(tmp_path, [{"kind": "system", "sessionID": ROOT_SESSION, "system": ["Base prompt."]}], home=home)
 
@@ -1844,7 +1918,7 @@ def test_a_generated_block_with_other_rules_does_not_count_as_the_picked_rules(t
     home, _ = global_reply_rules(tmp_path)
     rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
     system = ["Base prompt.\n" + "\n".join([RULES_BEGIN, "Global rules.", RULES_END])]
 
     # When
@@ -2761,11 +2835,11 @@ def test_opencode_2_adds_the_project_reply_rules_as_a_system_part(tmp_path):
     # Given a project that ships its reply rules, and a global copy that must lose to it
     rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
     home = isolated_home(tmp_path)
     global_rules = home / ".config" / "agents" / "instructions" / "reply-rules.md"
     global_rules.parent.mkdir(parents=True)
-    global_rules.write_text("Global rules.\n", encoding="utf-8")
+    global_rules.write_text("Global rules.\n", encoding="utf-8", newline="\n")
 
     # When
     results = drive_v2(tmp_path, [{"kind": "context"}], home=home)
@@ -2778,7 +2852,7 @@ def test_opencode_2_falls_back_to_the_global_reply_rules(tmp_path):
     home = isolated_home(tmp_path)
     global_rules = home / ".config" / "agents" / "instructions" / "reply-rules.md"
     global_rules.parent.mkdir(parents=True)
-    global_rules.write_text("Global rules.\n", encoding="utf-8")
+    global_rules.write_text("Global rules.\n", encoding="utf-8", newline="\n")
 
     results = drive_v2(tmp_path, [{"kind": "context"}], home=home)
 
@@ -2795,7 +2869,7 @@ def write_global_rules(root):
     home = isolated_home(root)
     rules = home / ".config" / "agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Global rules.\n", encoding="utf-8")
+    rules.write_text("Global rules.\n", encoding="utf-8", newline="\n")
 
     return home, rules
 
@@ -2852,7 +2926,7 @@ def project_rules(root, linked=False):
     """The project's reply rules, reached through a linked folder when `linked` is set, and their real path."""
     real = root / "real-instructions" if linked else root / ".agents" / "instructions"
     real.mkdir(parents=True)
-    (real / "reply-rules.md").write_text("Project rules.\n", encoding="utf-8")
+    (real / "reply-rules.md").write_text("Project rules.\n", encoding="utf-8", newline="\n")
     if linked:
         (root / ".agents").mkdir()
         (root / ".agents" / "instructions").symlink_to(real, target_is_directory=True)
@@ -3220,7 +3294,7 @@ def rules_without_a_final_line_break(root):
     """A project reply-rules.md holding "A\\nB" with no line break at its end, and its header line."""
     rules = root / ".agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("A\nB", encoding="utf-8")
+    rules.write_text("A\nB", encoding="utf-8", newline="\n")
 
     return f"Instructions from: {rules}\n"
 
@@ -3557,7 +3631,7 @@ def test_opencode_2_project_copy_in_the_opencode_folder_runs_the_hooks_there(tmp
     opencode_recorder(project, "gate.py", tmp_path / "log.jsonl", deny=True)
     rules = project / ".opencode" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
 
     # When
     results = drive_v2_with_plugin(project, own, [{"kind": "keys"}, v2_call(), {"kind": "context"}])
@@ -3575,7 +3649,7 @@ def test_opencode_2_prefers_the_opencode_reply_rules_over_the_agents_ones(tmp_pa
     agents_rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
     for path, text in ((opencode_rules, "OpenCode rules.\n"), (agents_rules, "Agents rules.\n")):
         path.parent.mkdir(parents=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     # When
     results = drive_v2(tmp_path, [{"kind": "context"}])
@@ -3588,7 +3662,7 @@ def test_opencode_2_takes_the_opencode_reply_rules_2_x_loaded_out_of_a_subagent_
     # Given the rules 2.x loaded itself from the instructions entry .opencode/instructions/reply-rules.md
     rules = tmp_path / ".opencode" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
     agents = f"Instructions from: {tmp_path / 'AGENTS.md'}\nAgents.\n"
     system = [{"type": "text", "text": "Base prompt."}, instructions_part(agents, f"Instructions from: {rules}\nProject rules.\n")]
 

@@ -201,7 +201,7 @@ def test_a_root_session_request_gets_the_reply_rules_then_the_canonical_reminder
     with_reminder_hook(tmp_path / ".agents" / "hooks")
     rules = tmp_path / ".agents" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
 
     # When
     system = drive_v2(tmp_path, [{"kind": "context", "sessionID": ROOT_SESSION}])[0]["system"]
@@ -228,7 +228,7 @@ def test_a_root_session_request_gets_the_reminder_from_the_opencode_hooks_on_ope
     with_reminder_hook(tmp_path / ".opencode" / "hooks")
     rules = tmp_path / ".opencode" / "instructions" / "reply-rules.md"
     rules.parent.mkdir(parents=True)
-    rules.write_text("Project rules.\n", encoding="utf-8")
+    rules.write_text("Project rules.\n", encoding="utf-8", newline="\n")
 
     # When
     system = drive_v2(tmp_path, [{"kind": "context", "sessionID": ROOT_SESSION}])[0]["system"]

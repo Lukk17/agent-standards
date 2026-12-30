@@ -1796,9 +1796,18 @@ def test_a_payload_cwd_with_a_trailing_blank_leaves_the_trimmed_sibling_unprotec
     assert (code, out, err) == (0, "", "")
 
 
-@pytest.mark.parametrize("value", ["/x/project ", "/x/project\n", "/x/project\t"], ids=repr)
+@pytest.mark.parametrize("value", ["/srv/project ", "/srv/project\n", "/srv/project\t"], ids=repr)
 def test_the_payload_root_keeps_the_cwd_exactly_as_sent(value):
+    # A folder with no one-letter first part, which Windows would read as the MSYS drive /x/
     assert GATE._payload_root({"cwd": value}) == Path(value)
+
+
+def test_on_windows_the_payload_root_reads_an_msys_drive_and_keeps_the_blank(monkeypatch):
+    # Given the gate reading paths as it does on Windows, where Git Bash's /x/ is the drive X:
+    monkeypatch.setattr(GATE, "_ON_WINDOWS", True)
+
+    # When/Then
+    assert GATE._payload_root({"cwd": "/x/project "}) == Path("X:/project ")
 
 
 @pytest.mark.parametrize("value", [None, "", "   ", 17, ["/project"]], ids=repr)
@@ -2254,6 +2263,20 @@ DIRECTORY_CHANGE_CASES = {
 }
 
 
+def on_the_repository_drive(folder):
+    """The same folder on the drive the repository sits on, so a relative path from it to the project exists.
+
+    On a Windows runner the checkout and the temporary folder can sit on different drives, D: and C:, where no
+    relative path joins them. On POSIX the folder comes back unchanged.
+    """
+    return Path(REPO_ROOT.anchor, *Path(folder).parts[1:])
+
+
+def outside_folder(tmp_path):
+    """The top folder of the temporary tree, shallower than the project, on the repository's drive."""
+    return on_the_repository_drive(Path(tmp_path.anchor, tmp_path.parts[1]))
+
+
 def directory_change_command(template, outside):
     """A DIRECTORY_CHANGE_CASES template filled in for one folder outside the project."""
     agents = REPO_ROOT / "AGENTS.md"
@@ -2265,7 +2288,7 @@ def directory_change_command(template, outside):
         name=REPO_ROOT.name,
         root_glob=REPO_ROOT.as_posix()[:-1] + "?",
         back=Path(os.path.relpath(agents, outside)).as_posix(),
-        home=Path(os.path.relpath(agents, Path.home())).as_posix(),
+        home=Path(os.path.relpath(agents, on_the_repository_drive(Path.home()))).as_posix(),
         up="../" + REPO_ROOT.parent.name + "/" + REPO_ROOT.name + "/AGENTS.md",
     )
 
@@ -2278,7 +2301,7 @@ def test_any_directory_change_makes_a_relative_write_unplaceable(tmp_path, templ
     # Given a command that changes directory somewhere, then writes a relative path. The
     # folder is the top of the temporary tree, shallower than the project, so {back}
     # read from the project root would climb to the file system root and land outside.
-    command = directory_change_command(template, Path(tmp_path.anchor, tmp_path.parts[1]))
+    command = directory_change_command(template, outside_folder(tmp_path))
 
     # When/Then the gate does not guess where the shell stands, so the write denies
     assert decision(shell(command, tool=tool)) == "deny"
@@ -2331,7 +2354,7 @@ def test_printed_text_that_names_a_directory_change_is_not_one(command, tool):
 )
 def test_printed_text_that_becomes_code_is_still_read(tmp_path, template):
     # Given printed text that a shell then runs, or a cd outside the printer
-    command = directory_change_command(template, Path(tmp_path.anchor, tmp_path.parts[1]))
+    command = directory_change_command(template, outside_folder(tmp_path))
 
     # When/Then
     assert decision(shell(command)) == "deny"
@@ -2340,7 +2363,7 @@ def test_printed_text_that_becomes_code_is_still_read(tmp_path, template):
 @pytest.mark.parametrize("program", ["unshare", "nsenter"])
 def test_a_working_directory_option_of_unshare_or_nsenter_is_an_accepted_limit(tmp_path, program):
     # Given a program whose --wd option moves the code it runs, which the gate does not read
-    command = directory_change_command(program + " --wd={out} sh -c 'echo x > {back}'", Path(tmp_path.anchor, tmp_path.parts[1]))
+    command = directory_change_command(program + " --wd={out} sh -c 'echo x > {back}'", outside_folder(tmp_path))
 
     # When/Then the code is read from the project root, so the write passes, as
     # "What the gate cannot place" in docs/agent-compatibility.md records
@@ -2349,7 +2372,7 @@ def test_a_working_directory_option_of_unshare_or_nsenter_is_an_accepted_limit(t
 
 def test_a_cd_in_a_sourced_file_makes_a_relative_write_unplaceable(tmp_path):
     # Given a sourced file that changes directory
-    outside = Path(tmp_path.anchor, tmp_path.parts[1])
+    outside = outside_folder(tmp_path)
     script = tmp_path / "move.sh"
     script.write_text(f"cd {outside.as_posix()}\n", encoding="utf-8")
     command = directory_change_command(f". {script.as_posix()}; echo x > {{back}}", outside)
@@ -4975,9 +4998,12 @@ def test_a_command_substitution_inside_quotes_is_judged(nest, command, tool, exp
 
 # A POSIX shell joins a line only on backslash LF. Before CR LF the backslash
 # quotes the carriage return and the LF still ends the command, so the second
-# line runs on its own: here a harmless `--`, there a real checkout.
+# line runs on its own: here a harmless `--`, there a real checkout. The gate
+# keeps a backslash that quotes a carriage return, which PowerShell would read
+# as a plain backslash, so the first checkout names a branch `x\` that no file
+# matches, rather than a lone `\`, which on Windows is the drive root.
 CONTINUATION_CASES = {
-    "posix-backslash-crlf-quotes-the-cr": ("git checkout \\\r\n-- tools/x.py", "Bash", "allow"),
+    "posix-backslash-crlf-quotes-the-cr": ("git checkout x\\\r\n-- tools/x.py", "Bash", "allow"),
     "posix-backslash-crlf-ends-the-command": ("echo \\\r\ngit checkout -- tools/x.py", "Bash", "deny"),
     "powershell-backtick-crlf": ("git checkout `\r\n-- tools/x.py", "PowerShell", "deny"),
     "cmd-caret-crlf": ("cmd /c \"git checkout ^\r\n-- tools/x.py\"", "Bash", "deny"),
@@ -6826,7 +6852,7 @@ def test_a_blank_or_absent_workdir_leaves_the_roots_alone(nest, tool_input):
 def bare_repository(directory):
     """The three entries git's is_git_directory() looks for, which is all a planted bare repository needs."""
     directory.mkdir(parents=True)
-    (directory / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (directory / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
     (directory / "objects").mkdir()
     (directory / "refs").mkdir()
 
@@ -6843,10 +6869,10 @@ def commondir_bare_repository(directory):
     common = directory / "common"
     for part in ("objects", "refs"):
         (common / part).mkdir(parents=True)
-        (common / part / ".keep").write_text("", encoding="utf-8")
-    (directory / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    (directory / "commondir").write_text("common\n", encoding="utf-8")
-    (common / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = true\n", encoding="utf-8")
+        (common / part / ".keep").write_text("", encoding="utf-8", newline="\n")
+    (directory / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
+    (directory / "commondir").write_text("common\n", encoding="utf-8", newline="\n")
+    (common / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = true\n", encoding="utf-8", newline="\n")
 
     return directory
 
@@ -6858,9 +6884,9 @@ def file_bare_repository(directory):
     is one git discovery walks up out of into the planted repository.
     """
     (directory / "common" / "objects").mkdir(parents=True)
-    (directory / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (directory / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
     for part in ("objects", "refs"):
-        (directory / part).write_text("", encoding="utf-8")
+        (directory / part).write_text("", encoding="utf-8", newline="\n")
         (directory / part).chmod(0o755)
 
     return directory
@@ -6916,12 +6942,12 @@ def linked_worktree(root, checkout="wt", name="wt", pointer=None):
     """
     gitdir = root / ".git" / "worktrees" / name
     gitdir.mkdir(parents=True)
-    (gitdir / "HEAD").write_text("ref: refs/heads/wt\n", encoding="utf-8")
-    (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+    (gitdir / "HEAD").write_text("ref: refs/heads/wt\n", encoding="utf-8", newline="\n")
+    (gitdir / "commondir").write_text("../..\n", encoding="utf-8", newline="\n")
     folder = root / checkout
     folder.mkdir(parents=True, exist_ok=True)
-    (gitdir / "gitdir").write_text(f"{folder / '.git'}\n", encoding="utf-8")
-    (folder / ".git").write_text(pointer if pointer is not None else f"gitdir: {gitdir}\n", encoding="utf-8")
+    (gitdir / "gitdir").write_text(f"{folder / '.git'}\n", encoding="utf-8", newline="\n")
+    (folder / ".git").write_text(pointer if pointer is not None else f"gitdir: {gitdir}\n", encoding="utf-8", newline="\n")
 
     return folder
 
@@ -6930,7 +6956,7 @@ def worktree_project(tmp_path):
     root = read_only_project(tmp_path / "project", "codex", ".codex/agents", ".toml")
     for part in ("objects", "refs"):
         (root / ".git" / part).mkdir(parents=True)
-    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
 
     return root
 
@@ -7017,10 +7043,14 @@ def test_rule_e_denies_the_workdir_in_which_git_itself_finds_a_planted_bare_repo
 
 
 def test_rule_e_checks_the_workdir_it_was_given_with_its_blanks_kept(tmp_path):
-    # Given a plain folder `evil` and a planted bare repository in `evil ` beside it
+    # Given a planted bare repository in the folder a workdir of `evil ` runs in: `evil ` beside a plain folder `evil`,
+    # or on Windows, which drops a trailing blank from a name and so holds no second folder, `evil` itself
     root = worktree_project(tmp_path)
-    (root / "evil").mkdir()
-    bare_repository(root / "evil ")
+    if sys.platform == "win32":
+        bare_repository(root / "evil")
+    else:
+        (root / "evil").mkdir()
+        bare_repository(root / "evil ")
 
     reason = codex_read_only_reason(root, f"{root / 'evil'} ")
 
@@ -7039,8 +7069,8 @@ def _outside_gitdir(root):
     """A worktree-shaped git folder outside the project, its commondir leading to a repository there."""
     outside = root.parent / "elsewhere" / ".git" / "worktrees" / "wt"
     outside.mkdir(parents=True)
-    (outside / "HEAD").write_text("ref: refs/heads/wt\n", encoding="utf-8")
-    (outside / "commondir").write_text("../..\n", encoding="utf-8")
+    (outside / "HEAD").write_text("ref: refs/heads/wt\n", encoding="utf-8", newline="\n")
+    (outside / "commondir").write_text("../..\n", encoding="utf-8", newline="\n")
 
     return outside
 
@@ -7058,7 +7088,7 @@ def _plant_symlinked_worktree_folder(root):
     outside = _outside_gitdir(root)
     linked_worktree(root, name="real")
     (root / ".git" / "worktrees" / "wt").symlink_to(outside, target_is_directory=True)
-    (root / "wt" / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'wt'}\n", encoding="utf-8")
+    (root / "wt" / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'wt'}\n", encoding="utf-8", newline="\n")
 
 
 def _plant_missing_target(root):
@@ -7069,7 +7099,7 @@ def _plant_commondir_outside(root):
     linked_worktree(root)
     elsewhere = root.parent / "elsewhere" / ".git"
     elsewhere.mkdir(parents=True)
-    (root / ".git" / "worktrees" / "wt" / "commondir").write_text(f"{elsewhere}\n", encoding="utf-8")
+    (root / ".git" / "worktrees" / "wt" / "commondir").write_text(f"{elsewhere}\n", encoding="utf-8", newline="\n")
 
 
 def _plant_commondir_missing(root):
@@ -7090,8 +7120,8 @@ def _plant_nested_target(root):
     folder = linked_worktree(root)
     deeper = root / ".git" / "worktrees" / "wt" / "deeper"
     deeper.mkdir()
-    (deeper / "commondir").write_text("../../..\n", encoding="utf-8")
-    (folder / ".git").write_text(f"gitdir: {deeper}\n", encoding="utf-8")
+    (deeper / "commondir").write_text("../../..\n", encoding="utf-8", newline="\n")
+    (folder / ".git").write_text(f"gitdir: {deeper}\n", encoding="utf-8", newline="\n")
 
 
 def _plant_extra_line(root):
@@ -7105,7 +7135,7 @@ def _plant_no_space(root):
 def _plant_symlinked_pointer(root):
     folder = linked_worktree(root)
     real = root.parent / "pointer"
-    real.write_text((folder / ".git").read_text(encoding="utf-8"), encoding="utf-8")
+    real.write_text((folder / ".git").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     (folder / ".git").unlink()
     (folder / ".git").symlink_to(real)
 
@@ -7115,8 +7145,8 @@ def _plant_back_pointer_elsewhere(root):
     linked_worktree(root)
     other = root / "other"
     other.mkdir()
-    (other / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'wt'}\n", encoding="utf-8")
-    (root / ".git" / "worktrees" / "wt" / "gitdir").write_text(f"{other / '.git'}\n", encoding="utf-8")
+    (other / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'wt'}\n", encoding="utf-8", newline="\n")
+    (root / ".git" / "worktrees" / "wt" / "gitdir").write_text(f"{other / '.git'}\n", encoding="utf-8", newline="\n")
 
 
 def _plant_back_pointer_missing(root):
@@ -7128,7 +7158,7 @@ def _plant_back_pointer_symlinked(root):
     linked_worktree(root)
     back = root / ".git" / "worktrees" / "wt" / "gitdir"
     real = root.parent / "back-pointer"
-    real.write_text(back.read_text(encoding="utf-8"), encoding="utf-8")
+    real.write_text(back.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     back.unlink()
     back.symlink_to(real)
 
@@ -7139,7 +7169,7 @@ def _plant_project_git_is_a_file(root):
         target = root / ".git" / part
         shutil.rmtree(target) if target.is_dir() else target.unlink()
     shutil.move(str(root / ".git"), str(root.parent / "moved-git"))
-    (root / ".git").write_text(f"gitdir: {root.parent / 'moved-git'}\n", encoding="utf-8")
+    (root / ".git").write_text(f"gitdir: {root.parent / 'moved-git'}\n", encoding="utf-8", newline="\n")
 
 
 @pytest.mark.parametrize(
@@ -7178,7 +7208,7 @@ def test_rule_e_denies_the_checkout_whose_worktree_folder_a_planted_back_pointer
     linked_worktree(root)
     other = root / "other"
     other.mkdir()
-    (other / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'wt'}\n", encoding="utf-8")
+    (other / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'wt'}\n", encoding="utf-8", newline="\n")
 
     # Then only the checkout the back-pointer names passes
     assert codex_read_only_reason(root, root / "wt") is None
@@ -7189,7 +7219,7 @@ def test_rule_e_keeps_a_linked_worktree_whose_back_pointer_is_relative(tmp_path)
     # Given the relative back-pointer git writes under worktree.useRelativePaths
     root = worktree_project(tmp_path)
     linked_worktree(root)
-    (root / ".git" / "worktrees" / "wt" / "gitdir").write_text("../../../wt/.git\n", encoding="utf-8")
+    (root / ".git" / "worktrees" / "wt" / "gitdir").write_text("../../../wt/.git\n", encoding="utf-8", newline="\n")
 
     assert codex_read_only_reason(root, root / "wt") is None
 
@@ -7198,7 +7228,7 @@ def test_rule_e_keeps_a_linked_worktree_whose_back_pointer_is_relative(tmp_path)
 def test_a_git_pointer_swapped_for_a_symlink_after_the_check_is_not_read(tmp_path, monkeypatch):
     # Given a .git symlink to a well-formed pointer, and a lstat that already ran and saw a plain file
     real = tmp_path / "pointer"
-    real.write_text("gitdir: /x/.git/worktrees/wt\n", encoding="utf-8")
+    real.write_text("gitdir: /x/.git/worktrees/wt\n", encoding="utf-8", newline="\n")
     link = tmp_path / ".git"
     link.symlink_to(real)
     monkeypatch.setattr(GATE.os.path, "islink", lambda _path: False)

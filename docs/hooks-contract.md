@@ -337,7 +337,13 @@ A broken hook must never break a session. The runner treats all of these as an a
 
 The first of those matters more than it looks. Python exits 2 when it cannot open the script it was handed, and 2 is
 the denial code, so the runner reads every candidate file itself and skips the ones it cannot open rather than letting
-the interpreter turn an I/O error into a block.
+the interpreter turn an I/O error into a block. Reading it first does not cover every case: the file can go between
+the listing and the run, and on the `windows-2025` runner the runner read a hook that an `icacls` deny entry kept
+Python from opening. So an exit 2 whose stderr is the one line Python writes for that, `<interpreter>: can't open file
+'<the hook>': [Errno <n>] <reason>`, from `pymain_run_file` in
+[Modules/main.c](https://github.com/python/cpython/blob/3.14/Modules/main.c), allows as well. The line must name the
+hook's own path, as written or, from Python 3.14, with its backslashes doubled, and start with an absolute path, which
+no denial reason does.
 
 A session the runner cannot read leaves `is_subagent` out of the envelope, which the gate reads as an unknown caller.
 

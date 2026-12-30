@@ -497,12 +497,39 @@ const resolvePython = async (root) => {
   return null
 }
 
-// Exit code 2 is the only denial. Everything else, including a crash, a signal
-// or a timeout, allows.
-const denial = (result, name) => {
-  if (result?.status !== 2) return ""
+// Whether a hook's stderr is the one line Python writes when it cannot open the
+// script at `path` it was handed, from pymain_run_file in CPython's
+// Modules/main.c from 3.9 on: "<interpreter>: can't open file '<path>': [Errno
+// <n>] <reason>", the path as written up to 3.13 and as Python's repr, with its
+// backslashes doubled, from 3.14. The interpreter is the absolute path the
+// process was started by, which a shim or launcher can change, so only its
+// being absolute is checked, and no hook's reason starts with one. Pure, so the
+// Windows spelling runs under test anywhere.
+export const couldNotOpen = (stderr, path, platform = process.platform) => {
+  if (typeof stderr !== "string" || typeof path !== "string" || !path) return false
 
-  return result.stderr?.trim() || "Blocked by " + name + "."
+  const line = stderr.replace(/\r?\n$/, "")
+
+  if (/[\r\n]/.test(line)) return false
+
+  const absolute = platform === "win32" ? (text) => WINDOWS_ABSOLUTE.test(text) : (text) => posix.isAbsolute(text)
+
+  return [path, path.replaceAll("\\", "\\\\")].some((spelled) => {
+    const head = ": can't open file '" + spelled + "': [Errno "
+    const at = line.indexOf(head)
+
+    return at > 0 && absolute(line.slice(0, at)) && /^\d+\] /.test(line.slice(at + head.length))
+  })
+}
+
+// Exit code 2 is the only denial. Everything else, including a crash, a signal
+// or a timeout, allows. So does the exit 2 of a Python that could not open the
+// hook, which inspect() cannot rule out: the file can go between the listing
+// and the run, and Windows can let this process read a file Python may not.
+const denial = (result, hook) => {
+  if (result?.status !== 2 || couldNotOpen(result.stderr, hook.path)) return ""
+
+  return result.stderr?.trim() || "Blocked by " + hook.name + "."
 }
 
 // A text event cannot be denied, so only a clean exit counts, and only when it
@@ -866,7 +893,7 @@ const gate = async (root, call) => {
   })
 
   for (const hook of hooks) {
-    const message = denial(await run(python, root, hook, envelope), hook.name)
+    const message = denial(await run(python, root, hook, envelope), hook)
 
     if (message) throw new Error(message)
   }

@@ -51,7 +51,9 @@ GATE_SCRIPT = "preflight_gate.py"
 SERVER_PLUGINS = ("mcp-context7",)
 OWNER_SKILLS = ("markdown-writer", "python-patterns", "bash", "powershell", "code-reviewer", "coding-standards")
 HANDLERS = wiring.handlers()
-PROBE = '#!/bin/sh\nprintf \'%s\\n\' "$PWD" "$@" > "$PROBE_OUT"\n'
+# Git Bash keeps $PWD as /c/Users/..., which Windows Python reads on the current drive, so the probe records the
+# Windows spelling cygpath gives there (https://www.msys2.org/docs/filesystem-paths/).
+PROBE = '#!/bin/sh\nhere=$PWD\ncommand -v cygpath >/dev/null 2>&1 && here=$(cygpath -m "$PWD")\nprintf \'%s\\n\' "$here" "$@" > "$PROBE_OUT"\n'
 
 
 def gate_matchers():
@@ -319,7 +321,7 @@ def test_the_hook_copy_for_one_session_makes_each_hook_folder_a_plugin_that_carr
     command = fenced_block(CONTRIBUTING, "bash", "shutil.copytree")
 
     # When it runs from the repository root
-    result = run_bounded([shell, "-c", command], capture_output=True, text=True, env={**os.environ, "HOME": str(tmp_path)}, cwd=REPO_ROOT, timeout=SUBPROCESS_TIMEOUT_SECONDS)
+    result = run_bounded([shell, "-c", command], capture_output=True, text=True, env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}, cwd=REPO_ROOT, timeout=SUBPROCESS_TIMEOUT_SECONDS)
 
     # Then every hook plugin is a folder holding its scripts and a manifest with its name, version and wiring
     assert result.returncode == 0, result.stderr

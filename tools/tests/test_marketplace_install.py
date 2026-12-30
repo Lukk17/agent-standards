@@ -175,7 +175,11 @@ def test_the_quality_loop_skill_carries_robert_c_martins_tools_into_the_cache(tm
 
     home.install("quality-loop")
 
+    # The plugin's source is the repository root, so its skill and the tools three folders above the skill's
+    # SKILL.md sit in the cache as they sit in the repository
     folder = home.folder("quality-loop")
-    assert (folder / "tools").is_dir() and not (folder / "tools").is_symlink()
-    assert os.access(folder / "tools" / "run", os.X_OK)
-    assert files(folder / "tools") == tracked(".metrics/tools")
+    assert files(folder / ".agents" / "skills" / "quality-loop") == tracked(".agents/skills/quality-loop")
+    tools = folder / ".agents" / "skills" / "quality-loop" / ".." / ".." / ".." / ".metrics" / "tools"
+    assert tools.is_dir() and not tools.is_symlink()
+    assert os.access(tools / "run", os.X_OK)
+    assert files(tools) == tracked(".metrics/tools")

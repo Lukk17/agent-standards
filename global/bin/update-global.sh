@@ -622,9 +622,14 @@ old_sections_count() {
 # AGENTS.md with the block in file $1: in place of the block it already holds,
 # else, when drop_old is 1, in place of the sections OLD_WRITING_SECTIONS
 # names, else at the end. Every line the block adds ends as the file's own
-# first line does, with or without a carriage return.
+# first line does, with or without a carriage return. BINMODE=1 makes the
+# gawk of Git Bash keep each carriage return it reads, which every other awk
+# keeps anyway and ignores the variable. MSYS2 builds gawk to read files in
+# text mode, which drops them ("For MSYS, restore behavior of working in text
+# mode", posix/gawkmisc.c, gawk 5.4.2), and "If BINMODE is "r" or one, then
+# binary mode is set on read" (https://www.gnu.org/software/gawk/manual/html_node/PC-Using.html).
 write_agents_file() {
-  awk -v block_file="$1" -v begin="$RULES_BEGIN" -v end="$RULES_END" -v old_sections="$OLD_WRITING_SECTIONS" -v drop_old="$4" -v crlf="$5" '
+  awk -v BINMODE=1 -v block_file="$1" -v begin="$RULES_BEGIN" -v end="$RULES_END" -v old_sections="$OLD_WRITING_SECTIONS" -v drop_old="$4" -v crlf="$5" '
     BEGIN {
       eol = crlf ? "\r\n" : "\n"
       while ((getline line < block_file) > 0) block = block line eol
@@ -676,7 +681,7 @@ update_agents_file() {
   fi
 
   write_rules_block "$workspace/reply-rules.md" "$workspace/rules-block.md"
-  agents_crlf=$(awk 'NR == 1 { print (/\r$/ ? 1 : 0); exit }' "$agents_target")
+  agents_crlf=$(awk -v BINMODE=1 'NR == 1 { print (/\r$/ ? 1 : 0); exit }' "$agents_target")
   agents_drop_old=0
   agents_old_left=0
 

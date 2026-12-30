@@ -84,11 +84,13 @@ def test_every_skill_with_a_manifest_is_linked_into_a_real_directory(home):
     assert "linked alpha" in err
 
 
-def test_synced_trash_dot_entries_and_folders_without_a_manifest_are_not_linked(home):
-    # Given folders an agent owns, a dot folder, and a folder that is not a skill
-    for name in ("synced", "Synced", ".trash", ".hidden", "notes"):
+@pytest.mark.parametrize("synced", ["synced", "Synced", "SYNCED"])
+def test_synced_trash_dot_entries_and_folders_without_a_manifest_are_not_linked(home, synced):
+    # Given a folder an agent owns, in one spelling at a time because macOS and Windows hold one name per spelling,
+    # a dot folder, and a folder that is not a skill
+    for name in (synced, ".trash", ".hidden", "notes"):
         (source(home) / name).mkdir()
-    (source(home) / "synced" / "SKILL.md").write_text("x", encoding="utf-8")
+    (source(home) / synced / "SKILL.md").write_text("x", encoding="utf-8")
     add_skill(home, "alpha")
 
     # When
