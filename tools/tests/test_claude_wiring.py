@@ -21,8 +21,11 @@ into one command that is valid in sh and in PowerShell, and every command
 starts in the session's project and runs a script of the plugin's own folder
 on the first Python its shell's pick accepts. The POSIX pick cases run here
 with stub interpreters: a Windows Store alias, a Python older than the floor,
-none at all, and one a relative PATH entry reaches. The PowerShell pick cases
-are in tools/tests/test_claude_wiring_powershell.py.
+none at all, one a relative PATH entry reaches, and a real one in a folder
+whose name holds spaces. Each runs in the POSIX shell and in `zsh -c` with
+startup files that set typical options, where zsh is installed, because zsh
+splits no unquoted `$PATH` into folders. The PowerShell pick cases are in
+tools/tests/test_claude_wiring_powershell.py.
 
 Claude Code tests a matcher with JavaScript's RegExp.prototype.test, which
 re.search reproduces for this anchored pattern. The hook plugin is the one
@@ -48,6 +51,7 @@ from tests.conftest import HOOK_PYTHON, REPO_ROOT, SUBPROCESS_TIMEOUT_SECONDS, h
 from tests.document_support import fenced_block
 from tests.process_tree import run_bounded
 from tests.reminder_support import posix_shell
+from tests.zsh_support import needs_zsh, zsh_argv, zsh_startup
 
 GLOBAL_INSTALLS = ("docs/GLOBAL_SETUP.md", "sandbox-agent/setup-global.sh")
 CLAUDE_ONLY_EVENTS = ("MessageDisplay", "PreCompact", "TaskCreated", "TaskCompleted")
@@ -56,9 +60,24 @@ GATE_SCRIPT = "preflight_gate.py"
 SERVER_PLUGINS = ("mcp-context7",)
 OWNER_SKILLS = ("markdown-writer", "python-patterns", "bash", "powershell", "code-reviewer", "coding-standards")
 HANDLERS = wiring.handlers()
+SHELLS = ["posix", pytest.param("zsh", marks=needs_zsh)]
 # Git Bash keeps $PWD as /c/Users/..., which Windows Python reads on the current drive, so the probe records the
 # Windows spelling cygpath gives there (https://www.msys2.org/docs/filesystem-paths/).
 PROBE = '#!/bin/sh\nhere=$PWD\ncommand -v cygpath >/dev/null 2>&1 && here=$(cygpath -m "$PWD")\nprintf \'%s\\n\' "$here" "$@" > "$PROBE_OUT"\n'
+
+
+def shell_run(shell: str, command: str, tmp_path: pathlib.Path) -> tuple[list[str], dict[str, str]]:
+    """The arguments that run command in the POSIX shell or in `zsh -c`, and the startup folder zsh then reads.
+
+    Skips the test when no POSIX shell is installed.
+    """
+    if shell == "zsh":
+        return zsh_argv("zsh-c", command), zsh_startup(tmp_path / "zdotdir")
+    posix = posix_shell()
+    if posix is None:
+        pytest.skip("no POSIX shell is installed")
+
+    return [posix, "-c", command], {}
 
 
 def gate_matchers():
@@ -145,11 +164,10 @@ def test_no_handler_is_carried_by_two_plugins():
     assert len(seen) == len(set(seen))
 
 
+@pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize("handler", HANDLERS, ids=[handler.label for handler in HANDLERS])
-def test_every_handler_starts_in_the_project_and_runs_a_script_of_its_plugin_folder(tmp_path, handler):
-    shell = posix_shell()
-    if shell is None:
-        pytest.skip("no POSIX shell is installed")
+def test_every_handler_starts_in_the_project_and_runs_a_script_of_its_plugin_folder(tmp_path, handler, shell):
+    argv, startup = shell_run(shell, handler.command, tmp_path)
     # Given a python3 and a python that only record where they were started and with what
     tools, project, record = tmp_path / "bin", tmp_path / "project", tmp_path / "record"
     tools.mkdir()
@@ -158,10 +176,10 @@ def test_every_handler_starts_in_the_project_and_runs_a_script_of_its_plugin_fol
         probe = tools / name
         probe.write_text(PROBE, encoding="utf-8")
         probe.chmod(probe.stat().st_mode | stat.S_IXUSR)
-    environment = wiring.hook_environment(handler, project, {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "PROBE_OUT": str(record)})
+    environment = wiring.hook_environment(handler, project, {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "PROBE_OUT": str(record), **startup})
 
     # When the shell runs the handler from another directory, as Claude Code does for an installed plugin
-    result = run_bounded([shell, "-c", handler.command], capture_output=True, text=True, env=environment, cwd=tmp_path, timeout=SUBPROCESS_TIMEOUT_SECONDS)
+    result = run_bounded(argv, capture_output=True, text=True, env=environment, cwd=tmp_path, timeout=SUBPROCESS_TIMEOUT_SECONDS)
 
     # Then the interpreter starts in the project, on -S -E, with a script that exists in the plugin's own folder
     assert result.returncode == 0, result.stderr
@@ -195,41 +213,43 @@ def interpreter_folder(folder: pathlib.Path, python3: str | None, python: str | 
     return folder
 
 
-def gate_with_interpreters(tmp_path, python3: str | None, python: str | None, *, before: tuple[str, ...] = (), behind: str | None = None) -> tuple[object, object]:
-    """Run the rendered gate handler on a main-thread source edit, with PATH holding only the given interpreters first.
+def gate_with_interpreters(
+    tmp_path, python3: str | None, python: str | None, *, before: tuple[str, ...] = (), behind: str | None = None, shell: str = "posix", folder_name: str = "bin"
+) -> tuple[object, object]:
+    """Run the rendered gate handler in shell on a main-thread source edit, with PATH holding only the given interpreters first.
 
-    Each of python3 and python is "real", "alias", "old" or None for absent. `before` lists PATH entries put ahead of
-    them, and `behind` is a python3 of the same kinds in a second folder right after them. Every other PATH folder
-    that holds a Python of its own is left out, so only these interpreters can be picked.
+    Each of python3 and python is "real", "alias", "old" or None for absent, in the folder folder_name names. `before`
+    lists PATH entries put ahead of them, and `behind` is a python3 of the same kinds in a second folder right after
+    them. Every other PATH folder that holds a Python of its own is left out, so only these interpreters can be
+    picked. shell is "posix" or "zsh", as shell_run reads it.
     """
-    shell = posix_shell()
-    if shell is None:
-        pytest.skip("no POSIX shell is installed")
+    handler = wiring.wired("PreToolUse", GATE_SCRIPT)[0]
+    argv, startup = shell_run(shell, handler.command, tmp_path)
     project = tmp_path / "project"
     project.mkdir(exist_ok=True)
-    folders = [str(interpreter_folder(tmp_path / "bin", python3, python))]
+    folders = [str(interpreter_folder(tmp_path / folder_name, python3, python))]
     if behind is not None:
         folders.append(str(interpreter_folder(tmp_path / "behind", behind, None)))
     system = os.pathsep.join(folder for folder in os.environ["PATH"].split(os.pathsep) if not any((pathlib.Path(folder) / name).exists() for name in ("python3", "python")))
-    handler = wiring.wired("PreToolUse", GATE_SCRIPT)[0]
     path = os.pathsep.join([*before, *folders, system])
-    environment = wiring.hook_environment(handler, project, {**os.environ, "PATH": path, "OLD_OUT": str(tmp_path / "old-ran")})
+    environment = wiring.hook_environment(handler, project, {**os.environ, "PATH": path, "OLD_OUT": str(tmp_path / "old-ran"), **startup})
     payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": "src/app.py"}, "cwd": str(project)})
 
-    result = run_bounded([shell, "-c", handler.command], input=payload, capture_output=True, text=True, env=environment, cwd=tmp_path, timeout=SUBPROCESS_TIMEOUT_SECONDS)
+    result = run_bounded(argv, input=payload, capture_output=True, text=True, env=environment, cwd=tmp_path, timeout=SUBPROCESS_TIMEOUT_SECONDS)
 
     return result, tmp_path / "old-ran"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the interpreter stubs are POSIX shell scripts and symlinks")
+@pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize(
     ("python3", "python"),
     [("alias", "real"), ("old", "real"), (None, "real"), ("real", "alias")],
     ids=["store-alias-python3", "too-old-python3", "no-python3", "python3-before-an-alias"],
 )
-def test_the_gate_handler_runs_on_the_first_python_that_starts_and_is_new_enough(tmp_path, python3, python):
+def test_the_gate_handler_runs_on_the_first_python_that_starts_and_is_new_enough(tmp_path, python3, python, shell):
     # When the rendered gate handler decides a main-thread source edit
-    result, old_ran = gate_with_interpreters(tmp_path, python3, python)
+    result, old_ran = gate_with_interpreters(tmp_path, python3, python, shell=shell)
 
     # Then a working Python ran the gate, which denied the edit, and an older one never ran the script
     assert result.returncode == 0, result.stderr
@@ -238,11 +258,12 @@ def test_the_gate_handler_runs_on_the_first_python_that_starts_and_is_new_enough
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the interpreter stubs are POSIX shell scripts and symlinks")
+@pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize("first", ["alias", "old"])
-def test_the_gate_handler_tries_every_python3_on_path_before_python(tmp_path, first):
+def test_the_gate_handler_tries_every_python3_on_path_before_python(tmp_path, first, shell):
     # Given a python3 and a python first on PATH that do not answer the version probe, and a real python3 right behind
     # When the rendered gate handler decides a main-thread source edit
-    result, old_ran = gate_with_interpreters(tmp_path, first, first, behind="real")
+    result, old_ran = gate_with_interpreters(tmp_path, first, first, behind="real", shell=shell)
 
     # Then the python3 further down PATH ran the gate, which denied the edit
     assert result.returncode == 0, result.stderr
@@ -251,8 +272,9 @@ def test_the_gate_handler_tries_every_python3_on_path_before_python(tmp_path, fi
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the planted interpreter is a POSIX shell script")
+@pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize("entry", [".", "", "tools"], ids=["dot", "empty", "relative"])
-def test_the_gate_handler_never_runs_a_python3_a_relative_path_entry_finds_in_the_project(tmp_path, entry):
+def test_the_gate_handler_never_runs_a_python3_a_relative_path_entry_finds_in_the_project(tmp_path, entry, shell):
     # Given a python3 planted in the project, which the handler starts in, and a relative PATH entry that reaches it
     planted = tmp_path / "project" / (entry if entry not in (".", "") else "") / "python3"
     planted.parent.mkdir(parents=True, exist_ok=True)
@@ -260,7 +282,7 @@ def test_the_gate_handler_never_runs_a_python3_a_relative_path_entry_finds_in_th
     planted.chmod(0o755)
 
     # When the rendered gate handler decides a main-thread source edit with the relative entry first on PATH
-    result, planted_ran = gate_with_interpreters(tmp_path, "real", None, before=(entry,))
+    result, planted_ran = gate_with_interpreters(tmp_path, "real", None, before=(entry,), shell=shell)
 
     # Then the real python3 ran the gate and the planted one never started
     assert result.returncode == 0, result.stderr
@@ -269,14 +291,27 @@ def test_the_gate_handler_never_runs_a_python3_a_relative_path_entry_finds_in_th
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the interpreter stubs are POSIX shell scripts")
+@pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize(("python3", "python"), [("alias", "alias"), ("old", None), (None, None)], ids=["only-aliases", "only-too-old", "none"])
-def test_the_gate_handler_allows_quietly_when_no_python_is_usable(tmp_path, python3, python):
+def test_the_gate_handler_allows_quietly_when_no_python_is_usable(tmp_path, python3, python, shell):
     # When the rendered gate handler runs with no usable Python on PATH
-    result, old_ran = gate_with_interpreters(tmp_path, python3, python)
+    result, old_ran = gate_with_interpreters(tmp_path, python3, python, shell=shell)
 
     # Then it exits 0 with no decision, so the call goes ahead
     assert result.returncode == 0, result.stderr
     assert result.stdout == ""
+    assert not old_ran.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the interpreter stubs are POSIX shell scripts")
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_gate_handler_runs_a_python3_in_a_path_folder_whose_name_holds_spaces(tmp_path, shell):
+    # When the rendered gate handler decides a main-thread source edit, with the only Python in a folder named with spaces
+    result, old_ran = gate_with_interpreters(tmp_path, "real", None, shell=shell, folder_name="my python folder")
+
+    # Then that Python ran the gate, which denied the edit
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert not old_ran.exists()
 
 

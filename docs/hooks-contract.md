@@ -277,7 +277,23 @@ picks its interpreter the way the runner does: `python3`, then `python`, at ever
 the first that runs `-S -E -c` with a version check wins, and no later one is started. The Store alias, which prints "Python
 was not found" and exits 9009, and an older Python give way to the next match of the same name before the next name
 is tried. An empty or relative `PATH` entry is skipped, because the command runs in the project folder, where it would
-find a file the project ships. The pick is `PYTHON_PICK` in [../tools/plugin_model.py](../tools/plugin_model.py),
+find a file the project ships. The pick walks `PATH` one folder at a time by parameter expansion, `d="${p%%:*}"` then
+`p="${p#*:}"` on `p="$PATH:"`, and never splits an unquoted `$PATH` on `IFS=:`, because zsh splits no unquoted
+parameter: `SH_WORD_SPLIT` "Causes field splitting to be performed on unquoted parameter expansions", and it is off by
+default (`https://zsh.sourceforge.io/Doc/Release/Options.html`, read on 2027-01-01). Codex runs a POSIX hook command in
+the user's shell: at tag `rust-v0.178.0` of `https://github.com/openai/codex`, `build_hooks_config` in
+`codex-rs/core/src/session/mod.rs` takes the session shell with `derive_exec_args("", /*use_login_shell*/ false)`, which
+`codex-rs/core/src/shell.rs` turns into `<shell> -c` for zsh, bash and sh, and with no session shell `build_command` in
+`codex-rs/hooks/src/engine/command_runner.rs` runs `$SHELL -lc` (read on 2027-01-01). "Starting with macOS 10.15,
+your Mac uses zsh as the default login shell and interactive shell" (`https://support.apple.com/en-us/102360`, read on
+2027-01-01). A walk by word splitting sees the whole `PATH` as one folder in zsh, finds no Python, and the gate then
+allows every call, which was measured on zsh 5.9.3: the gate command of 1.3.0 denied a main-thread edit in `sh` and
+bash and allowed it in `zsh -c` and `zsh -lc`. Every string the walk touches is quoted, so no `PATH` folder is globbed
+in any shell or under any zsh option, and the pick needs no `set -f`. [../tools/tests/test_interpreter_pick.py](../tools/tests/test_interpreter_pick.py)
+runs the pick in `sh`, bash, dash, BusyBox `sh` and `zsh -c`, [../tools/tests/test_claude_wiring.py](../tools/tests/test_claude_wiring.py)
+runs its stub interpreter cases in `zsh -c` too, and the Claude Code hook shell suite and the Codex and Copilot wiring
+suites run the hook commands in `zsh -c` and `zsh -lc`, with startup files that set typical options, and strict ones
+for the gate. The pick is `PYTHON_PICK` in [../tools/plugin_model.py](../tools/plugin_model.py),
 which the POSIX part of every Claude Code hook command starts with, and the Codex, Copilot and global wirings carry the
 same text. Every PowerShell wiring picks its interpreter with `POWERSHELL_PICK` of the same file, built on the same
 `PYTHON_FLOOR`: `python3`, `python`, then `py`, each through `Get-Command -All` in `PATH` order, kept only when its
@@ -310,11 +326,13 @@ lists in an absolute `PATH` folder, because PowerShell 7.4 lists a `python3` a `
 
 The pick costs one extra Python start on every hook call, and no cache saves it, because a file that named the
 interpreter would let anything that can write it choose what runs every hook. The median of 200 runs of
-`python3 -S -E -c pass`, measured on 2026-12-30 with Python 3.14 and `PATH` holding the system folders only, was
-10.7 ms bare and 22.2 ms behind the pick in the Linux host's `sh` (bash 5), 11.8 ms and 24.1 ms in Alpine 3's busybox
-`sh`, and 11.9 ms and 25.1 ms in bash 3.2.57. The pick that tried one path per name cost the same within 0.5 ms. A
-full gate run on a `Bash` call took a median of 58.4 ms bare and 71.9 ms with the pick, and the time a model takes
-to produce a tool call is far longer. A `python3` that is a pyenv shim costs about 45 ms more per start, measured
+`python3 -S -E -c pass`, measured on 2027-01-01 with Python 3.14 and `PATH` holding the system folders only, was
+9.1 ms bare and 22.3 ms behind the pick in the Linux host's `sh` (bash 5.3), 10.9 ms and 22.0 ms in zsh 5.9.3,
+8.5 ms and 21.7 ms in Alpine's BusyBox `sh`, and 11.2 ms and 22.5 ms in bash 3.2.57. The earlier walk by word
+splitting cost 22.9 ms, 24.6 ms and 23.7 ms in the same `sh`, BusyBox `sh` and bash 3.2.57, and in zsh it found no
+Python. On 2026-12-30 the pick that tried one path per name cost the same within 0.5 ms as that earlier walk, and a
+full gate run on a `Bash` call took a median of 58.4 ms bare and 71.9 ms with it, and the time a model takes to
+produce a tool call is far longer. A `python3` that is a pyenv shim costs about 45 ms more per start, measured
 the same way, and the pick starts it twice.
 
 ---

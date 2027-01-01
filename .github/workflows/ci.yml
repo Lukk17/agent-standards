@@ -156,6 +156,15 @@ jobs:
       - name: Install the pinned test dependencies
         run: pip install ./tools --group ./tools/pyproject.toml:dev
 
+      - name: On Linux and macOS, make zsh available, which the wiring suites run every POSIX hook command in
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y zsh
+          fi
+          zsh --version
+
       - name: Run the hook, plugin, updater and wiring suites with the hook Python
         working-directory: tools
         env:

@@ -9,8 +9,8 @@ a hung hook fails its test instead of stalling the run. isolated_temp_directory
 gives every test its own temp directory, so no hook state is read from or left
 in the real one. isolated_home_directory does the same for the home
 directory: HOME and USERPROFILE name a fresh folder, and every variable that
-moves an agent's home, an XDG base directory or Python's compiled copies
-elsewhere is removed, so a path the code builds from the environment always
+moves an agent's home, an XDG base directory, zsh's startup folder or
+Python's compiled copies elsewhere is removed, so a path the code builds from the environment always
 lands under that folder and never in the user's real ~/.config/codex, ~/.claude
 or ~/.local/state.
 HOOK_PYTHON is the interpreter the suites start a hook with: this one, or the
@@ -59,6 +59,7 @@ RELOCATING_VARIABLES = (
     "XDG_CACHE_HOME",
     "AGENTS_BACKUP_DIR",
     "PYTHONPYCACHEPREFIX",
+    "ZDOTDIR",
 )
 
 

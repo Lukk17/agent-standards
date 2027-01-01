@@ -25,7 +25,11 @@ quote, a `$` and brackets in the project and plugin paths, and under a
 PowerShell profile that turns on strict mode and stops on every error. The
 PowerShell runs use `pwsh` and Windows PowerShell 5.1 on Windows, with every
 folder that holds `sh.exe` taken off the path so no Git Bash is reachable, and
-`pwsh` on Linux and macOS when it is installed.
+`pwsh` on Linux and macOS when it is installed. Each POSIX case runs in
+`zsh -c` and `zsh -lc` as well, where zsh is installed, with startup files
+that set the options tests/zsh_support.py names, because the same pick starts
+the Codex and Copilot hooks, which can run in zsh, and it has to find its
+Python in every shell.
 
 The hooks start on the first interpreter the command's own pick accepts, with
 the folder of HOOK_PYTHON first on the path, so CI runs them on the oldest
@@ -49,6 +53,7 @@ import pytest
 from tests.claude_wiring_support import POWERSHELLS, powershell_argv, powershell_form
 from tests.conftest import HOOK_PYTHON, REPO_ROOT, copy_gate
 from tests.process_tree import run_bounded
+from tests.zsh_support import ZSH, ZSH_FORMS, needs_zsh, zsh_argv, zsh_startup
 
 MARKETPLACE = REPO_ROOT / ".claude-plugin" / "marketplace.json"
 ON_WINDOWS = sys.platform == "win32"
@@ -90,6 +95,11 @@ def git_bash() -> str | None:
 
 
 POSIX_SHELL = git_bash() if ON_WINDOWS else shutil.which("sh")
+NO_POSIX_SHELL = "no Git Bash on this Windows machine" if ON_WINDOWS else "no sh on this machine"
+POSIX_FORMS = [
+    pytest.param("posix", marks=pytest.mark.skipif(POSIX_SHELL is None, reason=NO_POSIX_SHELL)),
+    *(pytest.param(form, marks=needs_zsh) for form in ZSH_FORMS),
+]
 
 
 def payload(event: str, project: Path, transcript: Path) -> dict:
@@ -175,21 +185,21 @@ def test_every_hook_plugin_has_a_handler_to_check():
     assert {handler.plugin for handler in HANDLERS} >= {"hook-preflight-gate", "hook-task-list-sync", "hook-no-ai-markers-check"}
 
 
-@pytest.mark.skipif(POSIX_SHELL is None, reason="no Git Bash on this Windows machine" if ON_WINDOWS else "no sh on this machine")
+@pytest.mark.parametrize("shell", POSIX_FORMS)
 @pytest.mark.parametrize("handler", HANDLERS, ids=lambda handler: handler.id)
-def test_the_command_exits_0_and_allows_in_the_shell_claude_code_picks(tmp_path, places, handler):
+def test_the_command_exits_0_and_allows_in_every_posix_shell(tmp_path, places, handler, shell):
     # Given the command, its own plugin folder and a harmless payload of its event
     home, project, transcript = places
     data = json.dumps(payload(handler.event, project, transcript))
 
-    # When the POSIX shell runs it, as Claude Code does with no shell set
+    # When the POSIX shell runs it, as Claude Code does with no shell set, or zsh does
     result = run_bounded(
-        [POSIX_SHELL, "-c", handler.handler["command"]],
+        shell_argv(shell, handler.handler["command"]),
         input=data,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"])),
+        env={**environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"])), **startup(shell, tmp_path)},
         cwd=project,
     )
 
@@ -202,27 +212,73 @@ GATE = [handler for handler in HANDLERS if handler.plugin == "hook-preflight-gat
 MAIN_THREAD_EDIT = {"tool_name": "Edit", "tool_input": {"file_path": "src/app.py", "old_string": "a", "new_string": "b"}}
 
 
-@pytest.mark.skipif(POSIX_SHELL is None, reason="no Git Bash on this Windows machine" if ON_WINDOWS else "no sh on this machine")
+@pytest.mark.parametrize("shell", POSIX_FORMS)
 @pytest.mark.parametrize("handler", GATE, ids=lambda handler: handler.id)
-def test_the_gate_command_denies_a_main_thread_source_edit_in_the_shell_claude_code_picks(tmp_path, places, handler):
+def test_the_gate_command_denies_a_main_thread_source_edit_in_every_posix_shell(tmp_path, places, handler, shell):
     # Given the gate's command, its own plugin folder and a main-thread Edit of a source file
     home, project, transcript = places
     data = json.dumps({**payload("PreToolUse", project, transcript), **MAIN_THREAD_EDIT})
 
     # When the POSIX shell runs it with the same environment as every other handler
     result = run_bounded(
-        [POSIX_SHELL, "-c", handler.handler["command"]],
+        shell_argv(shell, handler.handler["command"]),
         input=data,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"])),
+        env={**environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"])), **startup(shell, tmp_path)},
         cwd=project,
     )
 
     # Then the picked Python ran the gate, which denied the edit
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", result.stdout
+
+
+@needs_zsh
+@pytest.mark.parametrize("options", ["typical", "strict"])
+@pytest.mark.parametrize("form", ZSH_FORMS)
+@pytest.mark.parametrize("handler", GATE, ids=lambda handler: handler.id)
+def test_the_gate_command_denies_a_main_thread_source_edit_in_zsh_whatever_options_its_startup_files_set(tmp_path, places, handler, form, options):
+    # Given startup files that set the options, the gate's command, its own plugin folder and a main-thread Edit
+    home, project, transcript = places
+    data = json.dumps({**payload("PreToolUse", project, transcript), **MAIN_THREAD_EDIT})
+
+    # When zsh runs the command after reading the startup files
+    result = run_bounded(
+        zsh_argv(form, handler.handler["command"]),
+        input=data,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"])), **zsh_startup(tmp_path / "zdotdir", options)},
+        cwd=project,
+    )
+
+    # Then the picked Python ran the gate, which denied the edit
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", result.stdout
+
+
+@pytest.mark.parametrize("shell", POSIX_FORMS)
+@pytest.mark.parametrize("handler", GATE, ids=lambda handler: handler.id)
+def test_the_gate_command_exits_0_and_prints_nothing_on_an_empty_payload_in_every_posix_shell(tmp_path, places, handler, shell):
+    # Given the gate's command, its own plugin folder and nothing on standard input
+    home, project, _transcript = places
+
+    # When the POSIX shell runs it
+    result = run_bounded(
+        shell_argv(shell, handler.handler["command"]),
+        input="",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"])), **startup(shell, tmp_path)},
+        cwd=project,
+    )
+
+    # Then the gate fails open in silence
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
 
 
 RECORDING_PYTHONS = {
@@ -304,15 +360,31 @@ def test_without_git_bash_powershell_runs_the_gate_which_denies_a_main_thread_so
     assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", result.stdout
 
 
-SHELLS = [*(["posix"] if POSIX_SHELL else []), *POWERSHELLS]
+SHELLS = [*(["posix"] if POSIX_SHELL else []), *(ZSH_FORMS if ZSH else []), *POWERSHELLS]
 
 
 def shell_argv(shell: str, command: str) -> list[str]:
-    return [POSIX_SHELL, "-c", command] if shell == "posix" else powershell_argv(shell, command)
+    if shell == "posix":
+        return [POSIX_SHELL, "-c", command]
+
+    return zsh_argv(shell, command) if shell in ZSH_FORMS else powershell_argv(shell, command)
+
+
+def shell_id(shell: str) -> str:
+    return shell if shell == "posix" or shell in ZSH_FORMS else Path(shell).stem
+
+
+def is_powershell(shell: str) -> bool:
+    return shell != "posix" and shell not in ZSH_FORMS
+
+
+def startup(shell: str, tmp_path: Path) -> dict[str, str]:
+    """The startup folder zsh reads, written under tmp_path, for a zsh shell, and nothing for any other."""
+    return zsh_startup(tmp_path / "zdotdir") if shell in ZSH_FORMS else {}
 
 
 @pytest.mark.skipif(not SHELLS, reason="no shell to run a hook in on this machine")
-@pytest.mark.parametrize("shell", SHELLS, ids=lambda shell: shell if shell == "posix" else Path(shell).stem)
+@pytest.mark.parametrize("shell", SHELLS, ids=shell_id)
 @pytest.mark.parametrize("name", ["my folder", "it's", "cost $HOME", "a[1]"], ids=["space", "quote", "dollar", "brackets"])
 @pytest.mark.parametrize("handler", GATE, ids=lambda handler: handler.id)
 def test_the_gate_command_denies_a_main_thread_source_edit_whatever_the_project_and_plugin_folders_are_named(tmp_path, handler, shell, name):
@@ -331,7 +403,7 @@ def test_the_gate_command_denies_a_main_thread_source_edit_whatever_the_project_
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=environment(home, project, plugin, hook_python_first(os.environ["PATH"]) if shell == "posix" else without_git_bash(hook_python_first(os.environ["PATH"]))),
+        env={**environment(home, project, plugin, without_git_bash(hook_python_first(os.environ["PATH"])) if is_powershell(shell) else hook_python_first(os.environ["PATH"])), **startup(shell, tmp_path)},
         cwd=tmp_path,
     )
 
@@ -532,7 +604,7 @@ def acting_handler(plugin: str) -> Handler:
 
 
 @pytest.mark.skipif(not SHELLS, reason="no shell to run a hook in on this machine")
-@pytest.mark.parametrize("shell", SHELLS, ids=lambda shell: shell if shell == "posix" else Path(shell).stem)
+@pytest.mark.parametrize("shell", SHELLS, ids=shell_id)
 @pytest.mark.parametrize("plugin", sorted(EFFECTS))
 def test_every_hook_plugin_acts_on_its_payload_in_every_shell(tmp_path, places, plugin, shell):
     # Given one handler of the plugin, its own plugin folder and a payload its hook acts on
@@ -548,7 +620,7 @@ def test_every_hook_plugin_acts_on_its_payload_in_every_shell(tmp_path, places, 
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=environment(home, project, installed(handler, tmp_path), hook_python_first(os.environ["PATH"]) if shell == "posix" else without_git_bash(hook_python_first(os.environ["PATH"]))),
+        env={**environment(home, project, installed(handler, tmp_path), without_git_bash(hook_python_first(os.environ["PATH"])) if is_powershell(shell) else hook_python_first(os.environ["PATH"])), **startup(shell, tmp_path)},
         cwd=project,
     )
 

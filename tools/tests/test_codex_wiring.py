@@ -4,19 +4,25 @@ Codex 0.156.1 runs a hook through the session shell, which on Windows is pwsh,
 then Windows PowerShell, then cmd, invoked as `<shell> -NoProfile -Command
 <commandWindows>`. Each value is therefore parsed and run the same way here,
 under every PowerShell that is installed.
+
+On Linux and macOS Codex runs the POSIX command in the user's shell, so the
+POSIX cases run in `sh` and, where zsh is installed, in `zsh -c` and `zsh -lc`
+with startup files that set typical options, as tests/zsh_support.py says.
 """
 
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tomllib
 
 import pytest
 
-from tests.conftest import REPO_ROOT
+from tests.conftest import HOOK_PYTHON, REPO_ROOT
 from tests.process_tree import run_bounded
 from tests.reminder_support import canonical_reminder, canonical_subagent_reminder
+from tests.zsh_support import ZSH_FORMS, needs_zsh, zsh_argv, zsh_startup
 
 CODEX_CONFIG = REPO_ROOT / ".codex" / "config.toml"
 REMINDER_EVENTS = ("UserPromptSubmit", "SubagentStart")
@@ -174,6 +180,45 @@ def test_posix_reminder_reaches_the_main_thread_even_when_the_prompt_names_agent
 
     assert result.returncode == 0
     assert json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] == canonical_reminder()
+
+
+POSIX_SHELLS = [
+    pytest.param("sh", marks=pytest.mark.skipif(sys.platform == "win32" or POSIX_SHELL is None, reason="Codex runs commandWindows on Windows, and sh is not installed elsewhere")),
+    *(pytest.param(form, marks=needs_zsh) for form in ZSH_FORMS),
+]
+MAIN_THREAD_APPLY_PATCH = {
+    "session_id": "s-1",
+    "hook_event_name": "PreToolUse",
+    "cwd": str(REPO_ROOT),
+    "tool_name": "apply_patch",
+    "tool_input": {"command": "*** Begin Patch\n*** Add File: codex-wiring-probe.txt\n+hi\n*** End Patch\n"},
+}
+
+
+def run_posix(shell: str, command: str, stdin: str, tmp_path) -> subprocess.CompletedProcess:
+    """Run command in sh, or in zsh the way ZSH_FORMS names with startup files of its own, from the tools folder,
+    with the folder of the hook Python first on PATH."""
+    argv = [POSIX_SHELL, "-c", command] if shell == "sh" else zsh_argv(shell, command)
+    environment = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(HOOK_PYTHON), os.environ["PATH"]]), **zsh_startup(tmp_path / "zdotdir")}
+
+    return run_bounded(argv, input=stdin, capture_output=True, text=True, cwd=REPO_ROOT / "tools", env=environment, timeout=60)
+
+
+@pytest.mark.parametrize("shell", POSIX_SHELLS)
+def test_posix_gate_command_denies_a_main_thread_apply_patch_in_every_posix_shell(shell, tmp_path):
+    # When the shell runs the POSIX gate command from below the root on a main-thread patch that adds a file there
+    result = run_posix(shell, posix_command("PreToolUse"), json.dumps(MAIN_THREAD_APPLY_PATCH), tmp_path)
+
+    # Then the gate the command picked a Python for denied the patch
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", result.stdout
+
+
+@pytest.mark.parametrize("shell", POSIX_SHELLS)
+def test_posix_gate_command_exits_0_and_prints_nothing_on_an_empty_payload_in_every_posix_shell(shell, tmp_path):
+    result = run_posix(shell, posix_command("PreToolUse"), "", tmp_path)
+
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
 
 
 @pytest.mark.parametrize("shell", SHELLS)

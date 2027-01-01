@@ -60,7 +60,7 @@ SAFE_ARGUMENT = re.compile(r"-{0,2}[A-Za-z0-9][A-Za-z0-9_-]*", re.ASCII)
 PYTHON_FLOOR = (3, 9)
 # How every POSIX hook command picks its interpreter (docs/hooks-contract.md, "Python floor").
 PYTHON_PICK = (
-    'PY=$(IFS=:; set -f; for n in python3 python; do for d in $PATH; do case $d in (/*) "$d/$n" -S -E -c '
+    'PY=$(for n in python3 python; do p="$PATH:"; while [ -n "$p" ]; do d="${p%%:*}"; p="${p#*:}"; case "$d" in (/*) "$d/$n" -S -E -c '
     f'"import sys; sys.exit(sys.version_info < ({PYTHON_FLOOR[0]}, {PYTHON_FLOOR[1]}))" >/dev/null 2>&1 '
     '&& printf %s "$d/$n" && exit 0 ;; esac; done; done; exit 1) && "$PY" -S -E '
 )

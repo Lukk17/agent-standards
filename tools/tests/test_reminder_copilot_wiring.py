@@ -1,5 +1,13 @@
-"""Copilot wiring reminder and subagent tests. Expects SHORT_REMINDER."""
+"""Copilot wiring reminder and subagent tests. Expects SHORT_REMINDER.
+
+The prompt reminder's bash command also runs in `sh` and, where zsh is
+installed, in `zsh -c` and `zsh -lc` with startup files that set typical
+options, as tests/zsh_support.py says, because it starts the hook through the
+same Python pick as every POSIX wiring, which has to find its Python in every
+shell.
+"""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -9,18 +17,22 @@ from pathlib import Path
 import pytest
 
 from tests.reminder_support import (
+    REMINDER,
     SHORT_REMINDER,
     SUBAGENT_MARKER,
     MARKER,
     canonical_subagent_reminder,
     delivered_text,
+    payload,
     printed_literal,
     run_in,
     shells_for,
     subagent_start_commands,
     wiring_commands,
 )
-from tests.conftest import REPO_ROOT
+from tests.conftest import HOOK_PYTHON, REPO_ROOT
+from tests.process_tree import run_bounded
+from tests.zsh_support import ZSH_FORMS, needs_zsh, zsh_argv, zsh_startup
 
 RELATIVE = ".github/hooks/preflight.json"
 
@@ -75,3 +87,31 @@ def test_every_wired_subagent_command_prints_the_canonical_text(key, command, sh
     result = run_in(shell, command, tmp_path)
     assert result.returncode == 0, result.stderr
     assert delivered_text(result.stdout) == canonical_subagent_reminder()
+
+
+SH = None if sys.platform == "win32" else shutil.which("sh")
+POSIX_SHELLS = [
+    pytest.param("sh", marks=pytest.mark.skipif(SH is None, reason="sh is not installed")),
+    *(pytest.param(form, marks=needs_zsh) for form in ZSH_FORMS),
+]
+
+
+@pytest.mark.parametrize("shell", POSIX_SHELLS)
+def test_the_prompt_reminder_bash_command_appends_the_reminder_in_every_posix_shell(shell, tmp_path):
+    # Given the bash command the wiring runs on every transformed prompt, from the project as its cwd says
+    [command] = [entry["bash"] for entry in json.loads((REPO_ROOT / RELATIVE).read_text(encoding="utf-8"))["hooks"]["userPromptTransformed"]]
+    environment = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(HOOK_PYTHON), os.environ["PATH"]]), **zsh_startup(tmp_path / "zdotdir")}
+
+    # When the shell runs it on a prompt
+    result = run_bounded(
+        [SH, "-c", command] if shell == "sh" else zsh_argv(shell, command),
+        input=payload("fix the build"),
+        capture_output=True,
+        cwd=REPO_ROOT,
+        env=environment,
+        timeout=60,
+    )
+
+    # Then the Python the command picked ran the hook, which appended the reminder
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"modifiedTransformedPrompt": f"fix the build\n{REMINDER}"}
