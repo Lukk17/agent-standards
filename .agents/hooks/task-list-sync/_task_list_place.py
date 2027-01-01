@@ -8,7 +8,12 @@ when CLAUDE_PLUGIN_DATA names an absolute folder, which Claude Code sets for
 every hook of a plugin, and otherwise in the same sessions/<session id>/ path
 under agent-standards/task-list-sync/ in the user's cache folder:
 %LOCALAPPDATA% on Windows (else ~/AppData/Local), ~/Library/Caches on macOS,
-and $XDG_CACHE_HOME (when absolute, else ~/.cache) everywhere else.
+and $XDG_CACHE_HOME (when absolute, else ~/.cache) everywhere else. A value
+is absolute on Windows only with a drive letter and a separator, or as a UNC
+path, the WINDOWS_ABSOLUTE rule of .agents/plugin/hooks.js, so a drive-less
+rooted value such as /data falls back to the cache folder. The folder is built
+in the path spelling of the system it is chosen for, whatever system runs the
+choice.
 
 The session id is the payload's `session_id`, which Claude Code, Codex and the
 runner envelope send ("Subagent hooks use the parent session id",
@@ -30,8 +35,8 @@ import os
 import re
 import stat
 import sys
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Mapping, NamedTuple, Optional, Tuple
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Any, Mapping, NamedTuple, Optional, Tuple, Type
 
 TASK_LIST_NAME = "tasks.md"
 
@@ -43,6 +48,8 @@ SESSIONS_FOLDER = "sessions"
 CACHE_PARTS = ("agent-standards", "task-list-sync")
 
 PRIVATE_FOLDER_MODE = 0o700
+
+WINDOWS_ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])")
 
 SESSION_KEY = "session_id"
 
@@ -78,31 +85,40 @@ def is_safe_session_id(value: str) -> bool:
 
 
 def is_absolute(value: str, windows: bool) -> bool:
-    """True for an absolute path in the spelling of the system the hook runs on."""
-    return bool(value) and (PureWindowsPath(value) if windows else PurePosixPath(value)).is_absolute()
+    """True for an absolute path on Windows when windows is set, else on POSIX."""
+    return bool(WINDOWS_ABSOLUTE.match(value)) if windows else value.startswith("/")
 
 
-def cache_home(windows: bool, macos: bool, environ: Mapping[str, str], home: Path) -> Path:
-    """The folder this user keeps rebuildable files in, the same one the quality-loop cache uses."""
+def flavour(windows: bool) -> Type[PurePath]:
+    """The path spelling of Windows or of POSIX."""
+    return PureWindowsPath if windows else PurePosixPath
+
+
+def cache_home(windows: bool, macos: bool, environ: Mapping[str, str], home: PurePath) -> PurePath:
+    """The folder this user keeps rebuildable files in, the same one the quality-loop cache uses, under home's spelling."""
     if windows:
         local = environ.get("LOCALAPPDATA", "")
 
-        return Path(local) if is_absolute(local, windows) else home / "AppData" / "Local"
+        return flavour(windows)(local) if is_absolute(local, windows) else home / "AppData" / "Local"
 
     if macos:
         return home / "Library" / "Caches"
 
     xdg = environ.get("XDG_CACHE_HOME", "")
 
-    return Path(xdg) if is_absolute(xdg, windows) else home / ".cache"
+    return flavour(windows)(xdg) if is_absolute(xdg, windows) else home / ".cache"
 
 
-def sessions_base(windows: bool, macos: bool, environ: Mapping[str, str], home: Path) -> Tuple[Path, Tuple[str, ...]]:
-    """The folder the hook checks every path against, and the folders under it it creates, down to sessions."""
+def sessions_base(windows: bool, macos: bool, environ: Mapping[str, str], home: PurePath) -> Tuple[PurePath, Tuple[str, ...]]:
+    """The folder the hook checks every path against, and the folders under it it creates, down to sessions.
+
+    Args:
+        home: the user's home folder, in the spelling of the system windows names.
+    """
     data = environ.get(PLUGIN_DATA_VARIABLE, "")
 
     if is_absolute(data, windows):
-        return Path(data), (SESSIONS_FOLDER,)
+        return flavour(windows)(data), (SESSIONS_FOLDER,)
 
     return cache_home(windows, macos, environ, home), CACHE_PARTS + (SESSIONS_FOLDER,)
 
@@ -119,7 +135,8 @@ def place_of(payload: Mapping[str, Any]) -> Optional[Place]:
     except (OSError, RuntimeError, KeyError):
         return None
 
-    base, parts = sessions_base(os.name == "nt", sys.platform == "darwin", os.environ, home)
+    chosen, parts = sessions_base(os.name == "nt", sys.platform == "darwin", os.environ, home)
+    base = Path(chosen)
 
     return Place(base, base.joinpath(*parts, chat))
 

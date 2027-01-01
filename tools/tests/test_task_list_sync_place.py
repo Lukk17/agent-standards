@@ -7,10 +7,11 @@ they are checked in process for every system on any machine.
 import os
 import stat
 import sys
-from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
+from tests.conftest import REPO_ROOT
 from tests.task_list_sync_support import (
     HOOK,
     SESSION,
@@ -94,41 +95,67 @@ def test_a_relative_plugin_data_value_is_never_created_and_the_cache_folder_is_u
     assert list(cache_base(cache, home).rglob(TASK_LIST))
 
 
-HOME = Path("/home/someone")
+POSIX_HOME = PurePosixPath("/home/someone")
+WINDOWS_HOME = PureWindowsPath("C:/Users/someone")
+WINDOWS_DATA = "C:\\Users\\someone\\.claude\\plugins\\data\\x"
+WINDOWS_LOCAL = "C:\\Users\\someone\\AppData\\Local"
 CACHE_PARTS = ("agent-standards", "task-list-sync", "sessions")
+DATA_PARTS = ("sessions",)
 
 
 @pytest.mark.parametrize(
     "windows,macos,environ,expected",
     [
-        (False, False, {"CLAUDE_PLUGIN_DATA": "/data/hook-task-list-sync"}, ("/data/hook-task-list-sync", ("sessions",))),
-        (True, False, {"CLAUDE_PLUGIN_DATA": "C:\\Users\\someone\\.claude\\plugins\\data\\x"}, ("C:\\Users\\someone\\.claude\\plugins\\data\\x", ("sessions",))),
-        (False, False, {"XDG_CACHE_HOME": "/var/cache/someone"}, ("/var/cache/someone", CACHE_PARTS)),
-        (False, False, {"XDG_CACHE_HOME": "relative/cache"}, (str(HOME / ".cache"), CACHE_PARTS)),
-        (False, False, {}, (str(HOME / ".cache"), CACHE_PARTS)),
-        (False, False, {"CLAUDE_PLUGIN_DATA": "relative/data"}, (str(HOME / ".cache"), CACHE_PARTS)),
-        (False, True, {"XDG_CACHE_HOME": "/var/cache/someone"}, (str(HOME / "Library" / "Caches"), CACHE_PARTS)),
-        (True, False, {"LOCALAPPDATA": "C:\\Users\\someone\\AppData\\Local"}, ("C:\\Users\\someone\\AppData\\Local", CACHE_PARTS)),
-        (True, False, {"LOCALAPPDATA": "relative"}, (str(HOME / "AppData" / "Local"), CACHE_PARTS)),
-        (True, False, {}, (str(HOME / "AppData" / "Local"), CACHE_PARTS)),
+        (False, False, {"CLAUDE_PLUGIN_DATA": "/data/hook-task-list-sync"}, (PurePosixPath("/data/hook-task-list-sync"), DATA_PARTS)),
+        (False, False, {"CLAUDE_PLUGIN_DATA": "relative/data"}, (POSIX_HOME / ".cache", CACHE_PARTS)),
+        (False, False, {"XDG_CACHE_HOME": "/var/cache/someone"}, (PurePosixPath("/var/cache/someone"), CACHE_PARTS)),
+        (False, False, {"XDG_CACHE_HOME": "relative/cache"}, (POSIX_HOME / ".cache", CACHE_PARTS)),
+        (False, False, {"XDG_CACHE_HOME": "C:\\cache"}, (POSIX_HOME / ".cache", CACHE_PARTS)),
+        (False, False, {}, (POSIX_HOME / ".cache", CACHE_PARTS)),
+        (False, True, {"XDG_CACHE_HOME": "/var/cache/someone"}, (POSIX_HOME / "Library" / "Caches", CACHE_PARTS)),
+        (True, False, {"CLAUDE_PLUGIN_DATA": WINDOWS_DATA}, (PureWindowsPath(WINDOWS_DATA), DATA_PARTS)),
+        (True, False, {"CLAUDE_PLUGIN_DATA": "\\\\server\\share\\data"}, (PureWindowsPath("\\\\server\\share\\data"), DATA_PARTS)),
+        (True, False, {"CLAUDE_PLUGIN_DATA": "/data/hook-task-list-sync", "LOCALAPPDATA": WINDOWS_LOCAL}, (PureWindowsPath(WINDOWS_LOCAL), CACHE_PARTS)),
+        (True, False, {"CLAUDE_PLUGIN_DATA": "///data", "LOCALAPPDATA": WINDOWS_LOCAL}, (PureWindowsPath(WINDOWS_LOCAL), CACHE_PARTS)),
+        (True, False, {"CLAUDE_PLUGIN_DATA": "C:data", "LOCALAPPDATA": WINDOWS_LOCAL}, (PureWindowsPath(WINDOWS_LOCAL), CACHE_PARTS)),
+        (True, False, {"LOCALAPPDATA": WINDOWS_LOCAL}, (PureWindowsPath(WINDOWS_LOCAL), CACHE_PARTS)),
+        (True, False, {"LOCALAPPDATA": "/Users/someone/AppData/Local"}, (WINDOWS_HOME / "AppData" / "Local", CACHE_PARTS)),
+        (True, False, {"LOCALAPPDATA": "relative"}, (WINDOWS_HOME / "AppData" / "Local", CACHE_PARTS)),
+        (True, False, {"XDG_CACHE_HOME": "/var/cache/someone"}, (WINDOWS_HOME / "AppData" / "Local", CACHE_PARTS)),
+        (True, False, {}, (WINDOWS_HOME / "AppData" / "Local", CACHE_PARTS)),
     ],
     ids=[
-        "plugin-data",
-        "plugin-data-on-windows",
+        "posix-plugin-data",
+        "posix-relative-plugin-data",
         "linux-xdg-cache-home",
         "linux-relative-xdg-cache-home",
+        "linux-drive-letter-xdg-cache-home",
         "linux-default",
-        "relative-plugin-data",
         "macos",
+        "windows-plugin-data",
+        "windows-unc-plugin-data",
+        "windows-drive-less-rooted-plugin-data",
+        "windows-three-separator-plugin-data",
+        "windows-drive-relative-plugin-data",
         "windows-localappdata",
+        "windows-drive-less-rooted-localappdata",
         "windows-relative-localappdata",
+        "windows-ignores-xdg-cache-home",
         "windows-default",
     ],
 )
-def test_each_system_keeps_the_sessions_in_its_own_per_user_folder(windows, macos, environ, expected):
-    base, parts = PLACE.sessions_base(windows, macos, environ, HOME)
+def test_each_system_keeps_the_sessions_in_its_own_per_user_folder_in_its_own_path_spelling(windows, macos, environ, expected):
+    home = WINDOWS_HOME if windows else POSIX_HOME
 
-    assert (str(base), parts) == expected
+    base, parts = PLACE.sessions_base(windows, macos, environ, home)
+
+    assert (type(base), base, parts) == (type(expected[0]), *expected)
+
+
+def test_a_windows_absolute_path_follows_the_runner_s_rule_in_hooks_js():
+    runner = (REPO_ROOT / ".agents" / "plugin" / "hooks.js").read_text(encoding="utf-8")
+
+    assert "const WINDOWS_ABSOLUTE = /" + PLACE.WINDOWS_ABSOLUTE.pattern + "/\n" in runner
 
 
 def modes(paths):

@@ -83,7 +83,7 @@ hooks:
               run: preflight_gate.py --format claude
 
   - name: task-list-sync
-    version: 2.0.0
+    version: 2.0.1
     description: Keeps each chat's task list and desktop app plan in its own file in the plugin's data folder, never in a project, puts it back in that chat's context after a compaction, and stops a turn that leaves tasks open.
     wiring:
       SessionStart:
