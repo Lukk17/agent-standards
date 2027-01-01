@@ -118,19 +118,9 @@ Only the server plugins and the `context7` header of `.github/mcp.json` resolve 
 MCP server inherits the environment of the process that started the agent, so exporting the variable is what makes
 the token arrive.
 
-Three more lines belong in the project's own `.gitignore`. `.agents/hooks/task-list-sync/task_list_sync.py` mirrors the live session
-task list into `tasks.md` at the project root so the plan survives a compaction, and that is per-session working
-state, never shared history, as are its widget and the temporary `.tasks.*.tmp` files both are written through. PowerShell:
-
-```powershell
-Add-Content .gitignore "`n/tasks.md`n/.agents/tasks.widget.json`n.tasks.*.tmp"
-```
-
-Unix shell:
-
-```bash
-printf '\n/tasks.md\n/.agents/tasks.widget.json\n.tasks.*.tmp\n' >> .gitignore
-```
+The project's `.gitignore` needs no line for the agent task list. `.agents/hooks/task-list-sync/task_list_sync.py` keeps
+each chat's list in a file in that chat's own cache folder, never in the project. A `tasks.md` at the project root or a
+`.agents/tasks.widget.json` is left from an older version and is no longer read or written.
 
 ---
 

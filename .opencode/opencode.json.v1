@@ -3,8 +3,7 @@
   "permission": {
     "edit": {
       "*": "deny",
-      "../*": "allow",
-      "tasks.md": "allow"
+      "../*": "allow"
     }
   }
 }

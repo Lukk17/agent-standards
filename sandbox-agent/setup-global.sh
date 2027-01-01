@@ -459,6 +459,20 @@ codex_hooks() {
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "^update_plan$",
+        "hooks": [
+          {
+            "type": "command",
+            "statusMessage": "Task list",
+            "timeout": 10,
+            "command": "PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E @TASKS@ --event posttooluse --format codex 2>/dev/null || exit 0",
+            "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; $abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E @TASKS@ --event posttooluse --format codex 2>$null }; exit 0"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

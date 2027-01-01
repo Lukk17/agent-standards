@@ -8,11 +8,12 @@ alone decides nothing. SUBPROCESS_TIMEOUT_SECONDS bounds every child a test star
 a hung hook fails its test instead of stalling the run. isolated_temp_directory
 gives every test its own temp directory, so no hook state is read from or left
 in the real one. isolated_home_directory does the same for the home
-directory: HOME and USERPROFILE name a fresh folder, and every variable that
-moves an agent's home, an XDG base directory, zsh's startup folder or
+directory: HOME and USERPROFILE name a fresh folder, LOCALAPPDATA names the
+AppData/Local folder inside it, and every variable that moves an agent's home,
+a plugin's data folder, an XDG base directory, zsh's startup folder or
 Python's compiled copies elsewhere is removed, so a path the code builds from the environment always
-lands under that folder and never in the user's real ~/.config/codex, ~/.claude
-or ~/.local/state.
+lands under that folder and never in the user's real ~/.config/codex, ~/.claude,
+~/.local/state, ~/.cache or %LOCALAPPDATA%.
 HOOK_PYTHON is the interpreter the suites start a hook with: this one, or the
 one AGENT_STANDARDS_HOOK_PYTHON names, so the hooks can be run on the oldest
 Python they support while the suite itself runs on a newer one, and
@@ -34,6 +35,7 @@ GATE_RULES = HOOKS_DIR / "preflight-gate" / "gate_rules.py"
 GATE_FILES = (PREFLIGHT_GATE, GATE_RULES)
 NO_AI_MARKERS_HOOK = HOOKS_DIR / "no-ai-markers-check" / "no_ai_markers_check.py"
 TASK_LIST_SYNC_HOOK = HOOKS_DIR / "task-list-sync" / "task_list_sync.py"
+TASK_LIST_SYNC_HELPERS = tuple(sorted(TASK_LIST_SYNC_HOOK.parent.glob("_task_list_*.py")))
 MARKDOWN_LINT_HOOK = HOOKS_DIR / "markdown-lint-check" / "markdown_lint_check.py"
 MARKDOWN_LINT_RULES = HOOKS_DIR / "markdown-lint-check" / "_check_markdown.py"
 PROMPT_REMINDER_HOOK = HOOKS_DIR / "copilot" / "prompt-reminder" / "prompt_reminder.py"
@@ -49,9 +51,12 @@ HOOK_PYTHON = os.environ.get("AGENT_STANDARDS_HOOK_PYTHON") or sys.executable
 
 TEMP_DIRECTORY_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 HOME_VARIABLES = ("HOME", "USERPROFILE")
+# Variables that name a folder inside the home folder, each set to that folder under the fresh one.
+HOME_FOLDER_VARIABLES = {"LOCALAPPDATA": ("AppData", "Local")}
 RELOCATING_VARIABLES = (
     "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
+    "CLAUDE_PLUGIN_DATA",
     "COPILOT_HOME",
     "XDG_CONFIG_HOME",
     "XDG_STATE_HOME",
@@ -106,6 +111,9 @@ def isolated_home_directory(tmp_path_factory, monkeypatch):
 
     for name in HOME_VARIABLES:
         monkeypatch.setenv(name, str(home))
+
+    for name, parts in HOME_FOLDER_VARIABLES.items():
+        monkeypatch.setenv(name, str(home.joinpath(*parts)))
 
     for name in RELOCATING_VARIABLES:
         monkeypatch.delenv(name, raising=False)

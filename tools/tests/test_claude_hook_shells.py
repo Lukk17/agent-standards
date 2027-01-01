@@ -142,13 +142,18 @@ def stops_the_call(stdout: str) -> bool:
     return verdict.get("decision") == "block" or verdict.get("continue") is False or specific.get("permissionDecision") == "deny"
 
 
+PLUGIN_DATA = "plugin data"
+
+
 def environment(home: Path, project: Path, folder: Path, path: str) -> dict[str, str]:
+    """The variables Claude Code hands a plugin's hook, with the plugin's data folder beside home and the project."""
     return {
         **os.environ,
         "HOME": str(home),
         "USERPROFILE": str(home),
         "CLAUDE_PROJECT_DIR": str(project),
         "CLAUDE_PLUGIN_ROOT": str(folder),
+        "CLAUDE_PLUGIN_DATA": str(home.parent / PLUGIN_DATA),
         "PATH": path,
     }
 
@@ -569,8 +574,10 @@ def write_payload(project: Path, name: str, content: str) -> dict:
 
 
 def open_task(project: Path) -> dict:
-    """Put one open item in the project's task list, which the hook hands back on SessionStart."""
-    (project / "tasks.md").write_text("- [open] `task-1`: Check the shells\n", encoding="utf-8")
+    """Put one open item in the chat's task list in the plugin's data folder, which the hook hands back on SessionStart."""
+    folder = project.parent / PLUGIN_DATA / "sessions" / "shell-check"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tasks.md").write_text("- [open] `task-1`: Check the shells\n", encoding="utf-8")
     return {}
 
 

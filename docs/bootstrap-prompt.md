@@ -85,13 +85,13 @@ Claude Code takes every MCP server as an `mcp-<server>` plugin, listed in `.clau
 
 Report which of those exist. Do not assume any particular server should be present, just report what is there.
 
-## 4b. Ignore the agent task list
+## 4b. Report an old agent task list
 
-`.agents/hooks/task-list-sync/task_list_sync.py` mirrors the live session task list into `tasks.md` at the project root so the plan
-survives a compaction. That file is per-session working state and does not belong in version control.
+`.agents/hooks/task-list-sync/task_list_sync.py` keeps each chat's task list in a file in that chat's own cache folder,
+never in the project, so the project needs no ignore line for it. A `tasks.md` at the project root, or a
+`tasks.widget.json` in `.agents/` or `.opencode/`, is left from an older version that wrote there.
 
-Check whether `.gitignore` already ignores it. If it does not, delegate the one-line append to a subagent, the same
-way as every other write below, and have it add `/tasks.md` under a heading that says what wrote it.
+Report each one you find, and leave it in place: deleting it is the owner's call.
 
 ## 5. Trim docs/MCP_SETUP.md to what this project actually uses
 
@@ -225,7 +225,7 @@ failure mark for wiring that is genuinely broken or missing.
 - [ ] Preflight gate wired (the scripts in `.agents/hooks/` plus the hook config your runtime reads)
 - [ ] Python 3.9 or newer on the path (version quoted, or "FAIL: gate wired but disarmed")
 - [ ] MCP runtime checked (names, or "none active") and the four config files accounted for
-- [ ] `/tasks.md` ignored (already there, or added by a subagent)
+- [ ] Old task list files reported (paths, or "none found")
 - [ ] docs/MCP_SETUP.md trimmed to the active servers (show the subagent's diff, or "no trim needed")
 - [ ] OpenSpec callable (slash command name, version if available)
 - [ ] End-to-end runbook tests checked (spec files, runner tool, `e2e-runner` subagent present, or "no e2e directory")
@@ -241,7 +241,6 @@ Apply without asking, as part of this pass, each one through a subagent because 
 
 - Filling the empty stub sections in the root `AGENTS.md`.
 - Trimming `docs/MCP_SETUP.md` to the servers this project actually uses.
-- Adding `/tasks.md` to `.gitignore` if it is not already ignored.
 
 Wait for approval before:
 

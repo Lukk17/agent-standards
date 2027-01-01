@@ -28,8 +28,8 @@ relying on it or changing its wiring, read
 [docs/AGENT_TOOLING.md, The preflight gate](docs/AGENT_TOOLING.md#the-preflight-gate).
 
 - It denies the main thread a write of any file inside the repository, markdown and configuration included, and a
-  leading `cd` changes nothing. Delegate the write to a subagent. A write outside the repository, to the null device or
-  to `tasks.md` at the root, and switching git branches stay allowed.
+  leading `cd` changes nothing. Delegate the write to a subagent. A write outside the repository or to the null device,
+  and switching git branches stay allowed.
 - It denies every tool call from a subagent whose definition declares no skills.
 - It denies the main thread web fetch and web search on Claude Code. Delegate research to a subagent.
 - It denies the main thread running a script, a module, a package or task runner, or a build, unless the command
@@ -38,8 +38,8 @@ relying on it or changing its wiring, read
   [docs/GLOBAL_SETUP.md](docs/GLOBAL_SETUP.md). Ask a subagent to add an entry.
 - Every rule fires only on a caller positively identified as the main thread, so GitHub Copilot is ungated. Any error
   inside the gate allows the call, except a path it cannot place, which counts as inside the repository.
-- The other hooks in [.agents/hooks/](.agents/hooks/) check reply formatting, lint markdown after an edit and mirror
-  the task list into `tasks.md` and `.agents/tasks.widget.json`. Keep both of those files in `.gitignore`.
+- The other hooks in [.agents/hooks/](.agents/hooks/) check reply formatting, lint markdown after an edit and keep
+  each chat's task list in a file in that chat's own cache folder, never in the project.
 - Every hook is Python and needs `python3` or `python` on the path. With neither, every hook is silently inert.
 
 ---

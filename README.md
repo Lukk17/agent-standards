@@ -147,18 +147,6 @@ Unix shell:
 mv AGENTS.md.example AGENTS.md
 ```
 
-Add the agent task list, its widget and the temporary `.tasks.*.tmp` files they are written through to your own ignore file, because the task-list hook writes them every session. PowerShell:
-
-```powershell
-Add-Content .gitignore "`n/tasks.md`n/.agents/tasks.widget.json`n.tasks.*.tmp"
-```
-
-Unix shell:
-
-```bash
-printf '\n/tasks.md\n/.agents/tasks.widget.json\n.tasks.*.tmp\n' >> .gitignore
-```
-
 Claude Code takes its skills, subagents, hooks and MCP servers as plugins, not from the checkout. Skip these five steps in a project that never runs Claude Code. Add the marketplace to the project. PowerShell or Unix shell, same command:
 
 ```bash
@@ -353,7 +341,7 @@ OpenCode reads `AGENTS.md` and [.agents/skills/](.agents/skills/) natively. Suba
 project root declares the gate plugin by path in its `plugin` array and carries the MCP servers under its `mcp` key.
 That file has to stay at the root, because Kilo Code reads only the root one.
 [.opencode/opencode.json](.opencode/opencode.json) carries nothing but a native edit backstop, which denies the main
-session an edit of any project file but `tasks.md` where the plugin gate never fires. It is written in the OpenCode 2.x
+session an edit of any project file where the plugin gate never fires. It is written in the OpenCode 2.x
 `permissions` form, which OpenCode 1.x refuses to start on, so
 [.opencode/opencode.json.v1](.opencode/opencode.json.v1) ships beside it with the same rule in the 1.x form.
 
@@ -490,25 +478,13 @@ Unix shell:
 python3 -c "import json,subprocess;g=lambda p:json.loads(subprocess.run(['git','show','agent-standards/master:'+p],capture_output=True,check=True).stdout);c={**g('opencode.json'),**g('.opencode/opencode.json')};[c.pop(k,None) for k in ('plugin','plugins')];c['instructions']=[x.replace('.agents/instructions/','.opencode/instructions/') for x in c.get('instructions',[])];open('.opencode/opencode.json','w',encoding='utf-8',newline='\n').write(json.dumps(c,indent=2)+'\n')"
 ```
 
-Keep the task list, its widget and their temporary `.tasks.*.tmp` files out of git. Each line that is missing is added and the rest is left alone. PowerShell:
-
-```powershell
-foreach ($p in '/tasks.md', '/.opencode/tasks.widget.json', '.tasks.*.tmp') { if (-not ((Test-Path .gitignore) -and (Get-Content .gitignore) -contains $p)) { Add-Content .gitignore "`n$p" } }
-```
-
-Unix shell:
-
-```bash
-for p in /tasks.md /.opencode/tasks.widget.json '.tasks.*.tmp'; do grep -qxF "$p" .gitignore 2>/dev/null || printf '\n%s\n' "$p" >> .gitignore; done
-```
-
 Once your own MCP servers are in `.opencode/opencode.json`, and any skill or subagent of your own has moved from `.agents` into `.opencode`, remove the `.agents` layout: the `.agents` folder, the root `opencode.json`, and the `.kilo/agents` link, which points into `.agents/agents` and would point at nothing, since Kilo Code does not read this layout. PowerShell or Unix shell, same command:
 
 ```bash
 git rm -r -q --ignore-unmatch -- .agents opencode.json .kilo/agents
 ```
 
-`git rm` leaves the files git does not track, such as `.agents/tasks.widget.json` and the `__pycache__` folders of the hooks. Delete what is left of the folder. PowerShell or Unix shell, same command:
+`git rm` leaves the files git does not track, such as the `__pycache__` folders of the hooks and a `tasks.widget.json` an older task-list hook left there. Delete what is left of the folder. PowerShell or Unix shell, same command:
 
 ```bash
 git clean -f -d -x -q -- .agents
@@ -965,7 +941,7 @@ including what each hook surface can actually block, lives in
   `compatibility`) following the open [Agent Skills specification](https://agentskills.io/specification), a
   description written as the phrases that should trigger it, and its depth in a `references/` subdirectory rather
   than in the manifest. Browse the catalogue to see what's available.
-- [.agents/hooks/](.agents/hooks/): the hook scripts, Python and standard library only, all run on `-S -E` under whichever of `python3` and `python` the wiring resolves first. [.agents/hooks/preflight-gate/preflight_gate.py](.agents/hooks/preflight-gate/preflight_gate.py) is the starter every agent surface wires into, and [.agents/hooks/preflight-gate/gate_rules.py](.agents/hooks/preflight-gate/gate_rules.py) beside it holds the one shared gate rule. [.agents/hooks/no-ai-markers-check/no_ai_markers_check.py](.agents/hooks/no-ai-markers-check/no_ai_markers_check.py) rejects a reply whose prose carries a dash, a semicolon, or a bold or italic marker. [.agents/hooks/markdown-lint-check/markdown_lint_check.py](.agents/hooks/markdown-lint-check/markdown_lint_check.py) reports lint violations back as context after an edit to a linted file. [.agents/hooks/claude/standards-advisory-check/standards_advisory_check.py](.agents/hooks/claude/standards-advisory-check/standards_advisory_check.py) warns after an edit on Claude Code, without blocking, about an action not pinned to a commit SHA, an image on `:latest`, a Spring Data `@Query` string, or a divider banner in a test. [.agents/hooks/task-list-sync/task_list_sync.py](.agents/hooks/task-list-sync/task_list_sync.py) mirrors the live task list into `tasks.md` at the project root and injects it again after a compaction, so the session's own plan survives. `tasks.md` is per-session working state: add it to your `.gitignore` rather than committing it. [.agents/hooks/copilot/prompt-reminder/prompt_reminder.py](.agents/hooks/copilot/prompt-reminder/prompt_reminder.py) appends the gate text to every GitHub Copilot prompt, and sits one level down so the OpenCode and Kilo Code runner never spawns it. [.agents/plugin/hooks.js](.agents/plugin/hooks.js): the OpenCode and Kilo Code adapter, a runner that hands every tool call to every hook in that directory. Contract: [docs/hooks-contract.md](docs/hooks-contract.md).
+- [.agents/hooks/](.agents/hooks/): the hook scripts, Python and standard library only, all run on `-S -E` under whichever of `python3` and `python` the wiring resolves first. [.agents/hooks/preflight-gate/preflight_gate.py](.agents/hooks/preflight-gate/preflight_gate.py) is the starter every agent surface wires into, and [.agents/hooks/preflight-gate/gate_rules.py](.agents/hooks/preflight-gate/gate_rules.py) beside it holds the one shared gate rule. [.agents/hooks/no-ai-markers-check/no_ai_markers_check.py](.agents/hooks/no-ai-markers-check/no_ai_markers_check.py) rejects a reply whose prose carries a dash, a semicolon, or a bold or italic marker. [.agents/hooks/markdown-lint-check/markdown_lint_check.py](.agents/hooks/markdown-lint-check/markdown_lint_check.py) reports lint violations back as context after an edit to a linted file. [.agents/hooks/claude/standards-advisory-check/standards_advisory_check.py](.agents/hooks/claude/standards-advisory-check/standards_advisory_check.py) warns after an edit on Claude Code, without blocking, about an action not pinned to a commit SHA, an image on `:latest`, a Spring Data `@Query` string, or a divider banner in a test. [.agents/hooks/task-list-sync/task_list_sync.py](.agents/hooks/task-list-sync/task_list_sync.py) keeps each chat's task list, and the plan the Claude desktop app or Codex shows, in a file in that chat's own cache folder, never in the project, and injects it again after a compaction, so the chat's own plan survives. [.agents/hooks/copilot/prompt-reminder/prompt_reminder.py](.agents/hooks/copilot/prompt-reminder/prompt_reminder.py) appends the gate text to every GitHub Copilot prompt, and sits one level down so the OpenCode and Kilo Code runner never spawns it. [.agents/plugin/hooks.js](.agents/plugin/hooks.js): the OpenCode and Kilo Code adapter, a runner that hands every tool call to every hook in that directory. Contract: [docs/hooks-contract.md](docs/hooks-contract.md).
 - [subagents/](subagents/) (this repo only): canonical subagent sources. Generator emits the per-tool copies. Each
   source names the skills its agent preloads, and the generator refuses to run when one of those names has no folder
   under [.agents/skills/](.agents/skills/), so a renamed skill fails the build instead of silently doing nothing.

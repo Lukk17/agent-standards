@@ -161,7 +161,7 @@ Waiting on: what you wait for, each question number with a short topic (or: noth
 2. Delegate investigation, review, and bounded implementation to focused subagents, and run them in parallel when nothing blocks anything else.
 3. Prefer editing existing files. Do not create new files, and especially not documentation, unless asked.
 4. For current library or framework documentation, consult an up-to-date source rather than relying on training memory.
-5. Always keep the task and subagent status list accurate and current. The list lives in tasks.md at the project root when the project ships the task list hook, otherwise in the tool's built-in task list.
+5. Always keep the task and subagent status list accurate and current, in the tool's built-in task list or plan. The task list hook keeps a copy of each chat's list in that chat's own cache folder, never in a project.
 5.1. The instant a task or a subagent starts, mark it in progress. The instant it finishes, mark it completed. Update the status as part of the same step that does the work, not later.
 5.2. Never leave a finished item showing as in progress or open, and never let me see a stale status.
 5.3. Give every distinct piece of work its own tracked item, including each background or parallel agent and any extra work you start mid-flight, so nothing ever runs untracked.

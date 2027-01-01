@@ -43,7 +43,7 @@ them, so there is one copy to keep correct.
   otherwise there is no way to tell which layer the agent read.
 - Every hook call at user scope of Codex and Copilot names its script by absolute path. Each shipped wiring calls
   `.agents/hooks/<name>.py`, a project-relative path that resolves to nothing in a bare directory, so the
-  installer rewrites it and this spec asserts that it did, for the gate and for the task-list mirror both.
+  installer rewrites it and this spec asserts that it did, for the gate and, on Codex, for the task-list mirror.
 - The user-scope wiring of Codex and Copilot keeps the shape of the project wiring it stands in for: the same event set per agent, the same
   tool matcher, the same canonical wording, the same trimmed interpreter flags, and the same forced zero exit that turns a
   missing or broken hook back into an allow. A global install that drops an event or a zero exit gates less than the
@@ -558,11 +558,11 @@ jq -e '[.hooks.SubagentStart[].hooks[].command] | length > 0 and all(contains("P
 
 Expect exit 0.
 
-Codex wires the same five events its project configuration wires. `SessionStart` and `Stop` are the two that a
+Codex wires the same six events its project configuration wires. `SessionStart` and `Stop` are the two that a
 gate-only global install used to drop.
 
 ```bash
-jq -e '[.hooks | keys[]] == ["PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]' "$HOME/.config/codex/hooks.json"
+jq -e '[.hooks | keys[]] == ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]' "$HOME/.config/codex/hooks.json"
 ```
 
 Expect exit 0.
@@ -580,6 +580,14 @@ list through a compaction, because it fires again with `source` set to `compact`
 
 ```bash
 jq -e '[.hooks.SessionStart[].hooks[].command] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex"))' "$HOME/.config/codex/hooks.json"
+```
+
+Expect exit 0.
+
+Codex keeps the chat's plan in the task list on `PostToolUse` of its `update_plan` tool, by absolute path.
+
+```bash
+jq -e '[.hooks.PostToolUse[] | select(.matcher == "^update_plan$") | .hooks[].command] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event posttooluse --format codex"))' "$HOME/.config/codex/hooks.json"
 ```
 
 Expect exit 0.
@@ -620,16 +628,15 @@ jq -e '[.hooks.preToolUse[].bash] | any(contains("/.config/agents/hooks/prefligh
 
 Expect exit 0.
 
-Copilot puts the task list back on `sessionStart`, by absolute path, which is the second call the installer has to
-rewrite in that file.
+Copilot keeps no task list, so no call in that file runs the task list hook.
 
 ```bash
-jq -e '[.hooks.sessionStart[].bash] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot"))' "$HOME/.config/copilot/hooks/preflight.json"
+jq -e '[.hooks[][] | (.bash // empty)] | any(contains("task_list_sync.py")) | not' "$HOME/.config/copilot/hooks/preflight.json"
 ```
 
 Expect exit 0.
 
-Copilot appends the reminder to every prompt on `userPromptTransformed`, by absolute path, which is the third call the
+Copilot appends the reminder to every prompt on `userPromptTransformed`, by absolute path, which is the second call the
 installer has to rewrite in that file.
 
 ```bash
@@ -638,7 +645,7 @@ jq -e '[.hooks.userPromptTransformed[].bash] | any(contains("/.config/agents/hoo
 
 Expect exit 0.
 
-Copilot checks the reply formatting on `agentStop`, by absolute path, which is the fourth call the installer has to
+Copilot checks the reply formatting on `agentStop`, by absolute path, which is the third call the installer has to
 rewrite in that file.
 
 ```bash

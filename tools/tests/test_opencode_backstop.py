@@ -1,6 +1,6 @@
 """Tests for the native edit backstop in .opencode/opencode.json and its OpenCode 1.x variant.
 
-The backstop denies the main session a native edit of any project file but tasks.md, for a runtime where the
+The backstop denies the main session a native edit of any project file, for a runtime where the
 plugin gate never fires. One shape cannot serve every runtime, measured on OpenCode 1.18.25 and 1.19.5,
 OpenCode 2.0.28 and 2.2.5, and Kilo Code 7.5.5 and 7.8.18:
 
@@ -59,15 +59,15 @@ def test_no_file_a_1x_user_keeps_carries_the_v2_permissions_key(path):
     assert v2_permission_keys(config) == []
 
 
-def test_the_default_backstop_denies_project_edits_but_tasks_md_and_outside_paths_in_the_2x_form():
+def test_the_default_backstop_denies_project_edits_but_not_outside_paths_in_the_2x_form():
     # Given the default every import delivers
     config = load(DEFAULT_BACKSTOP)
 
     # When
     rules = [(rule["action"], rule["resource"], rule["effect"]) for rule in config["permissions"]]
 
-    # Then the last match wins: deny first, then the absolute outside paths and the task list
-    assert rules == [("edit", "*", "deny"), ("edit", "/*", "allow"), ("edit", "tasks.md", "allow")]
+    # Then the last match wins: deny first, then the absolute outside paths, and no project file is exempt
+    assert rules == [("edit", "*", "deny"), ("edit", "/*", "allow")]
     assert set(config) == {"$schema", "permissions"}
 
 
@@ -79,7 +79,7 @@ def test_the_v1_variant_holds_the_same_backstop_in_the_1x_form():
     rules = list(config["permission"]["edit"].items())
 
     # Then outside paths, which 1.x sees relative to the worktree, stay open
-    assert rules == [("*", "deny"), ("../*", "allow"), ("tasks.md", "allow")]
+    assert rules == [("*", "deny"), ("../*", "allow")]
     assert set(config) == {"$schema", "permission"}
     assert set(config["permission"]) == {"edit"}
 

@@ -35,7 +35,6 @@ from tests.conftest import (
     PREFLIGHT_GATE,
     REPO_ROOT,
     SUBPROCESS_TIMEOUT_SECONDS,
-    TASK_LIST_SYNC_HOOK,
     copy_gate,
     hook_python_as,
 )
@@ -742,8 +741,6 @@ def _load_module(name, path):
 
 GATE = _load_module("preflight_gate_inprocess", GATE_RULES)
 
-TASK_LIST_SYNC = _load_module("task_list_sync_inprocess", TASK_LIST_SYNC_HOOK)
-
 THIS_MACHINE = "thishost"
 THIS_MACHINE_ADDRESS = "10.0.0.5"
 REMOTE_ADDRESS = "10.0.0.9"
@@ -780,16 +777,6 @@ def offline_network(monkeypatch):
             return real_realpath(path, *args, **kwargs)
 
         monkeypatch.setattr(os.path, "realpath", realpath)
-
-
-def test_both_hooks_name_the_same_task_list():
-    """The exemption and the writer have to mean the same file.
-
-    Rule A steps aside for TASK_LIST_NAME, and task_list_sync.py writes
-    TASK_LIST_NAME. If the two ever drift apart, the gate blocks the hook that
-    keeps the list, and neither script has any way to notice.
-    """
-    assert GATE.TASK_LIST_NAME == TASK_LIST_SYNC.TASK_LIST_NAME
 
 
 @pytest.mark.parametrize(
@@ -969,7 +956,7 @@ DENY_JSON = {
 
 PROCESS_CONTRACT_CASES = {
     "claude-deny": (edit("src/app.py"), "claude", ()),
-    "claude-allow": (edit("tasks.md"), "claude", ()),
+    "claude-allow": (edit("../outside-notes.md"), "claude", ()),
     "codex-deny": (edit("src/app.py"), "codex", ()),
     "copilot-unidentified-allow": (edit("src/app.py"), "copilot", ()),
     "plain-deny": (envelope(tool_input={"file_path": "src/app.py"}, agent="build", subagent=False), "plain", ()),
@@ -2243,7 +2230,7 @@ DIRECTORY_CHANGE_CASES = {
     "computed-cd-from-backticks": ("c`printf d` {out} && rm -rf {back}", "Bash"),
     "computed-cd-from-an-empty-substitution": ('"c$()d" {out}; printf x > {back}', "Bash"),
     "computed-cd-from-a-quoted-substitution": ('"c$(true)d" {out}; printf x > {back}', "Bash"),
-    "computed-cd-then-the-task-list": ("c${{U}}d {out}; printf x >> tasks.md", "Bash"),
+    "computed-cd-then-a-write-outside-the-project": ("c${{U}}d {out}; printf x >> ../outside-notes.md", "Bash"),
     "computed-cd-in-eval": ("eval 'c${{U}}d {out}'; printf x > {back}", "Bash"),
     "session-state-set-location": (
         "[void]$ExecutionContext.SessionState.Path.SetLocation('{out}'); Set-Content {back} x",
@@ -2319,7 +2306,7 @@ def test_trap_code_is_read_for_its_writes():
 
 @pytest.mark.parametrize(
     "command",
-    ["trap '' INT; printf a >> tasks.md", "trap - EXIT; printf a >> tasks.md", "trap 'rm -f /tmp/x' EXIT", "trap -p EXIT"],
+    ["trap '' INT; printf a >> ../outside-notes.md", "trap - EXIT; printf a >> ../outside-notes.md", "trap 'rm -f /tmp/x' EXIT", "trap -p EXIT"],
 )
 def test_a_trap_that_writes_nothing_inside_stays_allowed(command):
     assert decision(shell(command)) == "allow"
@@ -2328,20 +2315,20 @@ def test_a_trap_that_writes_nothing_inside_stays_allowed(command):
 @pytest.mark.parametrize(
     "command,tool",
     [
-        ("echo 'cd docs first' >> tasks.md", "Bash"),
-        ("echo '- [ ] fix CI/CD' >> tasks.md", "Bash"),
-        ("printf '%s\\n' 'run os.chdir later' >> tasks.md", "Bash"),
-        ("sudo echo 'pushd and popd' >> tasks.md", "Bash"),
-        ("Write-Output 'Set-Location docs' >> tasks.md", "PowerShell"),
+        ("echo 'cd docs first' >> ../outside-notes.md", "Bash"),
+        ("echo '- [ ] fix CI/CD' >> ../outside-notes.md", "Bash"),
+        ("printf '%s\\n' 'run os.chdir later' >> ../outside-notes.md", "Bash"),
+        ("sudo echo 'pushd and popd' >> ../outside-notes.md", "Bash"),
+        ("Write-Output 'Set-Location docs' >> ../outside-notes.md", "PowerShell"),
         ("Write-Host 'cd docs'", "PowerShell"),
-        ("[ -f tasks.md ] && printf a >> tasks.md", "Bash"),
+        ("[ -f ../outside-notes.md ] && printf a >> ../outside-notes.md", "Bash"),
     ],
 )
 def test_printed_text_that_names_a_directory_change_is_not_one(command, tool):
     # Given a printer whose operands only mention a changer, or a glob-like
     # program word such as `[` that is test
 
-    # When/Then the task list is still exempt
+    # When/Then the relative write outside the project is still placed
     assert decision(shell(command, tool=tool)) == "allow"
 
 
@@ -2432,7 +2419,7 @@ def test_a_directory_change_that_writes_nothing_stays_allowed(command):
     assert decision(shell(command)) == "allow"
 
 
-@pytest.mark.parametrize("command", ["git status", "printf abc >> tasks.md", "python -m pytest -q", "npm test"])
+@pytest.mark.parametrize("command", ["git status", "printf abc >> ../outside-notes.md", "python -m pytest -q", "npm test"])
 def test_a_command_with_no_directory_change_is_unaffected(nest, monkeypatch, command):
     # Given a project whose own allowlist names `npm test`
     monkeypatch.setattr(GATE, "_script_root", lambda: nest.project)
@@ -2445,9 +2432,9 @@ def test_a_command_with_no_directory_change_is_unaffected(nest, monkeypatch, com
 @pytest.mark.parametrize(
     "command,expected",
     [
-        pytest.param("cd docs && echo x >> {root}/tasks.md", "allow", id="task-list-by-its-absolute-path"),
-        pytest.param("cd docs && cat >> tasks.md <<'EOF'\nx\nEOF", "deny", id="relative-task-list-after-a-cd"),
-        pytest.param("cat >> tasks.md <<'EOF'\n- [ ] cd docs and fix CI/CD\nEOF", "allow", id="heredoc-naming-a-cd"),
+        pytest.param("cd docs && echo x >> {outside}", "allow", id="outside-file-by-its-absolute-path"),
+        pytest.param("cd docs && cat >> ../outside-notes.md <<'EOF'\nx\nEOF", "deny", id="relative-write-after-a-cd"),
+        pytest.param("cat >> ../outside-notes.md <<'EOF'\n- [ ] cd docs and fix CI/CD\nEOF", "allow", id="heredoc-naming-a-cd"),
         pytest.param("cd docs && git checkout main", "deny", id="git-checkout-after-a-cd"),
         pytest.param("cd docs && git switch main", "allow", id="git-switch-after-a-cd"),
         pytest.param("python -m pytest -k chdir", "deny", id="a-pytest-expression-naming-chdir"),
@@ -2459,7 +2446,7 @@ def test_the_documented_workarounds_hold(command, expected):
     # in docs/agent-compatibility.md promises for a directory change
 
     # When/Then
-    assert decision(shell(command.format(root=REPO_ROOT.as_posix()))) == expected
+    assert decision(shell(command.format(outside=(REPO_ROOT.parent / "outside-notes.md").as_posix()))) == expected
 
 
 def test_a_relative_write_in_a_function_run_after_a_cd_is_reported(monkeypatch):
@@ -2497,38 +2484,24 @@ def test_the_directory_change_state_is_reset_after_every_reading(monkeypatch):
     assert GATE._CHANGES_DIRECTORY is False and GATE._START_BASES is None
 
 
-# The root task list is the one path Rule A steps aside for.
+# tasks.md at the root is an ordinary project file: the task list lives in each
+# chat's own cache folder, so no path is exempt from Rule A.
 
 
 @pytest.mark.parametrize(
     "path",
-    ["tasks.md", "./tasks.md", "tools/../tasks.md"],
-    ids=["bare", "dot-relative", "through-dotdot"],
+    ["tasks.md", "./tasks.md", "tools/../tasks.md", str(REPO_ROOT / "tasks.md"), "docs/tasks.md", ".agents/tasks.md"],
+    ids=["bare", "dot-relative", "through-dotdot", "absolute", "in-docs", "in-agents"],
 )
-def test_main_thread_may_write_the_root_task_list(path):
-    code, out, err = run(edit(path), "claude")
-
-    assert (code, out, err) == (0, "", "")
-
-
-def test_main_thread_may_write_the_root_task_list_by_absolute_path():
-    code, out, err = run(edit(str(REPO_ROOT / "tasks.md")), "claude")
-
-    assert (code, out, err) == (0, "", "")
-
-
-@pytest.mark.parametrize("path", ["docs/tasks.md", "tools/tasks.md", ".agents/tasks.md"])
-def test_a_task_list_in_a_subdirectory_is_an_ordinary_target(path):
+def test_a_task_list_in_the_project_is_an_ordinary_target(path):
     assert decision(edit(path)) == "deny"
 
 
-def test_the_task_list_is_exempt_through_the_shell_too():
-    code, out, err = run(shell("printf abc >> tasks.md"), "claude")
-
-    assert (code, out, err) == (0, "", "")
+def test_a_task_list_in_the_project_is_an_ordinary_target_through_the_shell_too():
+    assert decision(shell("printf abc >> tasks.md")) == "deny"
 
 
-def test_a_wildcard_pathspec_still_denies_even_though_it_covers_the_task_list():
+def test_a_wildcard_pathspec_denies():
     assert decision(shell("git checkout .")) == "deny"
 
 
@@ -2564,15 +2537,8 @@ def test_an_unresolvable_git_operand_counts_as_an_existing_path(resolution_fails
     assert GATE._path_exists_in_repo(UNRESOLVABLE + "/target.py") is True
 
 
-def test_an_unresolvable_path_is_never_mistaken_for_the_task_list(resolution_fails):
-    """The exemption fails the opposite way from the boundary helpers.
-
-    A path the gate cannot resolve must not be waved through as the task list,
-    so _is_task_list answers False exactly where _resolves_inside_repo answers
-    True, and the two together still deny.
-    """
-    assert GATE._is_task_list(UNRESOLVABLE + "/tasks.md") is False
-    assert GATE._is_write_target(UNRESOLVABLE + "/tasks.md") is True
+def test_an_unresolvable_path_is_a_write_target(resolution_fails):
+    assert GATE._is_write_target(UNRESOLVABLE + "/notes.md") is True
 
 
 def test_a_cd_to_a_directory_that_cannot_be_resolved_leaves_the_write_a_target(resolution_fails):
@@ -2614,12 +2580,8 @@ def test_a_looping_git_operand_counts_as_an_existing_path(resolution_loops):
     assert GATE._path_exists_in_repo(LOOPING + "/AGENTS.md") is True
 
 
-def test_a_looping_path_is_never_mistaken_for_the_task_list(resolution_loops):
-    assert GATE._is_task_list(LOOPING + "/tasks.md") is False
-
-
-def test_a_task_list_behind_a_looping_path_is_a_write_target(resolution_loops):
-    assert GATE._is_write_target(LOOPING + "/tasks.md") is True
+def test_a_path_behind_a_looping_folder_is_a_write_target(resolution_loops):
+    assert GATE._is_write_target(LOOPING + "/notes.md") is True
 
 
 def test_a_looping_path_counts_as_containing_the_repository(resolution_loops):
@@ -3166,13 +3128,13 @@ def test_a_subagent_may_run_a_wrapped_delete_of_the_parent(nest, wrapper):
 # Inline interpreter code is read for the path it really writes, never for
 # every string literal it happens to hold.
 
-TASK_LIST_REWRITE = (
-    "python -c \"p='tasks.md'; s=open(p,encoding='utf-8').read(); s=s.replace('a','b'); "
+OUTSIDE_REWRITE = (
+    "python -c \"p='../outside-notes.md'; s=open(p,encoding='utf-8').read(); s=s.replace('a','b'); "
     "open(p,'w',encoding='utf-8').write(s)\""
 )
 
 INLINE_CODE_CASES = {
-    "python-task-list-rewrite": (TASK_LIST_REWRITE, "allow"),
+    "python-outside-rewrite": (OUTSIDE_REWRITE, "allow"),
     "python-repository-rewrite": (
         "python -c \"p='tools/gen_subagents.py'; s=open(p,encoding='utf-8').read(); "
         "open(p,'w',encoding='utf-8').write(s)\"",
@@ -3184,7 +3146,7 @@ INLINE_CODE_CASES = {
     "python-rmtree-parent": ("python -c \"import shutil; shutil.rmtree('..')\"", "deny"),
     "python-str-replace": ("python -c \"print('a.py'.replace('a','b'))\"", "allow"),
     "python-syntax-error": ("python -c \"open('tools/x.py','w'\"", "allow"),
-    "node-task-list-write": ("node -e \"require('fs').writeFileSync('tasks.md','x','utf-8')\"", "allow"),
+    "node-outside-write": ("node -e \"require('fs').writeFileSync('../outside-notes.md','x','utf-8')\"", "allow"),
     "node-repository-write": ("node -e \"require('fs').writeFileSync('tools/x.js','x','utf-8')\"", "deny"),
     "node-unplaceable-path": ("node -e \"require('fs').writeFileSync(process.argv[1],'x')\"", "deny"),
     "node-read-only": ("node -e \"console.log(require('fs').readFileSync('tools/x.js','utf8'))\"", "allow"),
@@ -3200,9 +3162,9 @@ def test_inline_code_is_judged_by_the_path_it_writes(command, expected):
     assert decision(shell(command)) == expected
 
 
-def test_the_reported_task_list_rewrite_is_allowed_from_the_project_root():
-    # Given the exact command the main thread was refused, naming utf-8 as the target
-    code, out, err = run(shell(TASK_LIST_REWRITE), "claude")
+def test_the_reported_rewrite_outside_the_project_is_allowed_from_the_project_root():
+    # Given the shape of the command the main thread was refused, naming utf-8 as the target
+    code, out, err = run(shell(OUTSIDE_REWRITE), "claude")
 
     # Then
     assert (code, out, err) == (0, "", "")
@@ -3532,7 +3494,7 @@ WRITE_HANDLER_CASES = {
     "invoke-webrequest-outfile": ("iwr https://example.com/x -OutFile tools/x", "PowerShell", "deny"),
     "remove-item-colon-value": ("Remove-Item -Path:.. -Recurse", "PowerShell", "deny"),
     "set-content-value-is-not-a-path": ("Set-Content {elsewhere}/a.txt 'hello world'", "PowerShell", "allow"),
-    "set-content-task-list": ("Set-Content -Path tasks.md -Value x", "PowerShell", "allow"),
+    "set-content-named-path-outside": ("Set-Content -Path ../outside-notes.md -Value x", "PowerShell", "allow"),
 }
 
 
@@ -3737,7 +3699,7 @@ NOT_SCRIPT_RUNS = {
     "git-commit": ("git commit -m 'x'", "allow"),
     "git-switch": ("git switch master", "allow"),
     "git-checkout-branch": ("git checkout -b feature/x", "allow"),
-    "task-list-write": ("echo x >> tasks.md", "allow"),
+    "write-outside-the-project": ("echo x >> ../outside-notes.md", "allow"),
     "null-device": ("echo x 2>/dev/null", "allow"),
     "system-program-by-absolute-path": ("/usr/bin/grep -rn x src", "allow"),
 }
@@ -4869,7 +4831,6 @@ def audit_cases(cases):
 
 HARD_LINK_CASES = {
     "ln-hard-out-of-the-project": ("ln tools/x.py {elsewhere}/x.py", "Bash", "deny"),
-    "ln-hard-at-the-task-list": ("ln tools/x.py tasks.md", "Bash", "deny"),
     "ln-hard-into-a-directory": ("ln -t {elsewhere} tools/x.py", "Bash", "deny"),
     "ln-forced-hard": ("ln -f tools/x.py {elsewhere}/x.py", "Bash", "deny"),
     "ln-symbolic-out-of-the-project": ("ln -s tools/x.py {elsewhere}/x.py", "Bash", "allow"),
@@ -4880,13 +4841,10 @@ HARD_LINK_CASES = {
     "rsync-link-dest-in-the-project": ("rsync -a --link-dest=tools {elsewhere}/a/ {elsewhere}/b/", "Bash", "deny"),
     "rsync-plain-copy-out": ("rsync -a tools/ {elsewhere}/b/", "Bash", "allow"),
     "fsutil-hardlink": ("fsutil hardlink create {elsewhere}/x.py tools/x.py", "PowerShell", "deny"),
-    "fsutil-hardlink-at-the-task-list": ("fsutil hardlink create tasks.md tools/x.py", "PowerShell", "deny"),
     "fsutil-read-only": ("fsutil fsinfo drives", "PowerShell", "allow"),
     "new-item-hardlink": ("New-Item -ItemType HardLink -Path {elsewhere}/x.py -Target tools/x.py", "PowerShell", "deny"),
-    "new-item-hardlink-at-the-task-list": ("New-Item -ItemType HardLink -Path tasks.md -Value tools/x.py", "PowerShell", "deny"),
     "new-item-symbolic-link-out": ("New-Item -ItemType SymbolicLink -Path {elsewhere}/x -Target tools/x.py", "PowerShell", "allow"),
     "mklink-hard": ("cmd /c mklink /H {elsewhere}/x.py tools/x.py", "Bash", "deny"),
-    "mklink-hard-at-the-task-list": ("cmd /c mklink /H tasks.md tools/x.py", "Bash", "deny"),
 }
 
 
@@ -5331,7 +5289,7 @@ def test_a_case_insensitive_root_compares_without_case(monkeypatch):
     # When/Then
     assert GATE._is_within(PurePosixPath("/users/ME/repo/tools/x.py"), root)
     assert GATE._is_above(PurePosixPath("/USERS/me"), root)
-    assert GATE._same_path(PurePosixPath("/users/me/repo/TASKS.md"), root, root / "tasks.md")
+    assert GATE._same_path(PurePosixPath("/users/me/repo/NOTES.md"), root, root / "notes.md")
 
 
 def test_a_case_sensitive_root_keeps_case(monkeypatch):

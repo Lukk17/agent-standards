@@ -111,9 +111,6 @@ which _install_root() maps to the home directory, so it is dropped there, and a
 Claude Code plugin copy has no install root at all, so only the project the
 session is in stays protected.
 
-Rule A exempts exactly one path, TASK_LIST_NAME at the project root. The main
-thread owns the task list, so it keeps writing that one file directly.
-
 Arguments are scanned by hand rather than with argparse, because argparse
 exits 2 on a usage error and 2 is the deny code in the plain format (see
 docs/hooks-contract.md).
@@ -205,11 +202,6 @@ FORMATS = ("claude", "codex", "copilot", "plain")
 # Runner envelope versions this gate understands (docs/hooks-contract.md). A
 # plain envelope naming any other version is allowed unread.
 CONTRACTS = frozenset({3})
-
-# The one file Rule A never protects, at the project root only. The main
-# thread keeps the task list itself, so .agents/hooks/task-list-sync/task_list_sync.py and
-# the model both write it without delegating.
-TASK_LIST_NAME = "tasks.md"
 
 
 class AgentTree(NamedTuple):
@@ -1269,7 +1261,7 @@ _DIRECTORY_CHANGE_FRAGMENTS = (
 )
 
 # Programs that only print their operands. A changer an operand names is
-# text, as in `echo 'cd docs first' >> tasks.md`, and is read as code only
+# text, as in `echo 'cd docs first' >> notes.md`, and is read as code only
 # where the printed text reaches a shell, which the gate reads there.
 _PRINTERS = frozenset({"echo", "printf", "write-output", "write-host"})
 
@@ -3454,8 +3446,8 @@ def _links_hard(name: str, flags: List[str]) -> bool:
 def _copy_targets(tokens: List[str], powershell: bool = False) -> List[str]:
     """Where a copy, a move or a link lands, plus a hard link's own source.
 
-    A hard link shares the file itself, so a link made outside the project,
-    or at the task list, to a project file is a way to write that file later.
+    A hard link shares the file itself, so a link made outside the project
+    to a project file is a way to write that file later.
     rsync --link-dest hard-links every unchanged file out of that directory.
     """
     targets = _copy_landings(tokens, powershell)
@@ -8738,33 +8730,6 @@ def _path_exists_in_repo(candidate: str) -> bool:
     return False
 
 
-def _is_task_list(target: str) -> bool:
-    """True for TASK_LIST_NAME sitting directly in a repository root.
-
-    The main thread owns the task list, so Rule A steps aside for that one
-    path. A same-named file in a subdirectory is an ordinary target, and so
-    is a glob, which may match more than the task list.
-    """
-    path = _as_path(target)
-
-    if _has_glob(target) or _moved_away(path):
-        return False
-
-    roots = _roots()
-    bases = _current_bases(roots)
-
-    for base in bases:
-        try:
-            resolved = _resolve(path if path.is_absolute() else (base / path))
-        except (OSError, ValueError, RuntimeError):
-            continue
-
-        if any(_same_path(resolved, root, root / TASK_LIST_NAME) for root in roots):
-            return True
-
-    return False
-
-
 # Text a shell expands before the command sees it: a POSIX parameter,
 # command or brace expansion, a PowerShell variable, and a cmd %VAR% or
 # delayed !VAR!. The gate does not know the value, so a target holding one,
@@ -8786,7 +8751,7 @@ def _is_write_target(target: str, powershell: bool = False) -> bool:
     exemption (AGENTS.md "Required opening move"). The check stops at the
     repository boundary and never treats the null device as a write
     (docs/agent-compatibility.md "Where the write rule draws the repository
-    boundary"). The root task list is the one exemption.
+    boundary").
     """
     if not target:
         return False
@@ -8796,9 +8761,6 @@ def _is_write_target(target: str, powershell: bool = False) -> bool:
 
     if _has_expansion(target, powershell):
         return True
-
-    if _is_task_list(target):
-        return False
 
     if target in _WILDCARD_PATHSPECS:
         return True

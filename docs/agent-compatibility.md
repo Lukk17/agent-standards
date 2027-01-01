@@ -103,7 +103,7 @@ because the gate never sees what is typed into it. The allowlist that lifts the 
 [What the main thread may run](GLOBAL_SETUP.md#what-the-main-thread-may-run). A command that changes directory
 anywhere has every relative write target denied and no allowlist entry applied, so changing directory first buys
 nothing. A write outside the
-repository, the null device, `tasks.md` at the project root, and switching a git branch stay allowed, and the main
+repository, the null device, and switching a git branch stay allowed, and the main
 thread keeps full use of git otherwise. Caller identity is a tri-state, subagent, main thread, or unknown when a payload
 carries nothing that could tell the two apart, and none of the six rules fires on an unknown caller. Every failure path
 also allows the call, because a broken gate must never break a session, with three deliberate exceptions: a path none of
@@ -112,7 +112,7 @@ sends that the lexer cannot read denies, because it matches nothing on that agen
 directory a read-only subagent's call reports that does not exist or cannot be resolved, because the gate cannot tell
 which repository a command run there would read.
 
-Three more hooks live beside it in [../.agents/hooks/](../.agents/hooks/) and ride the same wirings: `no_ai_markers_check.py` checks the reply, `markdown_lint_check.py` lints a file just after it was edited, and `task_list_sync.py` mirrors the session task list into `tasks.md`. On Claude Code only, `claude/standards-advisory-check/standards_advisory_check.py` warns after an edit about an unpinned action, an image on `:latest`, an `@Query` string or a divider banner in a test, and never blocks. Every hook is invoked on `-S -E`, under the first `python3`, then the first `python`, on the path that its wiring finds running and new enough, and none of them uses `argparse`, because it exits 2 on a usage error and 2 is the deny code in the plain format.
+Three more hooks live beside it in [../.agents/hooks/](../.agents/hooks/) and ride the same wirings: `no_ai_markers_check.py` checks the reply, `markdown_lint_check.py` lints a file just after it was edited, and `task_list_sync.py` keeps each chat's task list in a file in that chat's own cache folder, never in the project. On Claude Code only, `claude/standards-advisory-check/standards_advisory_check.py` warns after an edit about an unpinned action, an image on `:latest`, an `@Query` string or a divider banner in a test, and never blocks. Every hook is invoked on `-S -E`, under the first `python3`, then the first `python`, on the path that its wiring finds running and new enough, and none of them uses `argparse`, because it exits 2 on a usage error and 2 is the deny code in the plain format.
 
 Each agent wires those scripts through its own hook surface, and the surfaces differ in what they can stop.
 
@@ -128,10 +128,10 @@ The full event set per surface, beyond the gate itself:
 
 | Agent | Gate | Formatting check | Markdown lint | Standards advisory | Task list |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `SessionStart`, `SubagentStart`, `PreToolUse` | `MessageDisplay`, `Stop` | `PostToolUse`, matcher `^(Edit\|Write\|MultiEdit)$` | `PostToolUse`, same matcher, beside the markdown lint | `TaskCreated`, `TaskUpdated`, `TaskCompleted`, `SessionStart`, `PreCompact`, `Stop` |
-| Codex | `UserPromptSubmit`, `SubagentStart`, `PreToolUse` | `Stop` | not wired, `PostToolUse` sends an edit as `apply_patch` patch text | not wired, same reason | `SessionStart` |
+| Claude Code | `SessionStart`, `SubagentStart`, `PreToolUse` | `MessageDisplay`, `Stop` | `PostToolUse`, matcher `^(Edit\|Write\|MultiEdit)$` | `PostToolUse`, same matcher, beside the markdown lint | `TaskCreated`, `TaskCompleted`, `PostToolUse` matching `^mcp__ccd_turn__update_plan$` and `^TaskUpdate$`, `SessionStart`, `PreCompact`, `Stop` |
+| Codex | `UserPromptSubmit`, `SubagentStart`, `PreToolUse` | `Stop` | not wired, `PostToolUse` sends an edit as `apply_patch` patch text | not wired, same reason | `PostToolUse` matching `^update_plan$`, `SessionStart` |
 | OpenCode and Kilo Code | `tool.execute.before` | same event, the runner passes every hook, plus `experimental.text.complete` | same event | not wired, the runner never starts `hooks/claude/` | same event |
-| GitHub Copilot | `sessionStart`, `subagentStart`, `userPromptTransformed`, `preToolUse` | `agentStop` | not wired | not wired | `sessionStart` |
+| GitHub Copilot | `sessionStart`, `subagentStart`, `userPromptTransformed`, `preToolUse` | `agentStop` | not wired | not wired | not wired, Copilot keeps no list |
 
 The gate's tool matcher per wiring is `^(Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|WebFetch|WebSearch)$` on
 Claude Code, `^(Bash|shell|apply_patch|Edit|Write|NotebookEdit)$` on Codex, and
@@ -152,11 +152,17 @@ Reading the tables row by row:
   GitHub Copilot runs it on `agentStop`, reading the reply from the transcript file the payload names, and a block
   there forces one more turn with the reason as its prompt. OpenCode and Kilo Code store a fixed copy of each
   finished text part and check what remains at the next tool call.
-- Only Claude Code has task events, and no agent has a task-updated event, so `task_list_sync.py` writes `open` and
-  `done` and the model sets `in progress` and `blocked` by editing `tasks.md` itself. That is the one path Rule A
-  exempts. Elsewhere the hook only injects the file at session start, which is also how the list survives a
-  compaction, since `SessionStart` fires again with `source` set to `compact` and no agent delivers
-  `additionalContext` out of a pre-compact event today.
+- Only Claude Code has task events, and no agent has a task-updated event, so `task_list_sync.py` writes a Task-tool
+  item open on `TaskCreated`, done on `TaskCompleted`, and in between takes each `TaskUpdate` call from
+  `PostToolUse`, a `deleted` status taking the item off the list. On Claude Code it also takes the plan of the desktop
+  app's `mcp__ccd_turn__update_plan` tool, and on Codex the plan of its `update_plan` tool, both from `PostToolUse`.
+  It keeps the list per chat, in `sessions/<session_id>/tasks.md` under `CLAUDE_PLUGIN_DATA`, or else in the user's
+  cache folder, so Rule A exempts no project file. Codex injects that chat's file at session start, which is also how
+  the list survives a compaction, since `SessionStart` fires again with `source` set to `compact` and the same
+  session id, and no agent delivers `additionalContext` out of a pre-compact event today. GitHub Copilot keeps no
+  list: its hooks reference names the todo tool only as `update_todo`, with no argument schema
+  ([hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference), "Tool names for hook matching"),
+  so no hook could read it.
 - Codex carries its hooks inline in `.codex/config.toml`, the same file that holds its MCP servers. There is no
   separate `.codex/hooks.json` any more. Codex also loads that whole layer only after the project is trusted.
 - OpenCode and Kilo Code ask for no such trust. Measured on 2026-12-10 on OpenCode 1.18.25, OpenCode 2.0.28 and Kilo Code 7.5.5 in the sandbox: none of the three asks the user to trust a folder before it loads that folder's project plugins. The vendors write the same. OpenCode 2.x says "Plugins under `.opencode/plugins/` load automatically" (`https://opencode.ai/docs/build/plugins.md`, "Load", read 2026-12-10), OpenCode 1.x says "Files in these directories are automatically loaded at startup." (`https://opencode.ai/v1/docs/plugins.md`, "From local files", read 2026-12-10), and Kilo Code says "Plugins from all sources run on every session." (`https://kilo.ai/docs/automate/extending/plugins`, "Load order", read 2026-12-10). On OpenCode 2.x a project's own configuration can also switch the plugin off: "Plugin entries are processed in order. Prefix an ID or wildcard with `-` to disable it" (`https://opencode.ai/docs/plugins.md`, "Control", read 2026-12-10), and the same section protects only two built-in plugins, `opencode.config.policy` and `opencode.provider.opencode`, "so that a repository cannot switch off policy enforcement". So the gate guards against an agent's mistakes, not against a hostile repository.
@@ -240,9 +246,9 @@ Reading the tables row by row:
   carries the `s` flag, so `*` matches across lines). The map matches command text only, so it cannot see the
   `workdir` key either. The native map is therefore not a security boundary on its own: the plugin gate is the
   boundary, and the map only narrows what reaches it. The same V1 front shape loads on OpenCode 2.0.26, measured 2026-10-15: `debug agents` from the repo lists 35 project agents plus 7 built in, and the live view shows the `tools` map as a `permissions` list.
-- As a runner-independent backstop the project also ships [.opencode/opencode.json](../.opencode/opencode.json), which denies the main session a native edit of any project file but `tasks.md`. The plugin gate never fires on some runtimes, measured 2026-10-26, so this file blocks main-thread writes through permissions instead. A subagent whose definition allows `write` or `edit` keeps it, because agent rules come after project rules. One file cannot serve every runtime. Measured 2026-11-01 with the sandbox mock model, the plugin removed so the rule alone decided, on OpenCode 1.18.25 and 1.19.5, OpenCode 2.0.28 and 2.2.5, and Kilo Code 7.5.5 and 7.8.18:
-  - OpenCode 2.x reads the default, a 2.x `permissions` list: `edit` denied on `*`, then allowed on `/*` and on `tasks.md`, the last match winning. 2.x matches a path inside the project relative to the session directory and a path outside it as an absolute one, so `/*` leaves an outside write to the gate, which allows it. 2.x also lowers a V1 `permission` object in this file to the same list, but the default keeps the 2.x form.
-  - OpenCode 1.x refuses to start on that file: "V2 permissions are not supported by OpenCode V1". It refuses the `permissions` key at the top level and under `agent.<name>`, in `opencode.json` and `opencode.jsonc` alike, though not in an agent's markdown front matter. A 1.x user copies [.opencode/opencode.json.v1](../.opencode/opencode.json.v1) over the default. It holds the same rule in the V1 `permission` form with `../*` allowed instead of `/*`, because 1.x matches every path relative to the worktree, so an outside path starts with `../`. `../*` stays out of the default because a 2.x session started in a subfolder sees the rest of the project as `../`, and the allow let such a session edit it. Outside a git repository 1.x takes `/` as the worktree, so there the variant denies every main-thread edit, `tasks.md` and outside paths included. [tools/tests/test_opencode_backstop.py](../tools/tests/test_opencode_backstop.py) holds both shapes.
+- As a runner-independent backstop the project also ships [.opencode/opencode.json](../.opencode/opencode.json), which denies the main session a native edit of any project file. The plugin gate never fires on some runtimes, measured 2026-10-26, so this file blocks main-thread writes through permissions instead. A subagent whose definition allows `write` or `edit` keeps it, because agent rules come after project rules. One file cannot serve every runtime. Measured 2026-11-01 with the sandbox mock model, the plugin removed so the rule alone decided, on OpenCode 1.18.25 and 1.19.5, OpenCode 2.0.28 and 2.2.5, and Kilo Code 7.5.5 and 7.8.18:
+  - OpenCode 2.x reads the default, a 2.x `permissions` list: `edit` denied on `*`, then allowed on `/*`, the last match winning. 2.x matches a path inside the project relative to the session directory and a path outside it as an absolute one, so `/*` leaves an outside write to the gate, which allows it. 2.x also lowers a V1 `permission` object in this file to the same list, but the default keeps the 2.x form.
+  - OpenCode 1.x refuses to start on that file: "V2 permissions are not supported by OpenCode V1". It refuses the `permissions` key at the top level and under `agent.<name>`, in `opencode.json` and `opencode.jsonc` alike, though not in an agent's markdown front matter. A 1.x user copies [.opencode/opencode.json.v1](../.opencode/opencode.json.v1) over the default. It holds the same rule in the V1 `permission` form with `../*` allowed instead of `/*`, because 1.x matches every path relative to the worktree, so an outside path starts with `../`. `../*` stays out of the default because a 2.x session started in a subfolder sees the rest of the project as `../`, and the allow let such a session edit it. Outside a git repository 1.x takes `/` as the worktree, so there the variant denies every main-thread edit, outside paths included. [tools/tests/test_opencode_backstop.py](../tools/tests/test_opencode_backstop.py) holds both shapes.
   - Kilo Code reads neither file, only the root [opencode.json](../opencode.json), so it has no native backstop and the plugin gate is its only guard. The rule cannot move into the root file: Kilo applies its project rules again after a subagent's own, so an `edit` deny there took `write` and `edit` away from `python-pro`, and from every writing subagent with it.
   - Not measured on Windows, where an outside path starts with a drive letter that neither `/*` nor `../*` matches, so the backstop may refuse an outside edit there.
 - A read-only subagent keeps `bash` but runs only the commands listed under the "Read-only shell" heading the generator
@@ -474,12 +480,12 @@ and as the last part of a path, so `CI/CD` counts. It counts too when it holds o
 any case: `chdir`, `setwd`, `currentdirectory`, `workingdirectory`, `set-location`, `push-location`, `pop-location`,
 `setlocation`, `pushcurrentlocation`, `poplocation`, `execdir` or `okdir`. Every word of every command is read that
 way except an operand of `echo`, `printf`, `Write-Output` or `Write-Host`, which only prints, so
-`echo 'cd docs first' >> tasks.md` allows, while `echo 'cd /tmp' | sh` is read as the shell code it becomes. Any
+`echo 'cd docs first' >> ../notes.md` allows, while `echo 'cd /tmp' | sh` is read as the shell code it becomes. Any
 other mention counts: `python -m pytest -k chdir` turns the allowlist off and denies as a script run. A bare
 `git checkout main` after a `cd` denies too, because the gate can no longer tell a branch from a file in the folder
 the shell stands in. The workarounds are to pick another `-k` expression or hand the run to a subagent, to use
-`git switch main` after a `cd`, which names no file, and to append to `tasks.md` through its absolute path, as in
-`cd docs && echo x >> /path/to/project/tasks.md`, or from the project root with no `cd` in the command, through a
+`git switch main` after a `cd`, which names no file, and to write a file outside the project through its absolute
+path, as in `cd docs && echo x >> /tmp/notes.md`, or from the project root with no `cd` in the command, through a
 heredoc if the text names a change. A command that writes nothing relative keeps working, so `cd docs && ls`,
 `cd docs && cat README.md | head` and `cd /tmp && echo x > /tmp/out.txt` stay allowed.
 
@@ -521,8 +527,8 @@ them, such as `~/.claude/plug*`. Writing beside them, such as `~/.claude/CLAUDE.
 call, and a subagent is never judged by Rule A, so neither is affected.
 
 A write outside the repository, a write to the null device or to a PowerShell drive that holds no files such as `Env:`
-or `Function:`, each spelled with no blank around it, a write to `tasks.md` at the project root, and git branch switching stay allowed, so the main thread
-keeps full use of git and keeps ownership of its own task list.
+or `Function:`, each spelled with no blank around it, and git branch switching stay allowed, so the main thread
+keeps full use of git.
 
 #### How the write rule reads a command
 
@@ -801,8 +807,7 @@ fetched 2026-11-06, so git and gh open no pager there unless the user's own logi
 shell snapshot restores over `cat`, as Rule E above explains), `xargs` handing a write command names from a file of
 its own passes, as in `xargs -a list.txt rm`, because the gate does not read that file, so it sees `rm` with no
 operand (the same names piped in, as in `cat list.txt | xargs rm`, still deny, and Rule F holds an `xargs` that reads
-its names from the terminal, a bare `xargs rm` and `xargs rm < list.txt` among them), an alias, a function or a shell option from the user's own profile that changes directory under a name the gate does not know passes as no directory change, because the gate never sees the profile, and the `tasks.md` exemption holds at every root, so a call whose `cwd`
-names a project subfolder, as a Codex `workdir` does from `rust-v0.166.0`, may write `tasks.md` in that subfolder. Re-audit only when the rule changes, and record a new limit here rather than chasing it.
+its names from the terminal, a bare `xargs rm` and `xargs rm < list.txt` among them), an alias, a function or a shell option from the user's own profile that changes directory under a name the gate does not know passes as no directory change, because the gate never sees the profile. Re-audit only when the rule changes, and record a new limit here rather than chasing it.
 
 These readings of a directory change and of the allowlist are accepted limits too, one per line:
 

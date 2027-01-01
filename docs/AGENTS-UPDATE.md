@@ -57,25 +57,10 @@ Unix shell:
 python3 --version
 ```
 
-While you are here, check that `/tasks.md`, `/.agents/tasks.widget.json` and `.tasks.*.tmp` are in your project's `.gitignore`.
-The task-list hook writes `tasks.md` at the project root plus the generated widget snapshot every session, each through a
-temporary `.tasks.*.tmp` file, and all of them are working state rather than shared history. This adds each line that is missing and leaves the rest alone. Unix shell:
-
-```bash
-for p in /tasks.md /.agents/tasks.widget.json '.tasks.*.tmp'; do grep -qxF "$p" .gitignore 2>/dev/null || printf '\n%s\n' "$p" >> .gitignore; done
-```
-
-PowerShell:
-
-```powershell
-foreach ($p in '/tasks.md', '/.agents/tasks.widget.json', '.tasks.*.tmp') { if (-not ((Test-Path .gitignore) -and (Get-Content .gitignore) -contains $p)) { Add-Content .gitignore "`n$p" } }
-```
-
-Check it. Each path prints with the `.gitignore` line that ignores it. PowerShell or Unix shell, same command:
-
-```bash
-git check-ignore -v tasks.md .agents/tasks.widget.json
-```
+The task-list hook writes nothing into the project. It keeps each chat's list in a file in that chat's own cache folder,
+so the project needs no `.gitignore` line for it. A `tasks.md` at the project root or a `.agents/tasks.widget.json` is
+left from an older version, which wrote there, and is no longer read or written. Keep its `.gitignore` lines until you
+delete the files.
 
 ---
 
@@ -519,18 +504,6 @@ Unix shell:
 
 ```bash
 if [ -d .metrics/tools ]; then git rm -r -q --ignore-unmatch -- .metrics/tools && rm -rf -- .metrics/tools; fi
-```
-
-Check that the task list, its widget and their temporary `.tasks.*.tmp` files stay out of git. Each line that is missing is added and the rest is left alone. PowerShell:
-
-```powershell
-foreach ($p in '/tasks.md', '/.opencode/tasks.widget.json', '.tasks.*.tmp') { if (-not ((Test-Path .gitignore) -and (Get-Content .gitignore) -contains $p)) { Add-Content .gitignore "`n$p" } }
-```
-
-Unix shell:
-
-```bash
-for p in /tasks.md /.opencode/tasks.widget.json '.tasks.*.tmp'; do grep -qxF "$p" .gitignore 2>/dev/null || printf '\n%s\n' "$p" >> .gitignore; done
 ```
 
 `.opencode/opencode.json` is yours and this refresh leaves it alone. To take upstream's servers, reply rules and backstop again, rebuild it with the next command, which drops your own changes. Run it on a committed file, so `git diff .opencode/opencode.json` shows what it dropped. PowerShell:

@@ -877,13 +877,14 @@ const gate = async (root, call) => {
 
   if (!python) return
 
-  const { subagent, agent, text, tool, args } = await call()
+  const { session, subagent, agent, text, tool, args } = await call()
 
   // is_subagent is left out when the session could not be placed, which the
   // gate reads as an unknown caller and allows.
   const envelope = JSON.stringify({
     contract: CONTRACT,
     event: EVENT,
+    session_id: session ?? "",
     tool_name: tool ?? "",
     tool_input: args ?? {},
     agent_type: agent,
@@ -968,6 +969,7 @@ export const Preflight = async ({ directory, worktree, client } = {}) => {
         ])
 
         return {
+          session: sessionID,
           subagent,
           agent: agentName(messages),
           text: subagent === true ? "" : freshAssistantText(messages, seen, sessionID),
@@ -979,6 +981,7 @@ export const Preflight = async ({ directory, worktree, client } = {}) => {
     [TODO_EVENT]: async (input, output) => {
       try {
         const todos = input?.todos ?? output?.todos ?? input?.todo ?? output?.todo ?? []
+        const sessionID = [input?.sessionID, output?.sessionID].find((id) => typeof id === "string") ?? ""
 
         if (!Array.isArray(todos) || todos.length === 0) return
 
@@ -989,6 +992,7 @@ export const Preflight = async ({ directory, worktree, client } = {}) => {
         const envelope = JSON.stringify({
           contract: CONTRACT,
           event: EVENT,
+          session_id: sessionID,
           tool_name: "todo",
           tool_input: { todos },
           agent_type: "",
@@ -1451,6 +1455,7 @@ const setup = async (ctx) => {
       }
 
       return {
+        session: sessionID,
         subagent,
         agent: typeof event?.agent === "string" ? event.agent : "",
         text: fresh,

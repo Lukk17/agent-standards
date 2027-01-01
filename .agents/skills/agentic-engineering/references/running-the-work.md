@@ -64,7 +64,7 @@ Do not create task lists, walkthroughs, summaries, notes files or one-shot valid
 They read as project documentation to the next person and are wrong within a week. Where something is genuinely
 worth keeping, update the document that already owns that subject.
 
-One exception: `tasks.md` at the project root and `.agents/tasks.widget.json` are runtime state, not process files. The task-list hook keeps them, git-ignored, and the model updates `tasks.md` as work moves. Keep them current and never delete or commit them.
+The live task list is no exception. The task-list hook keeps each chat's list, and the plan the Claude desktop app shows, in a file in that chat's own cache folder, outside every repository, filled from the agent's own task and plan tools. Keep those tools current as work moves. A `tasks.md` an older version left at a project root is no longer read or written: leave it for the owner to remove, and never commit it.
 
 Pass:
 

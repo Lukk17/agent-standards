@@ -716,12 +716,14 @@ verify_install_shape() {
     '[.hooks[][].hooks[] | (.commandWindows // empty)] | length > 0 and all(endswith("; exit 0"))'
   assert_json "Codex's user hooks tell a subagent to do its task itself, never hand it the delegating reminder" ".config/codex/hooks.json" \
     '[.hooks.SubagentStart[].hooks[].command] | length > 0 and all(contains("PREFLIGHT for a subagent:") and (contains("Delegate investigation") | not))'
-  assert_json "Codex's user hooks wire the same five events the project configuration wires" ".config/codex/hooks.json" \
-    '[.hooks | keys[]] == ["PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]'
+  assert_json "Codex's user hooks wire the same six events the project configuration wires" ".config/codex/hooks.json" \
+    '[.hooks | keys[]] == ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]'
   assert_json "Codex's user hooks check the reply formatting on Stop, by absolute path" ".config/codex/hooks.json" \
     '[.hooks.Stop[].hooks[].command] | any(contains("/.config/agents/hooks/no-ai-markers-check/no_ai_markers_check.py --format codex"))'
   assert_json "Codex's user hooks put the task list back at the start of a session, by absolute path" ".config/codex/hooks.json" \
     '[.hooks.SessionStart[].hooks[].command] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex"))'
+  assert_json "Codex's user hooks keep the chat's plan on PostToolUse of update_plan, by absolute path" ".config/codex/hooks.json" \
+    '[.hooks.PostToolUse[] | select(.matcher == "^update_plan$") | .hooks[].command] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event posttooluse --format codex"))'
   # shellcheck disable=SC2016  # the $ belongs to the hook command text the jq filter looks for
   assert_json "Codex's user hooks pick the first python3, then python, on PATH that runs and is 3.9 or newer, on every POSIX command, calling the script by absolute path" ".config/codex/hooks.json" \
     '[.hooks[][].hooks[] | (.command // empty) | select(contains(".py"))] | length > 0 and all(contains("PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1)") and contains("\"$PY\" -S -E /"))'
@@ -734,8 +736,8 @@ verify_install_shape() {
     '[.hooks[][].hooks[] | select(has("command"))] | length > 0 and all(has("commandWindows"))'
   assert_json "Copilot's user hooks call the gate by absolute path" ".config/copilot/hooks/preflight.json" \
     '[.hooks.preToolUse[].bash] | any(contains("/.config/agents/hooks/preflight-gate/preflight_gate.py --format copilot"))'
-  assert_json "Copilot's user hooks put the task list back at the start of a session, by absolute path" ".config/copilot/hooks/preflight.json" \
-    '[.hooks.sessionStart[].bash] | any(contains("/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot"))'
+  assert_json "Copilot's user hooks run no task list hook, because Copilot keeps no task list" ".config/copilot/hooks/preflight.json" \
+    '[.hooks[][] | (.bash // empty)] | any(contains("task_list_sync.py")) | not'
   assert_json "Copilot's user hooks append the reminder to every prompt, by absolute path" ".config/copilot/hooks/preflight.json" \
     '[.hooks.userPromptTransformed[].bash] | any(contains("/.config/agents/hooks/copilot/prompt-reminder/prompt_reminder.py"))'
   assert_json "Copilot's user hooks check the reply formatting on agentStop, by absolute path" ".config/copilot/hooks/preflight.json" \

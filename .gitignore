@@ -62,8 +62,8 @@ e2e/testing/runs/*.md
 !e2e/testing/runs/README.md
 
 ### Agent task list
-# .agents/hooks/task-list-sync/task_list_sync.py mirrors the live session task list here so it
-# survives a compaction. It is per-session working state, never shared history.
+# Where .agents/hooks/task-list-sync/task_list_sync.py kept the task list before 2.0.0, which
+# keeps each chat's list in its own cache folder. A copy left behind is never committed.
 /tasks.md
 /.agents/tasks.widget.json
 /.opencode/tasks.widget.json

@@ -2,7 +2,7 @@
 name: agentic-engineering
 description: 'Work that agents code and a human approves: evals first, unit sizing, tier routing, approval gates. Use when the user says "plan this work for agents". Not for a regression suite, use `ai-regression-testing`.'
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Agentic Engineering
@@ -38,7 +38,7 @@ Never infer approval from earlier context: agreement to a design is not agreemen
 ### Run the work
 
 1. Research what you can answer yourself. Number each question that remains, give your best reasoning for each, and wait rather than picking an interpretation silently.
-2. Create no task lists, walkthroughs, summaries, notes or one-shot validation scripts in the repository, and update the document that already owns the subject. The exception is the runtime state in `tasks.md` at the project root and `.agents/tasks.widget.json`: keep them current and never delete or commit them.
+2. Create no task lists, walkthroughs, summaries, notes or one-shot validation scripts in the repository, and update the document that already owns the subject. The task-list hook keeps each chat's own list in that chat's cache folder, outside every repository, so no task file belongs in a project.
 3. Prefer the purpose-built tool over the shell, matched by capability rather than name, and keep the shell for tests, builds, installs and version control. An operator who asks for shell-first behaviour overrides this.
 4. At around seventy percent context use, compress: summarise finished work, reduce research to findings, split what remains, and push large isolated work to a subagent. Compact after a milestone, never mid-debugging.
 5. A subagent reports and the parent decides: validate its output before use, give it the full context it needs, and let it take no irreversible action (push, deploy, delete) without explicit authorisation from the parent or the user.

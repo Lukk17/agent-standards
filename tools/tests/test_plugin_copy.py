@@ -69,7 +69,10 @@ def plugin_copy(root, hook=STANDARDS_ADVISORY_HOOK, plugin="hook-standards-advis
     folder = root / "config" / "plugins" / "cache" / "agent-standards" / plugin / "1.0.0"
     folder.mkdir(parents=True)
     copy = folder / hook.name
-    shutil.copy2(hook, copy)
+
+    for source in (hook, *sorted(hook.parent.glob("_*.py"))):
+        shutil.copy2(source, folder / source.name)
+
     return copy
 
 

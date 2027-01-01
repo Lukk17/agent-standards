@@ -109,22 +109,11 @@ Unix shell:
 mv AGENTS.md.example AGENTS.md
 ```
 
-Then ignore the agent task list. `.agents/hooks/task-list-sync/task_list_sync.py` mirrors the live session task list into `tasks.md`
-at the project root so the plan survives a compaction, and that file is per-session working state rather than shared
-history. The same hook writes the generated `.agents/tasks.widget.json` snapshot beside it, which is ignored too, and
-writes each file through a temporary `.tasks.*.tmp` file, ignored as well, which only a killed write leaves behind.
-The runner `event` hook keeps both files in sync whenever a `todo.updated` bus event arrives.
-PowerShell:
-
-```powershell
-Add-Content .gitignore "`n/tasks.md`n/.agents/tasks.widget.json`n.tasks.*.tmp"
-```
-
-Unix shell:
-
-```bash
-printf '\n/tasks.md\n/.agents/tasks.widget.json\n.tasks.*.tmp\n' >> .gitignore
-```
+The agent task list needs no `.gitignore` line. `.agents/hooks/task-list-sync/task_list_sync.py` keeps each chat's
+list, with a `tasks.widget.json` snapshot beside it, in a folder of that chat's own under `$CLAUDE_PLUGIN_DATA`, or else
+in the user's cache folder, and never writes into the project. The OpenCode and Kilo Code runner hands it each tool
+call's session, so a todo tool call updates that session's list, and Codex hands it each `update_plan` call. GitHub
+Copilot keeps no list, because no Copilot hook hands over a task list or a plan in a documented shape.
 
 On OpenCode 1.x only, put the 1.x form of the edit backstop in place. The default
 [.opencode/opencode.json](../.opencode/opencode.json) is written for OpenCode 2.x and Kilo Code ignores it, but 1.x
@@ -185,7 +174,7 @@ What you just pulled:
   purpose, see [instruction files](#instruction-files).
 - `.opencode/agents` and `.kilo/agents`: symlinks into [.agents/agents/](https://github.com/Lukk17/agent-standards/tree/master/.agents/agents). One tree, two agents.
 - [.opencode/opencode.json](../.opencode/opencode.json) and [.opencode/opencode.json.v1](../.opencode/opencode.json.v1):
-  a native edit backstop that denies the main session an edit of any project file but `tasks.md`, for a runtime where
+  a native edit backstop that denies the main session an edit of any project file, for a runtime where
   the plugin gate never fires. The first is the OpenCode 2.x form, the second the OpenCode 1.x form, and Kilo Code
   reads neither.
 - [.codex/](../.codex/): the generated TOML custom agents and `config.toml`, which holds both the Codex MCP servers
@@ -398,8 +387,7 @@ the hook payload and denies three things:
   Markdown, configuration, and the docs tree carry no exemption any more, so the main thread delegates every source,
   doc, and config change to a subagent that owns the area. A command that changes directory anywhere has every
   relative write denied, so changing directory first does not get a write past it. A write outside the
-  repository, the null device, `tasks.md` at the project root, and switching a git branch stay allowed, so the main
-  thread keeps full use of git and keeps ownership of its own task list.
+  repository, the null device, and switching a git branch stay allowed, so the main thread keeps full use of git.
 - Any tool call, not only an edit, from a subagent whose own definition declares no skills. Spawn a specialist that
   names its skills instead.
 - A web fetch or web search called straight from the main thread, on the one format whose payload names that tool
@@ -414,15 +402,16 @@ Each agent wires that same script through its own hook surface:
 
 | Agent | Where the hooks live | What it can stop |
 | --- | --- | --- |
-| Claude Code | the `hook-<name>` plugins, switched on in the project's `.claude/settings.json` | blocks the tool call, injects the gate at session start, tells a subagent to do its task itself on subagent start, lints markdown after an edit, blocks a main-thread reply on `Stop`, and mirrors the task list |
-| Codex | inline `[[hooks.*]]` tables in [.codex/config.toml](../.codex/config.toml) | blocks the tool call, injects the gate every turn, tells a subagent to do its task itself on subagent start, runs the formatting check on `Stop`, and seeds the task list at session start |
+| Claude Code | the `hook-<name>` plugins, switched on in the project's `.claude/settings.json` | blocks the tool call, injects the gate at session start, tells a subagent to do its task itself on subagent start, lints markdown after an edit, blocks a main-thread reply on `Stop`, and keeps each chat's task list and desktop app plan |
+| Codex | inline `[[hooks.*]]` tables in [.codex/config.toml](../.codex/config.toml) | blocks the tool call, injects the gate every turn, tells a subagent to do its task itself on subagent start, runs the formatting check on `Stop`, keeps the plan of its `update_plan` tool in the task list, and puts that list back at session start |
 | OpenCode | plugin [.agents/plugin/hooks.js](https://github.com/Lukk17/agent-standards/blob/master/.agents/plugin/hooks.js), declared by its directory in [opencode.json](../opencode.json), serving 1.x and 2.x | blocks the tool call, injects the gate on every prompt of the main thread, adds the reply rules to the main thread's system prompt when it lacks them, and tells a subagent to do its task itself in a subagent's session |
 | Kilo Code | the same plugin, the same declaration | blocks the tool call, injects the gate on every prompt of the main thread, adds the reply rules to the main thread's system prompt when it lacks them, and tells a subagent to do its task itself in a subagent's session |
 | GitHub Copilot | [.github/hooks/preflight.json](../.github/hooks/preflight.json) | fires on the tool call but always allows, caller identity is always unknown there; injects the gate at session start and on every prompt through `userPromptTransformed`, and tells a subagent to do its task itself on subagent start |
 
-Only Claude Code has task events, so `tasks.md` is written from them there and merely injected at session start
-elsewhere. Nothing has a task-updated event, so the hook writes only `open` and `done` and the model sets
-`in progress` and `blocked` by editing the file, which is why that one path is exempt from the write rule above.
+Only Claude Code has task events and the desktop app's plan tool, so a chat's list is written from them there, from
+the todo tool calls the runner hands over on OpenCode and Kilo Code, and merely injected at session start elsewhere.
+No agent sends a task-updated event, so a Task-tool item is written as `open` when it is created and `done` when it
+completes. The list lives outside every project, so the write rule above exempts no project file.
 
 Every one of those wirings anchors the gate at the project root before calling it. A session started in a subdirectory
 used to resolve the relative script path to nothing, and Python exits 2 when it cannot open the file it was handed,

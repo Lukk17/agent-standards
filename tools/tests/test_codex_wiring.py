@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -26,7 +27,7 @@ from tests.zsh_support import ZSH_FORMS, needs_zsh, zsh_argv, zsh_startup
 
 CODEX_CONFIG = REPO_ROOT / ".codex" / "config.toml"
 REMINDER_EVENTS = ("UserPromptSubmit", "SubagentStart")
-SCRIPT_EVENTS = ("SessionStart", "Stop", "PreToolUse")
+SCRIPT_EVENTS = ("SessionStart", "PostToolUse", "Stop", "PreToolUse")
 
 PARSE_ONLY = (
     "$errors = $null; "
@@ -219,6 +220,52 @@ def test_posix_gate_command_exits_0_and_prints_nothing_on_an_empty_payload_in_ev
     result = run_posix(shell, posix_command("PreToolUse"), "", tmp_path)
 
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+
+CODEX_PLAN = {
+    "session_id": "codex-plan-check",
+    "hook_event_name": "PostToolUse",
+    "cwd": str(REPO_ROOT),
+    "tool_name": "update_plan",
+    "tool_use_id": "call-1",
+    "tool_input": {"explanation": "Starting.", "plan": [{"step": "Read the code", "status": "completed"}, {"step": "Fix it", "status": "in_progress"}]},
+    "tool_response": "Plan updated",
+}
+CODEX_PLAN_LINES = ["- [done] `step-1`: Read the code", "- [in progress] `step-2`: Fix it"]
+
+
+def codex_plan_file(cache: Path) -> Path:
+    """Where the hook keeps the plan of CODEX_PLAN's chat, under the cache folder of this system."""
+    base = Path.home() / "Library" / "Caches" if sys.platform == "darwin" else cache
+
+    return base / "agent-standards" / "task-list-sync" / "sessions" / CODEX_PLAN["session_id"] / "tasks.md"
+
+
+@pytest.mark.parametrize("shell", POSIX_SHELLS)
+def test_posix_plan_command_keeps_the_codex_plan_in_the_chat_s_cache_folder_in_every_posix_shell(shell, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    result = run_posix(shell, posix_command("PostToolUse"), json.dumps(CODEX_PLAN), tmp_path)
+
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert codex_plan_file(tmp_path / "cache").read_text(encoding="utf-8").splitlines()[2:] == CODEX_PLAN_LINES
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_windows_plan_command_keeps_the_codex_plan_in_the_chat_s_cache_folder(shell, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+
+    result = run(shell, windows_command("PostToolUse"), REPO_ROOT / "tools", json.dumps(CODEX_PLAN))
+
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert codex_plan_file(tmp_path / "cache").read_text(encoding="utf-8").splitlines()[2:] == CODEX_PLAN_LINES
+
+
+def test_the_plan_command_matches_only_codex_s_update_plan_tool():
+    config = tomllib.loads(CODEX_CONFIG.read_text(encoding="utf-8"))
+
+    assert [group.get("matcher") for group in config["hooks"]["PostToolUse"]] == ["^update_plan$"]
 
 
 @pytest.mark.parametrize("shell", SHELLS)

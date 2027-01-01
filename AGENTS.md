@@ -17,8 +17,7 @@ The gate is enforcing, not advisory. One shared rule in
 [.agents/hooks/preflight-gate/gate_rules.py](.agents/hooks/preflight-gate/gate_rules.py), which every wiring runs through the starter [preflight_gate.py](.agents/hooks/preflight-gate/preflight_gate.py) beside it, decides every tool call, on every agent:
 
 - It denies the main thread a write of any file inside the repository, by any tool or shell, markdown, configuration
-  and documentation included. A write outside it, to the null device or to `tasks.md` at the root, and git branch
-  switching stay allowed. How the gate places a path and reads a command is in
+  and documentation included. A write outside it or to the null device, and git branch switching stay allowed. How the gate places a path and reads a command is in
   [docs/agent-compatibility.md](docs/agent-compatibility.md) under "Hook enforcement".
 - It denies any tool call from a subagent whose own definition declares no skills. An unknown or unreadable
   `agent_type` allows rather than denies.
@@ -78,7 +77,6 @@ script and must never be hand-edited, and some are symlinks the generator create
 | `subagents/*.md` | canonical | edit directly, then regenerate |
 | `.agents/skills/*/SKILL.md` and its `references/**/*.md` | canonical | edit directly, keep the manifest short and the depth in `references/` |
 | `.agents/hooks/<hook>/*.py`, one folder per hook, and the Claude-only and Copilot-only hooks in `.agents/hooks/claude/<hook>/` and `.agents/hooks/copilot/<hook>/` | canonical | edit directly, then run the pytest suite |
-| `tasks.md` | runtime state, git-ignored | written by the hook and by the model, never committed |
 | `.agents/plugin/hooks.js`, `.agents/plugin/index.js` | canonical | edit directly, `index.js` only re-exports |
 | `AGENTS.md.example`, `docs/*.md` | canonical | edit directly |
 | `tools/*.py`, `tools/tests/*.py`, `tools/pyproject.toml` | canonical | edit directly, then run the pytest suite |

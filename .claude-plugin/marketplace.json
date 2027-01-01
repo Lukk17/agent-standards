@@ -764,7 +764,7 @@
       "name": "agent-agent-engineer",
       "source": "./.claude/agents/agent-engineer",
       "strict": false,
-      "version": "1.1.2",
+      "version": "1.1.3",
       "description": "Use when the user says \"fix this skill\", \"add a subagent\", \"why did the hook block that\" or \"check what this agent tool supports\". Writes and repairs skills, subagent definitions, preflight hooks, MCP server blocks and AGENTS.md files, and does the web research the main thread is gated from running. Not for long-form human documentation, use `docs-architect`.",
       "category": "agent",
       "author": {
@@ -1946,7 +1946,7 @@
     {
       "name": "agentic-engineering",
       "source": "./.agents/skills/agentic-engineering",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "Work that agents code and a human approves: evals first, unit sizing, tier routing, approval gates. Use when the user says \"plan this work for agents\". Not for a regression suite, use `ai-regression-testing`.",
       "category": "skill",
       "author": {
@@ -3674,7 +3674,7 @@
     {
       "name": "hook-preflight-gate",
       "source": "./.agents/hooks/preflight-gate",
-      "version": "1.3.1",
+      "version": "2.0.0",
       "description": "The preflight gate on PreToolUse. The main thread may not write project files, run scripts or browse, and a subagent with no skills or a read-only one is held to its definition.",
       "category": "hook",
       "author": {
@@ -3711,8 +3711,8 @@
     {
       "name": "hook-task-list-sync",
       "source": "./.agents/hooks/task-list-sync",
-      "version": "1.3.1",
-      "description": "Mirrors the session task list into tasks.md at the project root, puts it back in context after a compaction, and stops a turn that leaves tasks open.",
+      "version": "2.0.0",
+      "description": "Keeps each chat's task list and desktop app plan in its own file in the plugin's data folder, never in a project, puts it back in that chat's context after a compaction, and stops a turn that leaves tasks open.",
       "category": "hook",
       "author": {
         "name": "Łukasz Sarna",
@@ -3774,6 +3774,30 @@
                 "timeout": 10,
                 "onFailure": "continue",
                 "command": "set -- `#; try { $ErrorActionPreference = 'Continue'; Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; $abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; if (\"$env:CLAUDE_PLUGIN_ROOT\" -match $abs) { $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E \"$env:CLAUDE_PLUGIN_ROOT/task_list_sync.py\" --event taskcompleted --format claude } } } catch {}; exit 0 <#` ; cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/task_list_sync.py --event taskcompleted --format claude ; exit 0 #>"
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "^mcp__ccd_turn__update_plan$",
+            "hooks": [
+              {
+                "type": "command",
+                "timeout": 10,
+                "onFailure": "continue",
+                "command": "set -- `#; try { $ErrorActionPreference = 'Continue'; Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; $abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; if (\"$env:CLAUDE_PLUGIN_ROOT\" -match $abs) { $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E \"$env:CLAUDE_PLUGIN_ROOT/task_list_sync.py\" --event posttooluse --format claude } } } catch {}; exit 0 <#` ; cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/task_list_sync.py --event posttooluse --format claude ; exit 0 #>"
+              }
+            ]
+          },
+          {
+            "matcher": "^TaskUpdate$",
+            "hooks": [
+              {
+                "type": "command",
+                "timeout": 10,
+                "onFailure": "continue",
+                "command": "set -- `#; try { $ErrorActionPreference = 'Continue'; Microsoft.PowerShell.Management\\Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction Stop; $abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; if (\"$env:CLAUDE_PLUGIN_ROOT\" -match $abs) { $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E \"$env:CLAUDE_PLUGIN_ROOT/task_list_sync.py\" --event posttooluse --format claude } } } catch {}; exit 0 <#` ; cd \"${CLAUDE_PROJECT_DIR}\" && PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E \"${CLAUDE_PLUGIN_ROOT}\"/task_list_sync.py --event posttooluse --format claude ; exit 0 #>"
               }
             ]
           }

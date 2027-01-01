@@ -194,31 +194,7 @@ project root from the hook payload's own `cwd` field and from the working direct
 
 Three of the hook scripts get wired per agent below, for Codex and Copilot, and the OpenCode and Kilo Code plugin runs them itself. Claude Code reads none of the five trees: it runs its own copy of every hook from the hook plugins. The skill link hook in `hooks/claude/` is wired nowhere, the updater and you run it for Codex. `markdown_lint_check.py`, with the `_check_markdown.py` rules beside it, and every other script under `hooks/claude/` are copied and left unwired, because each of them reports through a Claude Code event only. They are copied anyway, because the copy is one directory rather than a file list.
 
-`task_list_sync.py` mirrors the agent's own task list into a file named `tasks.md` so a compaction cannot lose it, and writes the `tasks.widget.json` snapshot beside it. Both land at the project root when the working directory has an imported `.agents/hooks/` beside it. Your home directory never counts as a project, even when a linked `~/.agents` gives it a `.agents/hooks`, and the hook never writes either file there. A session that is in no project keeps both in the directory it started in, for example `~/.local/state/agents/workspace`, and a session started in your home directory keeps them in `$XDG_STATE_HOME/agents`, which is `~/.local/state/agents` when `XDG_STATE_HOME` is unset or not an absolute path. Add `tasks.md` and `tasks.widget.json` to your global gitignore if you start sessions inside repositories that do not import the hooks, so neither shows up as an untracked file.
-
-Git reads the global ignore file named by `core.excludesFile`, and without one it reads `$XDG_CONFIG_HOME/git/ignore`, which is `~/.config/git/ignore` when `XDG_CONFIG_HOME` is not set ([gitignore docs](https://git-scm.com/docs/gitignore): "If $XDG_CONFIG_HOME is either not set or empty, $HOME/.config/git/ignore is used instead"). See whether you named a file of your own. It prints nothing when you did not, in either shell:
-
-```bash
-git config --global core.excludesFile
-```
-
-When it prints nothing, add both names to `~/.config/git/ignore`, each only once. When it prints a path, use that path in the command instead. Unix shell:
-
-```bash
-mkdir -p ~/.config/git && for p in tasks.md tasks.widget.json; do grep -qxF "$p" ~/.config/git/ignore 2>/dev/null || printf '\n%s\n' "$p" >> ~/.config/git/ignore; done
-```
-
-PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force $HOME\.config\git | Out-Null; foreach ($p in 'tasks.md', 'tasks.widget.json') { if (-not ((Test-Path $HOME\.config\git\ignore) -and (Get-Content $HOME\.config\git\ignore) -contains $p)) { Add-Content $HOME\.config\git\ignore "`n$p" } }
-```
-
-Check from inside any repository. Each name prints with the file and line that ignores it:
-
-```bash
-git check-ignore -v tasks.md tasks.widget.json
-```
+`task_list_sync.py` keeps each chat's own task list, and the plan of the Claude desktop app or of Codex, in a file `tasks.md` with a `tasks.widget.json` snapshot beside it, so a compaction cannot lose it. Both sit in a folder of that chat's own, `sessions/<session id>/`, under `$CLAUDE_PLUGIN_DATA` when Claude Code sets it, and otherwise under `agent-standards/task-list-sync/` in your cache folder: `%LOCALAPPDATA%` on Windows, `~/Library/Caches` on macOS, and `$XDG_CACHE_HOME` or `~/.cache` elsewhere. The hook never writes into a project or your home directory, so no gitignore line is needed for it, and it removes a chat's folder once nothing wrote to it for 30 days. A `tasks.md` or `tasks.widget.json` an older version left in a project or in `~/.local/state/agents` is no longer read or written, and stays until you delete it.
 
 ---
 
@@ -750,9 +726,9 @@ Wire the hooks in `~/.config/codex/hooks.json`, which is the user-level hooks fi
 ([hooks docs](https://learn.chatgpt.com/codex/hooks)). The same tables can go inline in `~/.config/codex/config.toml` instead,
 and Codex asks you to pick one form per configuration layer rather than using both. The command below the block puts
 your home directory in place of `/home/you`. All
-five events matter: `UserPromptSubmit` injects the reminder on the main thread, `SubagentStart` injects the subagent
-text inside a subagent, `PreToolUse` is the blocking half, `Stop` checks the reply formatting, and `SessionStart` puts
-the task list back. The two texts differ on purpose: the reminder tells its reader to delegate, and a subagent told
+six events matter: `UserPromptSubmit` injects the reminder on the main thread, `SubagentStart` injects the subagent
+text inside a subagent, `PreToolUse` is the blocking half, `Stop` checks the reply formatting, `PostToolUse` on
+`update_plan` keeps the chat's plan in the task list, and `SessionStart` puts it back. The two texts differ on purpose: the reminder tells its reader to delegate, and a subagent told
 that turns its own task away, so a subagent is told to do the work itself instead. The `|| exit 0` on every script
 `command` and the
 `; exit 0` on every `commandWindows` are what make a missing or broken script allow the call instead of denying every
@@ -814,6 +790,20 @@ look for `"agent_id"` on standard input and print nothing when they find it.
             "timeout": 10,
             "command": "PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex 2>/dev/null || exit 0",
             "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; $abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format codex 2>$null }; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^update_plan$",
+        "hooks": [
+          {
+            "type": "command",
+            "statusMessage": "Task list",
+            "timeout": 10,
+            "command": "PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event posttooluse --format codex 2>/dev/null || exit 0",
+            "commandWindows": "$root = git rev-parse --show-toplevel 2>$null; if ($root) { Set-Location -LiteralPath $root }; $abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event posttooluse --format codex 2>$null }; exit 0"
           }
         ]
       }
@@ -1112,12 +1102,14 @@ cp -R "$src/.github/agents/." ~/.config/copilot/agents/
 Wire the hooks in `~/.config/copilot/hooks/preflight.json`, the user-level hooks directory
 ([hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference)). The block is
 the checkout's `.github/hooks/preflight.json` with every script path made absolute, and the command below the block
-puts your home directory in place of `/home/you`. Five events matter: `sessionStart` injects the reminder and puts the task list back,
+puts your home directory in place of `/home/you`. Five events matter: `sessionStart` injects the reminder,
 `subagentStart` injects the subagent text inside a subagent, `userPromptTransformed` appends the reminder to every
 prompt, `preToolUse` is the blocking half, and `agentStop` checks the reply formatting. Each entry carries `bash`
 and `powershell` as sibling string fields, because Copilot picks one per shell. The `|| exit 0` on every `bash`
 script call and the `; exit 0` on every `powershell` one are what make a missing or broken script allow the call, and
-every `powershell` one picks its interpreter the way the Codex Windows lines do.
+every `powershell` one picks its interpreter the way the Codex Windows lines do. No entry runs the task list hook, so
+Copilot keeps no task list: its hooks reference names the todo tool only as `update_todo`, with no argument shape a
+hook could read.
 
 ```json
 {
@@ -1128,12 +1120,6 @@ every `powershell` one picks its interpreter the way the Codex Windows lines do.
         "type": "command",
         "bash": "printf '%s\\n' '{\"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.\"}'",
         "powershell": "echo '{\"additionalContext\": \"Before code work, name the skills and subagents that own this task and invoke them, or say none apply and why, in one line. Write every reply to the user by the reply rules your instructions carry, and read them from .agents/instructions/reply-rules.md or ~/.config/agents/instructions/reply-rules.md when your instructions do not carry them.\"}'"
-      },
-      {
-        "type": "command",
-        "cwd": ".",
-        "bash": "PY=$(for n in python3 python; do p=\"$PATH:\"; while [ -n \"$p\" ]; do d=\"${p%%:*}\"; p=\"${p#*:}\"; case \"$d\" in (/*) \"$d/$n\" -S -E -c \"import sys; sys.exit(sys.version_info < (3, 9))\" >/dev/null 2>&1 && printf %s \"$d/$n\" && exit 0 ;; esac; done; done; exit 1) && \"$PY\" -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot 2>/dev/null || exit 0",
-        "powershell": "$abs = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { '^([A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/])' } else { '^/' }; $dirs = @(foreach ($e in \"$env:PATH\".Split([IO.Path]::PathSeparator)) { $e = $e.Trim([char]34); if ($e -match $abs) { $e -replace '[\\\\/]+', '/' -replace '/$', '' } }); $py = $null; :pick foreach ($n in 'python3', 'python', 'py') { foreach ($c in @(Microsoft.PowerShell.Core\\Get-Command $n -CommandType Application -All -ErrorAction Ignore)) { if ($dirs -contains ((Microsoft.PowerShell.Management\\Split-Path -Parent $c.Path) -replace '[\\\\/]+', '/' -replace '/$', '')) { $exe = $null; try { $out = @(& $c.Path -S -E -c 'import sys, base64; sys.version_info < (3, 9) and sys.exit(1); print(base64.b64encode(sys.executable.encode()).decode())' 2> $null); if ($LASTEXITCODE -eq 0 -and $out.Count) { $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"$($out[-1])\".Trim())) } } catch {}; if ($exe -and $exe -match $abs -and (Microsoft.PowerShell.Management\\Test-Path -LiteralPath $exe -PathType Leaf)) { $py = $exe; break pick } } } }; if ($py) { & $py -S -E /home/you/.config/agents/hooks/task-list-sync/task_list_sync.py --event sessionstart --format copilot 2>$null }; exit 0"
       }
     ],
     "subagentStart": [
@@ -1469,8 +1455,8 @@ Inline code, such as `python -c "print(1)"` or `node -e "..."`, is not a script 
 and denies it when it writes a file in the project, or when it loads code the gate cannot read: a Python import from
 outside the standard library, or a JavaScript module that is not built in, and in a command that changes directory
 any standard Python module not built into the interpreter, because the gate no longer knows which folder could hold a
-file of the same name. Writing `tasks.md` at the project root,
-sending output to the null device, and switching branches all stay allowed.
+file of the same name. Sending output to the null device, writing outside the project, and switching branches all stay
+allowed.
 
 Starting a shell, an interpreter, an editor or any other program that waits for typed input denies too, such as a bare
 `bash`, `python3`, `python3 -i`, `vim`, `less`, `tmux`, `psql` or `gdb`, or a `git commit` that would open the editor,

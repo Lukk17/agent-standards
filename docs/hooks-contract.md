@@ -109,6 +109,7 @@ payload = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") o
 {
   "contract": 3,
   "event": "tool.execute.before",
+  "session_id": "ses_3f9a1b2c4d",
   "tool_name": "Edit",
   "tool_input": {"file_path": "src/app.py"},
   "agent_type": "general",
@@ -122,6 +123,7 @@ payload = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace") o
 | --- | --- |
 | `contract` | Envelope version, currently `3`. A hook that does not recognise the value must exit 0. The shipped hooks read a missing field as the current version. |
 | `event` | The runtime event that produced the call, `tool.execute.before` or `experimental.text.complete`. |
+| `session_id` | The runtime's id of the session the tool call or todo update belongs to, `""` when the runtime gave none. Absent on `experimental.text.complete`. Adding it kept the version at `3`, because a hook that does not read a field is unaffected by it. |
 | `tool_name` | The tool about to run, or `""` when the event carries no tool. |
 | `tool_input` | The tool's arguments as an object, `{}` when the runtime gave none. |
 | `agent_type` | Name of the acting agent, primary or subagent, `""` when no message in the session names one. |
@@ -219,7 +221,7 @@ Current values:
 | 10 | `preflight_gate.py` | A policy denial about the action being attempted outranks a note about prose already sent. |
 | 20 | `no_ai_markers_check.py` | Formatting, checked only when there is new prose to check. It is also the one hook that rewrites a finished text part. |
 | 30 | `question_numbering_check.py` | Numbered questions, checked on new prose. It never takes the text event. Ties at 30 resolve by file name. |
-| 30 | `task_list_sync.py` | Bookkeeping, and it never denies. On the plain runner format it syncs live tool todos. |
+| 30 | `task_list_sync.py` | Bookkeeping, and it never denies. On the plain runner format it syncs live tool todos into the list of the envelope's `session_id`. |
 | 40 | `markdown_lint_check.py` | Gated behind `--format claude` only. It exits 0 at once on the plain format. |
 
 The first denial stops the chain. Later hooks are not run.
@@ -480,14 +482,14 @@ wrap the body in `try` and return 0 on any exception.
 ### Events the other three agents wire directly
 
 The runner has one event plus the `todo.updated` runner event in `hooks.js`, which hands live tool todos to every
-hook with `tool_name` set to `todo`. The three agents that call hooks from their own configuration have many, and
+hook with `tool_name` set to `todo` and the update's `sessionID` as `session_id`. The three agents that call hooks from their own configuration have many, and
 the table below is what this repo wires today. Each cell names the event in that agent's own spelling.
 
 | Hook | Claude Code | Codex | GitHub Copilot |
 | --- | --- | --- | --- |
 | `preflight_gate.py` | `PreToolUse` | `PreToolUse` | `preToolUse` |
 | `no_ai_markers_check.py` | `MessageDisplay`, `Stop` | `Stop` | `agentStop` |
-| `task_list_sync.py` | `TaskCreated`, `TaskUpdated`, `TaskCompleted`, `SessionStart`, `PreCompact`, `Stop` | `SessionStart` | `sessionStart` |
+| `task_list_sync.py` | `TaskCreated`, `TaskCompleted`, `PostToolUse` on `mcp__ccd_turn__update_plan` and `TaskUpdate`, `SessionStart`, `PreCompact`, `Stop` | `PostToolUse` on `update_plan`, `SessionStart` | not wired |
 | `markdown_lint_check.py` | `PostToolUse` on `Edit`, `Write`, `MultiEdit` | not wired | not wired |
 | `claude/standards-advisory-check/standards_advisory_check.py` | `PostToolUse` on `Edit`, `Write`, `MultiEdit` | not wired | not wired |
 | `copilot/prompt-reminder/prompt_reminder.py` | not wired | not wired | `userPromptTransformed` |
@@ -498,9 +500,17 @@ the table below is what this repo wires today. Each cell names the event in that
 Three limits behind that table are worth knowing before extending it.
 
 Only Claude Code has task events. `TaskCreated` and `TaskCompleted` carry `task_id` and `task_subject`, and no
-task-updated event exists on any of the three, which is why the hook writes only the open and done statuses and leaves
-in progress and blocked to the model editing the file. The task id is written between backticks in the file, for
-example ``- [open] `feat:001`: subject``, and a bare id with no backticks is still read back for a hand-written line.
+task-updated event exists on any of the three, so a status change in between comes from `PostToolUse` on the
+`TaskUpdate` tool, whose `tool_input` carries `taskId` and `status`, and `deleted` takes the item off the list.
+Every payload carries the session id the hook files the list under, `session_id` on Claude Code and Codex, so each
+chat keeps its own list, in `sessions/<session id>/tasks.md` under `CLAUDE_PLUGIN_DATA` or else in the user's cache
+folder, and never in the project. The task id is written between backticks in the file, for example
+``- [open] `feat:001`: subject``, and a bare id with no backticks is still read back. The hook also takes the plan of
+the Claude desktop app's `mcp__ccd_turn__update_plan` tool, a full `items` list or an `advance`, `done` or `start`
+delta, and of Codex's `update_plan` tool, always a full `plan` list, from `PostToolUse` into a Plan section of the
+same file, and the `Stop` guard blocks on an unfinished Task-tool item only, never on a plan step. Copilot keeps no
+list, because its hooks reference gives its `update_todo` tool no argument schema. The docstrings of the modules in
+[.agents/hooks/task-list-sync/](../.agents/hooks/task-list-sync/) hold every rule.
 
 No agent delivers `additionalContext` from a pre-compact event. Claude Code lists the delivery points for the field and
 `PreCompact` is not among them, Codex gives `PreCompact` the common output fields only, and Copilot marks `preCompact`

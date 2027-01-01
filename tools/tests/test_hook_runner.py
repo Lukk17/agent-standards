@@ -30,6 +30,7 @@ from tests.conftest import (
     PREFLIGHT_GATE,
     REPO_ROOT,
     RUNNER_DRIVER,
+    TASK_LIST_SYNC_HELPERS,
     TASK_LIST_SYNC_HOOK,
     copy_gate,
     hook_python_as,
@@ -278,7 +279,7 @@ def real_hooks(root):
     hooks = root / ".agents" / "hooks"
     hooks.mkdir(parents=True, exist_ok=True)
 
-    for source in (*SHIPPED_HOOKS, GATE_RULES):
+    for source in (*SHIPPED_HOOKS, GATE_RULES, *TASK_LIST_SYNC_HELPERS):
         shutil.copy(source, hooks / source.name)
 
     return root
@@ -626,21 +627,46 @@ def test_the_shipped_gate_outside_git_protects_the_start_folder_and_not_the_whol
     assert results[1] == {"ok": True}
 
 
-def test_a_session_started_in_home_outside_git_never_makes_home_a_project_for_the_task_list(tmp_path, monkeypatch):
-    # Given the task list hook installed globally and a session started in home, which is no git repository
-    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+def chat_task_list(base, session):
+    """Where task_list_sync.py keeps one chat's list under a cache folder."""
+    return base / "agent-standards" / "task-list-sync" / "sessions" / session / "tasks.md"
+
+
+def test_a_todo_update_keeps_the_list_in_the_chat_s_cache_folder_and_never_in_home(tmp_path, monkeypatch):
+    # Given the task list hook installed globally, a session started in home, and a cache folder of its own
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    monkeypatch.setenv("LOCALAPPDATA", str(cache))
     home, hooks = global_home(tmp_path)
-    shutil.copy(TASK_LIST_SYNC_HOOK, hooks / TASK_LIST_SYNC_HOOK.name)
+    for source in (TASK_LIST_SYNC_HOOK, *TASK_LIST_SYNC_HELPERS):
+        shutil.copy(source, hooks / source.name)
     todos = [{"content": "fix the hook", "status": "in_progress"}]
 
-    # When the runtime reports a todo update
-    results = drive(home, [{"kind": "todo", "input": {"todos": todos}}], home=home, directory=home, worktree=NO_GIT_WORKTREE)
+    # When the runtime reports a todo update for the root session
+    results = drive(home, [{"kind": "todo", "input": {"sessionID": ROOT_SESSION, "todos": todos}}], home=home, directory=home, worktree=NO_GIT_WORKTREE)
 
-    # Then the list lands in the state directory and nothing lands in home
+    # Then the list lands in that chat's cache folder and nothing lands in home or its state folder
+    base = home / "Library" / "Caches" if sys.platform == "darwin" else cache
     assert results == [{"ok": True}]
-    assert (home / ".local" / "state" / "agents" / "tasks.md").is_file()
+    assert chat_task_list(base, ROOT_SESSION).read_text(encoding="utf-8").splitlines()[-1] == "- [in progress] `fix-the-hook`: fix the hook"
     assert not (home / "tasks.md").exists()
-    assert not (home / "tasks.widget.json").exists()
+    assert not (home / ".local" / "state" / "agents" / "tasks.md").exists()
+
+
+def test_a_todo_tool_call_reaches_the_task_list_with_its_session(tmp_path, monkeypatch):
+    # Given a project running the shipped hooks and a plugin data folder the hook keeps its lists in
+    data = tmp_path / "plugin-data"
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
+    project = real_hooks(tmp_path / "project")
+
+    # When a subagent's todo tool call goes through the runner
+    step = call(tool="todowrite", args={"todos": [{"content": "write the test", "status": "pending"}]}, agent="python-pro")
+    results = drive(project, [step])
+
+    # Then the list is that child session's, and the project holds none
+    assert results == [{"ok": True}]
+    assert (data / "sessions" / CHILD_SESSION / "tasks.md").read_text(encoding="utf-8").splitlines()[-1] == "- [open] `write-the-test`: write the test"
+    assert not (project / "tasks.md").exists()
 
 
 # Outside git, OpenCode 1.x and Kilo Code hand server() the start folder and "/"
@@ -1334,6 +1360,7 @@ def test_envelope_carries_the_documented_fields(tmp_path):
 
     assert envelope["contract"] == 3
     assert envelope["event"] == "tool.execute.before"
+    assert envelope["session_id"] == CHILD_SESSION
     assert envelope["tool_name"] == "Write"
     assert envelope["tool_input"] == {"file_path": "src/app.py"}
     assert envelope["agent_type"] == "python-pro"
@@ -1572,7 +1599,7 @@ def test_shipped_gate_wins_over_the_formatting_check(tmp_path):
     assert results[0]["error"].startswith("PREFLIGHT:")
 
 
-def test_the_reporting_hooks_never_deny_a_tool_call(tmp_path):
+def test_the_reporting_hooks_never_deny_a_tool_call(tmp_path, monkeypatch):
     """Exit 2 from either of these would block every tool call on this surface.
 
     Both are wired at `tool.execute.before` like the rest, both have plenty to
@@ -1580,7 +1607,9 @@ def test_the_reporting_hooks_never_deny_a_tool_call(tmp_path):
     the only correct answer from either is a silent 0.
     """
     # Given every shipped hook, a lint script to reach for, a docs file that
-    # fails that lint, and a task list holding an unfinished item
+    # fails that lint, and the session's task list holding an unfinished item
+    data = tmp_path / "plugin-data"
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
     real_hooks(tmp_path)
     (tmp_path / "tools").mkdir()
     shutil.copy(REPO_ROOT / "tools" / "check-markdown.py", tmp_path / "tools")
@@ -1588,7 +1617,8 @@ def test_the_reporting_hooks_never_deny_a_tool_call(tmp_path):
     (tmp_path / "docs" / "GUIDE.md").write_text(
         "### Heading\n\n" + EM_DASH_PROSE + "\n", encoding="utf-8"
     )
-    (tmp_path / "tasks.md").write_text(
+    (data / "sessions" / CHILD_SESSION).mkdir(parents=True)
+    (data / "sessions" / CHILD_SESSION / "tasks.md").write_text(
         "- [open] `task-001`: Still running\n", encoding="utf-8"
     )
 
@@ -1610,8 +1640,10 @@ def test_the_reporting_hooks_never_deny_a_tool_call(tmp_path):
     [MARKDOWN_LINT_HOOK, TASK_LIST_SYNC_HOOK],
     ids=["markdown-lint", "task-list"],
 )
-def test_a_reporting_hook_exits_zero_on_the_plain_format(tmp_path, hook):
-    # Given the envelope the runner hands every hook, on a docs path
+def test_a_reporting_hook_exits_zero_on_the_plain_format(tmp_path, monkeypatch, hook):
+    # Given the envelope the runner hands every hook, on a docs path, for a session whose task list holds an unfinished item
+    data = tmp_path / "plugin-data"
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
     real_hooks(tmp_path)
     (tmp_path / "tools").mkdir()
     shutil.copy(REPO_ROOT / "tools" / "check-markdown.py", tmp_path / "tools")
@@ -1619,13 +1651,15 @@ def test_a_reporting_hook_exits_zero_on_the_plain_format(tmp_path, hook):
     (tmp_path / "docs" / "GUIDE.md").write_text(
         "### Heading\n\n" + EM_DASH_PROSE + "\n", encoding="utf-8"
     )
-    (tmp_path / "tasks.md").write_text(
+    (data / "sessions" / ROOT_SESSION).mkdir(parents=True)
+    (data / "sessions" / ROOT_SESSION / "tasks.md").write_text(
         "- [open] `task-001`: Still running\n", encoding="utf-8"
     )
 
     envelope = {
         "contract": 3,
         "event": "tool.execute.before",
+        "session_id": ROOT_SESSION,
         "tool_name": "Edit",
         "tool_input": {"file_path": "docs/GUIDE.md"},
         "agent_type": "",
@@ -3567,6 +3601,7 @@ def test_opencode_2_denies_through_the_tool_hook(tmp_path):
     # Then the call is refused and the hook saw the 2.x arguments and a placed root session
     assert results == [{"ok": False, "error": "denied by gate.py"}]
     envelope = read_log(log)[0]["envelope"]
+    assert envelope["session_id"] == ROOT_SESSION
     assert envelope["tool_name"] == "write"
     assert envelope["tool_input"] == {"path": "src/app.py"}
     assert envelope["is_subagent"] is False

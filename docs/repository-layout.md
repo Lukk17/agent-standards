@@ -24,8 +24,7 @@ Three categories, and mixing them up is the one mistake that breaks a rebuild.
 | Vendored | `.agents/skills/quality-loop/tools/crapper/`, `dryer/`, `mutator/`, `VERSIONS`, `constraints.txt`: Robert C. Martin's tools copied unchanged at pinned commits, inside the `quality-loop` skill | never hand-edit, only `tools/update_quality_tools.py` changes them. Shipped with the skill by the import, the global install and the plugin |
 | Canonical | `.agents/skills/quality-loop/tools/run`, `run.cmd`, `run.py`, `quality_loop/`, `README.md`, `.gitattributes`: the wrapper that builds the tools' environments in the user's cache folder and runs them | edit directly, verified by `tools/tests/test_quality_loop_*.py`. Shipped with the skill |
 | Canonical, this repo only | `main-thread-allowlist.txt` | edit directly, verified by the pytest suite under `tools/tests/`, never shipped |
-| Runtime state | `tasks.md` at the project root | written by `task_list_sync.py` and by the model, git-ignored, never committed |
-| Runtime state | `.agents/tasks.widget.json` beside `tasks.md` | generated widget snapshot, git-ignored, never committed |
+| Runtime state, outside every project | `sessions/<session id>/tasks.md` and the `tasks.widget.json` snapshot beside it, under `$CLAUDE_PLUGIN_DATA`, or else under `agent-standards/task-list-sync/` in the user's cache folder | written by `task_list_sync.py` only, one folder per chat, pruned after 30 days unwritten. The hook module docstring names the cache folder of each system |
 
 A skill is a directory, not a file. `SKILL.md` is the manifest and stays short: standard front matter (`name`, `description`, and optionally `license` or `compatibility`) per the open [Agent Skills specification](https://agentskills.io/specification), a description of at most 220 characters written as the phrases that should trigger it, the technology-neutral rules, and a routing table into `references/`, where the depth sits in one file per technology. The whole manifest stays at or under 4,500 characters, and the rules are under "Adding a new skill" in [CONTRIBUTING.md](../CONTRIBUTING.md). A family that used to be many sibling skills is one hub with a `references/` file per topic, which is how the eighteen Flutter skills became `dart-flutter-patterns` and the two Next.js ones became `nextjs-app-router-patterns`.
 
@@ -53,7 +52,8 @@ agent-standards/
       no_ai_markers_check.py     # CANONICAL, reply formatting check, main-thread Stop
       markdown_lint_check.py     # CANONICAL, lints a linted file just after it was edited
       _check_markdown.py         # CANONICAL, the markdown rules, shipped so the lint hook works downstream
-      task_list_sync.py          # CANONICAL, mirrors the session task list into tasks.md
+      task_list_sync.py          # CANONICAL, keeps each chat's task list in that chat's own cache folder
+      _task_list_*.py            # CANONICAL, its rules: place, store, model, plan, tasks and events
       question_numbering_check.py # CANONICAL, numbered questions check on new prose
       claude/                    # CANONICAL, Claude Code only, never run by the OpenCode and Kilo Code runner
         sync_skill_links.py      # global install, keeps per-skill links in the Codex skills folder
@@ -121,8 +121,6 @@ agent-standards/
   README.md                      # Project front door, this repo only
   CONTRIBUTING.md                # Contribution rules and local checks, this repo only
   CHANGELOG.md                   # Release history, this repo only
-  tasks.md                       # RUNTIME STATE written by the task-list hook, git-ignored
-  .agents/tasks.widget.json       # RUNTIME STATE generated widget snapshot, git-ignored, never committed
   main-thread-allowlist.txt      # CANONICAL, this repo's own gate allowlist, never shipped
   LICENSE                        # MIT
   docs/
@@ -167,8 +165,6 @@ your-project/
   .vscode/mcp.json               # Copilot in VS Code MCP servers
   opencode.json                  # OpenCode and Kilo Code MCP servers plus the plugin declaration
   AGENTS.md                      # renamed from AGENTS.md.example, then filled in
-  tasks.md                       # written by the task-list hook, add /tasks.md to your own .gitignore
-  .agents/tasks.widget.json       # generated widget snapshot, add /.agents/tasks.widget.json too, never committed
   docs/                          # only the UPPERCASE docs: AGENT_TOOLING, MCP_SETUP, AGENTS-UPDATE, GLOBAL_SETUP
 ```
 

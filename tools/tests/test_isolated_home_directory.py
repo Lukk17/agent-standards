@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import RELOCATING_VARIABLES
+from tests.conftest import HOME_FOLDER_VARIABLES, RELOCATING_VARIABLES
 
 
 def test_home_is_a_fresh_folder_under_the_pytest_temp_root(tmp_path_factory):
@@ -29,3 +29,8 @@ def test_home_is_a_fresh_folder_under_the_pytest_temp_root(tmp_path_factory):
 @pytest.mark.parametrize("name", RELOCATING_VARIABLES)
 def test_no_variable_that_moves_an_agent_home_reaches_a_test(name):
     assert name not in os.environ
+
+
+@pytest.mark.parametrize("name", HOME_FOLDER_VARIABLES)
+def test_a_variable_that_names_a_folder_in_home_points_into_the_fresh_home(name):
+    assert Path(os.environ[name]) == Path.home().joinpath(*HOME_FOLDER_VARIABLES[name])
